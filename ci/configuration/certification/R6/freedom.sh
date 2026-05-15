@@ -81,6 +81,12 @@ ba-cli WiFi.AccessPoint.*.SSIDAdvertisementEnabled=1
 
 ba-cli WiFi.Radio.*.RegulatoryDomain="US"
 
+# Reset bSTA MLDUnits to prevent WPS from failing if bsta MLO was configured previously
+# (temporary workaround for PPM-4397)
+ba-cli WiFi.EndPoint.1.SSIDReference+.MLDUnit=-1
+ba-cli WiFi.EndPoint.2.SSIDReference+.MLDUnit=-1
+ba-cli WiFi.EndPoint.3.SSIDReference+.MLDUnit=-1
+
 # Sets the DTIMPeriod for R6 - 4.4.4 Test
 ba-cli WiFi.Radio.*.DTIMPeriod=2
 
