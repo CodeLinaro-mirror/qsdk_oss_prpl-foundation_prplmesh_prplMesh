@@ -82,6 +82,12 @@ ubus call "WiFi.Radio" _set '{ "rel_path": ".[OperatingFrequencyBand == \"5GHz\"
 
 ba-cli WiFi.Radio.*.RegulatoryDomain="US"
 
+# Reset bSTA MLDUnits to prevent WPS from failing if bsta MLO was configured previously
+# (temporary workaround for PPM-4397)
+ba-cli WiFi.EndPoint.1.SSIDReference+.MLDUnit=-1
+ba-cli WiFi.EndPoint.2.SSIDReference+.MLDUnit=-1
+ba-cli WiFi.EndPoint.3.SSIDReference+.MLDUnit=-1
+
 # Enable when hostapd on this target supports it
 ubus-cli "WiFi.AccessPoint.*.MBOEnable=1"
 
