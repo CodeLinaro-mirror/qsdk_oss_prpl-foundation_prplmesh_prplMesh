@@ -878,7 +878,7 @@ private:
     bool trigger_unassociated_sta_link_metrics_queries();
 
     bool handle_cmdu_1905_dpp_bootstrapping_uri_notification(const sMacAddr &src_mac,
-                                                              ieee1905_1::CmduMessageRx &cmdu_rx);
+                                                             ieee1905_1::CmduMessageRx &cmdu_rx);
 };
 
 } // namespace son
