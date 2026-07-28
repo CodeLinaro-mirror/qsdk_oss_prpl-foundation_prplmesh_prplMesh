@@ -4,6 +4,15 @@ if(BUILD_TESTS)
         ieee1905_transport_broker_tests.cpp
     )
 
+    if(COVERAGE)
+        set_target_properties(ieee1905_transport_broker_tests PROPERTIES COMPILE_FLAGS "--coverage -fPIC -O0")
+        set_target_properties(ieee1905_transport_broker_tests PROPERTIES LINK_FLAGS "--coverage")
+    endif()
+
+    target_include_directories(ieee1905_transport_broker_tests
+        PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../include>
+    )
     target_link_libraries(ieee1905_transport_broker_tests ieee1905_transport_lib gtest_main)
 
     install(TARGETS ieee1905_transport_broker_tests DESTINATION tests)
