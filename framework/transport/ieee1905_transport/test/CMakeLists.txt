@@ -6,6 +6,7 @@ if(BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/../ieee1905_transport_network.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../ieee1905_transport_local_bus.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../ieee1905_transport_packet_processing.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../ieee1905_fragmentation.cpp
         ieee1905_transport_broker_tests.cpp
     )
     add_executable(ieee1905_transport_broker_tests
