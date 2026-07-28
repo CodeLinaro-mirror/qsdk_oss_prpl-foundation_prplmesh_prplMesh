@@ -235,65 +235,8 @@ build-in-docker-static:
   rules:
     - !reference [.rules-for-expensive-job, rules]
 
-tlvf_test:
+unit-test-with-coverage:
   extends: .run-test-in-docker-with-coverage
-
-bwl_whm_unit_tests:
-  extends: .run-test-in-docker-with-coverage
-
-bcl_unit_tests:
-  extends: .run-test-in-docker-with-coverage
-
-mapf_common_encryption_tests:
-  extends: .run-test-in-docker-with-coverage
-
-ieee1905_transport_broker_tests:
-  extends: .run-test-in-docker-with-coverage
-
-beerocks_agent_unit_tests:
-  extends: .run-test-in-docker-with-coverage
-
-monitor_db_test:
-  extends: .run-test-in-docker
-
-nbapi_unit_tests:
-  extends: .run-test-in-docker-with-coverage
-
-db_unit_tests:
-  extends: .run-test-in-docker-with-coverage
-
-higher_layer_collection_task_test:
-  extends: .run-test-in-docker-with-coverage
-
-dpp_unit_tests:
-  extends: .run-test-in-docker
-
-dpp_protocol_task_test:
-  extends: .run-test-in-docker
-
-dpp_csign_test:
-  extends: .run-test-in-docker
-
-dpp_cce_indication_task_test:
-  extends: .run-test-in-docker
-
-dpp_akm_test:
-  extends: .run-test-in-docker
-
-dpp_configurator_session_test:
-  extends: .run-test-in-docker
-
-dpp_onboarding_task_test:
-  extends: .run-test-in-docker
-
-provisioned_dpp_event_test:
-  extends: .run-test-in-docker
-
-ieee1905_task_test:
-  extends: .run-test-in-docker-with-coverage
-
-ieee1905_transport_fragmentation_tests:
-  extends: .run-test-in-docker
 
 test-gw-repeater:
   stage: test
