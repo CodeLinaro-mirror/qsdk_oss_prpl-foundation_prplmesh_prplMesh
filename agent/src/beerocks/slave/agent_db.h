@@ -463,8 +463,12 @@ public:
                 return request && now < expires_at;
             }
         } cac_termination;
-
+        
         std::string chipset_vendor;
+
+	std::string supported_data_types;
+	std::string supported_ap_exchange_types;
+	std::string supported_ep_exchange_types;
     };
     struct {
         uint16_t max_number_of_vlans_ids;
