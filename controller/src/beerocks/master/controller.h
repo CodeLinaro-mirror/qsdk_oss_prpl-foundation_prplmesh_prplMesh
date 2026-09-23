@@ -871,6 +871,17 @@ private:
      * @return true on success and false otherwise.
      */
     bool trigger_unassociated_sta_link_metrics_queries();
+    /*
+     * @param cmdu_tx CMDU message to send.
+     * @param database 
+     *
+     *  @return true on success and false otherwise.
+    */
+    bool send_unassociated_sta_link_metrics_query_message(ieee1905_1::CmduMessageTx &cmdu_tx,
+                                                          db &database);
+
+    bool handle_tlv_sensing_capabilities(ieee1905_1::CmduMessageRx &cmdu_rx
+                                                     );
 };
 
 } // namespace son
