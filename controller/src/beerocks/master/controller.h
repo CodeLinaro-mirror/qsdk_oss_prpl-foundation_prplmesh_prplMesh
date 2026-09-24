@@ -44,6 +44,7 @@
 #include <stdint.h>
 
 namespace son {
+class dpp_protocol_task;
 class Controller {
 
 public:
@@ -759,6 +760,7 @@ private:
     // It is used only in handle_cmdu_1905_ap_metric_response() to call construct_combined_infra_metric().
     // TODO It can be removed after cert_cmdu_tx usage is removed (PPM-1130).
     std::shared_ptr<LinkMetricsTask> m_link_metrics_task;
+    std::shared_ptr<dpp_protocol_task> m_dpp_protocol_task;
 
     std::shared_ptr<UnassociatedStaLinkMetricsTask> m_unassociated_sta_link_metrics_task;
 
