@@ -236,7 +236,7 @@ TOOLCHAIN_PROFILES=(
 CACHE_DIR="${rootdir}/build"
 PRPLOS_REPOSITORY='https://gitlab.com/prpl-foundation/prplos/prplos.git'
 # prplos latest-24.10_2026-12-22
-PRPLOS_VERSION='117eecc75a4430db34f8b5bf5d81cbdb36f7d4cc'
+PRPLOS_VERSION='63c798145dadbbfc126ee70f2e104c9f16845a3b'
 DOCKER_TARGET_STAGE="prplmesh-builder"
 SHELL_ONLY=false
 
