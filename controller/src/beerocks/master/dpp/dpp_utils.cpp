@@ -6,7 +6,6 @@
  * See LICENSE file for more details.
  */
 
-
 #include "controller_dpp_protocol.h"
 #include "dpp_internal.h"
 
@@ -109,8 +108,7 @@ bool parse_rfc3339_utc(const std::string &value, uint32_t &epoch)
     return true;
 }
 
-bool parse_ec_pubkey_hex(const std::string &hex,
-                         std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> &out)
+bool parse_ec_pubkey_hex(const std::string &hex, DppKeyPtr &out)
 {
     if (!is_hex_string(hex)) {
         return false;
@@ -138,7 +136,7 @@ bool derive_pubkey_hex_from_private(const std::string &hex, std::string &out_hex
 
     auto key_bytes           = beerocks::string_utils::hex_to_bytes<std::vector<uint8_t>>(hex);
     const unsigned char *ptr = key_bytes.data();
-    std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> pkey(nullptr, EVP_PKEY_free);
+    DppKeyPtr pkey;
 
 #if OPENSSL_VERSION_NUMBER < 0x30000000L
     EC_KEY *ec_key = d2i_ECPrivateKey(nullptr, &ptr, key_bytes.size());
@@ -188,8 +186,8 @@ bool derive_pubkey_hex_from_private(const std::string &hex, std::string &out_hex
         return false;
     }
 
-    std::vector<uint8_t> der(static_cast<size_t>(len));
-    unsigned char *ptr_out = der.data();
+    std::vector<uint8_t> der(len);
+    auto *ptr_out = der.data();
     if (i2d_PUBKEY(pkey.get(), &ptr_out) != len) {
         return false;
     }
@@ -295,7 +293,7 @@ bool compute_csign_kid(const std::string &csign_pub_hex, std::string &kid)
 {
     kid.clear();
 
-    std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> pkey(nullptr, EVP_PKEY_free);
+    DppKeyPtr pkey;
     if (!parse_ec_pubkey_hex(csign_pub_hex, pkey)) {
         return false;
     }
