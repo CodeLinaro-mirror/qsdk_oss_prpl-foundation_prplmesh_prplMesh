@@ -6,7 +6,6 @@
  * See LICENSE file for more details.
  */
 
-
 #include "controller_dpp_protocol.h"
 #include "dpp_internal.h"
 
@@ -64,8 +63,8 @@ bool split_jws(const std::string &jws, std::string &header_b64, std::string &pay
     return true;
 }
 
-bool parse_jws_header(const std::string &json, std::string &alg, std::string &typ,
-                      std::string &kid, std::string &error)
+bool parse_jws_header(const std::string &json, std::string &alg, std::string &typ, std::string &kid,
+                      std::string &error)
 {
     alg.clear();
     typ.clear();
@@ -153,7 +152,7 @@ bool jwk_pubkey_to_der_hex(json_object *jwk, std::string &out_hex)
         return false;
     }
 
-    std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> pkey(nullptr, EVP_PKEY_free);
+    DppKeyPtr pkey;
 #if OPENSSL_VERSION_NUMBER < 0x30000000L
     std::unique_ptr<EC_KEY, decltype(&EC_KEY_free)> ec_key(EC_KEY_new_by_curve_name(nid),
                                                            EC_KEY_free);
@@ -230,8 +229,8 @@ bool jwk_pubkey_to_der_hex(json_object *jwk, std::string &out_hex)
         return false;
     }
 
-    std::vector<uint8_t> der(static_cast<size_t>(len));
-    unsigned char *ptr = der.data();
+    std::vector<uint8_t> der(len);
+    auto *ptr = der.data();
     if (i2d_PUBKEY(pkey.get(), &ptr) != len) {
         return false;
     }
@@ -269,8 +268,8 @@ bool verify_jws_signature(EVP_PKEY *pkey, const EVP_MD *md, size_t sig_part_len,
         error = "Failed encoding ECDSA signature";
         return false;
     }
-    std::vector<uint8_t> der(static_cast<size_t>(der_len));
-    unsigned char *ptr = der.data();
+    std::vector<uint8_t> der(der_len);
+    auto *ptr = der.data();
     if (i2d_ECDSA_SIG(sig.get(), &ptr) != der_len) {
         error = "Failed encoding ECDSA signature";
         return false;
