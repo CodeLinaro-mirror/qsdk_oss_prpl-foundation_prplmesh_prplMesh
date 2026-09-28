@@ -41,6 +41,7 @@ enum eTaskType : uint8_t {
     SPECTRUM_INQUIRY,
     HIGHER_LAYER_COLLECTION_TASK,
     DPP_AGENT,
+    DATA_PATH_SETUP,
 };
 
 class Task {
