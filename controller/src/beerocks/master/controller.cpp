@@ -175,6 +175,7 @@ const std::set<ieee1905_1::eMessageType> easymesh_message_types = {
     ieee1905_1::eMessageType::CHIRP_NOTIFICATION_MESSAGE,
     ieee1905_1::eMessageType::PROXIED_ENCAP_DPP_MESSAGE,
     ieee1905_1::eMessageType::DIRECT_ENCAP_DPP_MESSAGE,
+    ieee1905_1::eMessageType::DATA_PATH_SETUP_RESPONSE_MESSAGE,
 };
 
 } // namespace
@@ -685,6 +686,8 @@ bool Controller::handle_cmdu_1905_1_message(uint32_t iface_index, const sMacAddr
         return handle_cmdu_1905_early_ap_capability_report_message(src_mac, cmdu_rx);
     case ieee1905_1::eMessageType::AVAILABLE_SPECTRUM_INQUIRY_MESSAGE:
         return handle_cmdu_1905_available_spectrum_inquiry_message(src_mac, cmdu_rx);
+    case ieee1905_1::eMessageType::DATA_PATH_SETUP_RESPONSE_MESSAGE:
+        return datapath_setup_task::handle_data_path_setup_response(database, cmdu_tx, src_mac,cmdu_rx);	
 
     // Empty cases are used to prevent error logs. Below message types are processed within tasks.
     case ieee1905_1::eMessageType::TOPOLOGY_RESPONSE_MESSAGE:
