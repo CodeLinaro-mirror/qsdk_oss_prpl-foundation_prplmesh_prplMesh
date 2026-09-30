@@ -83,6 +83,7 @@ public:
         Interface_Disconnected,
         APS_update_list,
         AFCUpdate,
+        ProbeRequestNotification,
     };
     /**
      * @brief AFC spectrum inquiry data read from the platform datamodel (WHM/pWHM).
