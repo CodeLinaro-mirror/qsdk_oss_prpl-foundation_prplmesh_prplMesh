@@ -42,6 +42,7 @@ enum eTaskType : uint8_t {
     HIGHER_LAYER_COLLECTION_TASK,
     DPP_AGENT,
     DATA_PATH_SETUP,
+    SENSING_EXCHANGE,
 };
 
 class Task {

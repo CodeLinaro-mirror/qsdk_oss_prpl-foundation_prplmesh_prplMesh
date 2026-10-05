@@ -25,6 +25,7 @@
 #include "tasks/traffic_separation_task.h"
 #include "tasks/vbss_task.h"
 #include "tasks/data_path_setup_task.h"
+#include "tasks/sensing_exchange_task.h"
 
 #include <bcl/beerocks_cmdu_client_factory_factory.h>
 #include <bcl/beerocks_cmdu_server_factory.h>
@@ -148,6 +149,7 @@ const std::set<ieee1905_1::eMessageType> easymesh_message_types = {
     ieee1905_1::eMessageType::CLIENT_ASSOCIATION_CONTROL_REQUEST_MESSAGE,
     ieee1905_1::eMessageType::CLIENT_STEERING_REQUEST_MESSAGE,
     ieee1905_1::eMessageType::DATA_PATH_SETUP_REQUEST_MESSAGE,
+    ieee1905_1::eMessageType::SENSING_EXCHANGE_REQUEST_MESSAGE,
     ieee1905_1::eMessageType::AP_METRICS_QUERY_MESSAGE,
     ieee1905_1::eMessageType::ASSOCIATED_STA_LINK_METRICS_QUERY_MESSAGE,
     ieee1905_1::eMessageType::UNASSOCIATED_STA_LINK_METRICS_QUERY_MESSAGE,
@@ -417,6 +419,8 @@ bool slave_thread::thread_init()
                                               cmdu_tx);
     m_task_pool.add_task_check_mode<DataPathSetupTask>(
         "DataPathSetupTask", db->device_conf.management_mode, *this, cmdu_tx);
+    m_task_pool.add_task_check_mode<SensingExchangeTask>(
+        "SensingExchangeTask", db->device_conf.management_mode, *this, cmdu_tx);
 
     m_dpp_agent_task = std::make_shared<DppAgentTask>(*this, cmdu_tx);
     m_task_pool.add_task(m_dpp_agent_task);
