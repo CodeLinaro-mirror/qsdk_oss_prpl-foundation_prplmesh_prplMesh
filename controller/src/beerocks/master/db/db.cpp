@@ -8766,6 +8766,8 @@ bool db::update_master_configuration(const sDbNbapiConfig &nbapi_config)
     config.steering_disassoc_timer_msec     = nbapi_config.steering_disassoc_timer_msec;
     config.daisy_chaining_disabled          = nbapi_config.daisy_chaining_disabled;
     config.enable_dpp_cce                   = nbapi_config.enable_dpp_cce;
+    config.probe_request_buffer_size        = nbapi_config.probe_request_buffer_size;
+    config.probe_request_max_age_ticks      = nbapi_config.probe_request_max_age_ticks;
 
     // Update persistent configuration.
     ret_val &= beerocks::bpl::cfg_set_band_steering(config.load_client_band_steering);
@@ -8791,6 +8793,8 @@ bool db::update_master_configuration(const sDbNbapiConfig &nbapi_config)
         beerocks::bpl::cfg_set_steering_disassoc_timer_msec(config.steering_disassoc_timer_msec);
     ret_val &= beerocks::bpl::cfg_set_daisy_chaining_disabled(config.daisy_chaining_disabled);
     ret_val &= beerocks::bpl::cfg_set_enable_dpp_cce(config.enable_dpp_cce);
+    ret_val &= beerocks::bpl::cfg_set_probe_request_buff_size(config.probe_request_buffer_size);
+    ret_val &= beerocks::bpl::cfg_set_probe_request_max_age(config.probe_request_max_age_ticks);
 
     ret_val &= beerocks::bpl::cfg_commit_changes();
 
