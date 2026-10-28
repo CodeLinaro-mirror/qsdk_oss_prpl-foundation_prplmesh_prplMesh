@@ -46,6 +46,7 @@ public:
     virtual bool set(const char *name, bool value)               = 0;
     virtual bool set(const char *name, const std::string &value) = 0;
     virtual bool set(const char *name, sMacAddr value)           = 0;
+    template <typename T> bool set(const char *name, T value)    = delete;
 
     bool set(const std::string &name, int8_t value) { return set(name.c_str(), value); };
     bool set(const std::string &name, int16_t value) { return set(name.c_str(), value); };
@@ -63,6 +64,7 @@ public:
         return set(name.c_str(), value);
     };
     bool set(const std::string &name, sMacAddr value) { return set(name.c_str(), value); };
+    template <typename T> bool set(const std::string &name, T value) = delete;
 };
 
 /**
