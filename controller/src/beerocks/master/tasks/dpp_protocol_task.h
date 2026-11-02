@@ -18,8 +18,12 @@
 namespace son {
 
 class task_pool;
+class DppProtocolTaskTestPeer;
 
 class dpp_protocol_task : public task {
+    // Unit-test access to the Authentication Response timer (dpp_protocol_task_test).
+    friend class DppProtocolTaskTestPeer;
+
 public:
     dpp_protocol_task(db &database_, ieee1905_1::CmduMessageTx &cmdu_tx_);
 
