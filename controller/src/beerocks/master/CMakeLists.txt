@@ -90,5 +90,35 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 # Install
 install(TARGETS ${PROJECT_NAME} DESTINATION ${CMAKE_INSTALL_BINDIR})
 
+if (BUILD_TESTS)
+    # Controller-level DPP test: real Controller, database and tasks; only the process entry
+    # point is left out and the transport/timer/event-loop interfaces are mocked in the test.
+    set(controller_dpp_test_sources
+        ${controller_sources} ${controller_tasks_sources} ${controller_operations_sources}
+        ${controller_db_sources} ${controller_dpp_sources} ${controller_actions}
+        ${controller_whm} ${controller_vbss})
+    list(REMOVE_ITEM controller_dpp_test_sources ${MODULE_PATH}/beerocks_master_main.cpp)
+    add_executable(controller_dpp_test
+        ${controller_dpp_test_sources}
+        ${MODULE_PATH}/tasks/unit_tests/controller_dpp_test.cpp
+    )
+    if (COVERAGE)
+        set_target_properties(controller_dpp_test PROPERTIES COMPILE_FLAGS "--coverage -fPIC -O0")
+        set_target_properties(controller_dpp_test PROPERTIES LINK_FLAGS "--coverage")
+    endif()
+    target_link_libraries(controller_dpp_test ${LINKED_LIBS} gtest_main gmock)
+    target_include_directories(controller_dpp_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/../..
+        ${OPENSSL_INCLUDE_DIR}
+        ${MODULE_PATH}/../bml
+        ${ACTION_PATH}
+        ${WHM_PATH}
+        ${VBSS_PATH}
+    )
+    install(TARGETS controller_dpp_test DESTINATION tests)
+    add_test(NAME controller_dpp_test COMMAND $<TARGET_FILE:controller_dpp_test>)
+endif()
+
 add_subdirectory("db/unit_tests")
 add_subdirectory("tasks/unit_tests")
