@@ -46,7 +46,10 @@
 namespace son {
 class dpp_protocol_task;
 class dpp_onboarding_task;
+class ControllerDppTestPeer;
 class Controller {
+    // Unit-test access to the 1905 dispatch and DPP task wiring (controller_dpp_test).
+    friend class ControllerDppTestPeer;
 
 public:
     Controller(db &database_,
