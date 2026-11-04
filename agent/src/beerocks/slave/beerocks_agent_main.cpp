@@ -242,14 +242,17 @@ static void fill_son_slave_config(const beerocks::config_file::sConfigSlave &bee
                 : 0;
     }
 
-    auto db = beerocks::AgentDB::get();
+    // DeviceInfo getters enter WBAPI; collect their results before taking AgentDB.
+    std::string software_version, serial_number;
+    beerocks::bpl::get_software_version(software_version);
+    beerocks::bpl::get_serial_number(serial_number);
+    auto operating_system = beerocks::os_utils::get_os_name();
 
-    db->device_conf.operating_system = beerocks::os_utils::get_os_name();
-    db->em_handle_third_party        = beerocks_slave_conf.em_handle_third_party;
-    //Get the Serial number of the device and current running software version
-    //using Ambiorix dm.
-    beerocks::bpl::get_software_version(db->device_conf.software_version);
-    beerocks::bpl::get_serial_number(db->device_conf.device_serial_number);
+    auto db                              = beerocks::AgentDB::get();
+    db->device_conf.operating_system     = std::move(operating_system);
+    db->em_handle_third_party            = beerocks_slave_conf.em_handle_third_party;
+    db->device_conf.software_version     = std::move(software_version);
+    db->device_conf.device_serial_number = std::move(serial_number);
 }
 
 static std::shared_ptr<beerocks::logging>

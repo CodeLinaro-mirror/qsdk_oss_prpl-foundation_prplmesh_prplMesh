@@ -204,8 +204,8 @@ void CapabilityReportingTask::create_early_ap_capability_report_message()
 
 void CapabilityReportingTask::create_ap_capability_report_message()
 {
-    auto db = AgentDB::get();
-    if (db->controller_info.bridge_mac == beerocks::net::network_utils::ZERO_MAC) {
+    // Vendor handlers can enter WBAPI; do not hold AgentDB while building the report.
+    if (AgentDB::get()->controller_info.bridge_mac == beerocks::net::network_utils::ZERO_MAC) {
         LOG(DEBUG) << "Controller is not connected, skip AP_CAPABILITY_REPORT_MESSAGE";
         return;
     }
@@ -491,19 +491,22 @@ void CapabilityReportingTask::handle_ap_capability_query(ieee1905_1::CmduMessage
     LOG(DEBUG) << "Received AP_CAPABILITY_QUERY_MESSAGE, mid=" << std::hex << mid
                << ", from=" << src_mac;
 
-    auto db = AgentDB::get();
+    {
+        // Vendor handlers can enter WBAPI; release AgentDB before building the report.
+        auto db = AgentDB::get();
 
-    const bool supports_agent_originated_query =
-        db->device_conf.is_multiap_profile_1_as_of_r4 ||
-        db->device_conf.multi_ap_profile >
-            wfa_map::tlvProfile2MultiApProfile::eMultiApProfile::MULTIAP_PROFILE_1;
+        const bool supports_agent_originated_query =
+            db->device_conf.is_multiap_profile_1_as_of_r4 ||
+            db->device_conf.multi_ap_profile >
+                wfa_map::tlvProfile2MultiApProfile::eMultiApProfile::MULTIAP_PROFILE_1;
 
-    if (src_mac != db->controller_info.bridge_mac && !supports_agent_originated_query) {
-        LOG(DEBUG) << "Ignoring AP_CAPABILITY_QUERY_MESSAGE from non-Controller or unknown "
-                      "Controller "
-                   << src_mac << ": operating profile " << db->device_conf.multi_ap_profile
-                   << " predates Agent originated queries";
-        return;
+        if (src_mac != db->controller_info.bridge_mac && !supports_agent_originated_query) {
+            LOG(DEBUG) << "Ignoring AP_CAPABILITY_QUERY_MESSAGE from non-Controller or unknown "
+                          "Controller "
+                       << src_mac << ": operating profile " << db->device_conf.multi_ap_profile
+                       << " predates Agent originated queries";
+            return;
+        }
     }
 
     if (!m_cmdu_tx.create(mid, ieee1905_1::eMessageType::AP_CAPABILITY_REPORT_MESSAGE)) {

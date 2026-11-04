@@ -32,6 +32,8 @@
 #include <cctype>
 #include <cstring>
 #include <fstream>
+#include <string>
+#include <vector>
 
 using namespace airties;
 using namespace beerocks;
@@ -975,8 +977,20 @@ bool tlvf_airties_utils::add_airties_msgtype_tlv(ieee1905_1::CmduMessageTx &cmdu
  */
 bool tlvf_airties_utils::add_radio_capability(ieee1905_1::CmduMessageTx &cmdu_tx)
 {
-    auto db = beerocks::AgentDB::get();
-    for (const auto &radio : db->get_radios_list()) {
+    // The radio objects are read through WBAPI; copy the radios and release AgentDB first.
+    struct sRadioInfo {
+        sMacAddr mac;
+        std::string iface_name;
+    };
+    std::vector<sRadioInfo> radios;
+    {
+        auto db = beerocks::AgentDB::get();
+        for (const auto &radio : db->get_radios_list()) {
+            radios.push_back({radio->front.iface_mac, radio->front.iface_name});
+        }
+    }
+
+    for (const auto &radio : radios) {
         auto tlvAirtiesRadioCapability = cmdu_tx.addClass<airties::tlvAirtiesRadioCapability>();
         if (!tlvAirtiesRadioCapability) {
             LOG(ERROR) << "addClass airties::tlvAirtiesRadioCapability failed";
@@ -990,7 +1004,7 @@ bool tlvf_airties_utils::add_radio_capability(ieee1905_1::CmduMessageTx &cmdu_tx
 
         std::string radio_path;
         beerocks::bpl::m_ambiorix_cl.resolve_path(
-            wbapi_utils::search_path_radio_by_iface(radio->front.iface_name), radio_path);
+            wbapi_utils::search_path_radio_by_iface(radio.iface_name), radio_path);
 
         auto radio_obj = beerocks::bpl::m_ambiorix_cl.get_object(radio_path);
         if (!radio_obj) {
@@ -1003,7 +1017,7 @@ bool tlvf_airties_utils::add_radio_capability(ieee1905_1::CmduMessageTx &cmdu_tx
 
         auto str_vec = beerocks::string_utils::str_split(supported_standards, ',');
 
-        tlvAirtiesRadioCapability->radio_id() = radio->front.iface_mac;
+        tlvAirtiesRadioCapability->radio_id() = radio.mac;
         tlvAirtiesRadioCapability->standards().s_80211a =
             std::find(str_vec.begin(), str_vec.end(), "a") != str_vec.end() ? 1 : 0;
         tlvAirtiesRadioCapability->standards().s_80211b =

@@ -2900,75 +2900,89 @@ bool slave_thread::handle_cmdu_ap_manager_message(const std::string &fronthaul_i
         if (chipset_vendor.empty()) {
             bpl::get_ruid_chipset_vendor(notification->params().iface_mac, chipset_vendor);
         }
-        auto db    = AgentDB::get();
-        auto radio = db->radio(fronthaul_iface);
-        if (!radio) {
-            return false;
+        bool send_capability_report = false;
+        {
+            auto db    = AgentDB::get();
+            auto radio = db->radio(fronthaul_iface);
+            if (!radio) {
+                return false;
+            }
+
+            const bool prev_ht_supported  = radio->ht_supported;
+            const bool prev_vht_supported = radio->vht_supported;
+            const bool prev_he_supported  = radio->he_supported;
+            const bool prev_eht_supported = radio->eht_supported;
+
+            radio->front.iface_mac    = notification->params().iface_mac;
+            radio->number_of_antennas = notification->params().ant_num;
+            radio->antenna_gain_dB    = notification->params().ant_gain;
+            radio->tx_power_dB        = notification->params().tx_power;
+            radio->max_supported_bw   = notification->params().max_bandwidth;
+
+            radio->ht_supported  = notification->params().ht_supported;
+            radio->ht_capability = notification->params().ht_capability;
+            std::copy_n(notification->params().ht_mcs_set, beerocks::message::HT_MCS_SET_SIZE,
+                        radio->ht_mcs_set.begin());
+
+            radio->vht_supported  = notification->params().vht_supported;
+            radio->vht_capability = notification->params().vht_capability;
+            std::copy_n(notification->params().vht_mcs_set, beerocks::message::VHT_MCS_SET_SIZE,
+                        radio->vht_mcs_set.begin());
+
+            radio->he_supported     = notification->params().he_supported;
+            radio->he_capability    = notification->params().he_capability;
+            radio->wifi6_capability = notification->params().wifi6_capability;
+            std::copy_n(notification->params().he_mcs_set, beerocks::message::HE_MCS_SET_SIZE,
+                        radio->he_mcs_set.begin());
+
+            radio->eht_supported = notification->params().eht_supported;
+
+            const bool radio_capabilities_changed = (prev_ht_supported != radio->ht_supported) ||
+                                                    (prev_vht_supported != radio->vht_supported) ||
+                                                    (prev_he_supported != radio->he_supported) ||
+                                                    (prev_eht_supported != radio->eht_supported);
+
+            save_channel_params_to_db(fronthaul_iface, notification->cs_params());
+            if (notification->params().frequency_band != radio->wifi_channel.get_freq_type()) {
+                LOG(ERROR)
+                    << "Radio wifi channel's frequncy types does not match the frequency type "
+                       "of ACTION_APMANAGER_JOINED_NOTIFICATION message";
+                return false;
+            }
+
+            radio->front.zwdfs                 = notification->params().zwdfs;
+            radio->front.hybrid_mode_supported = notification->params().hybrid_mode_supported;
+
+            radio->front.radio_max_bss =
+                std::min(notification->radio_max_bss(), uint8_t(radio->front.bssids.size()));
+
+            radio->mscs_supported = static_cast<bool>(notification->radio_mscs_support());
+            radio->scs_supported  = static_cast<bool>(notification->radio_scs_support());
+
+            LOG(DEBUG) << "ZWDFS AP: " << radio->front.zwdfs << " MSCS support "
+                       << radio->mscs_supported << " SCS support " << radio->scs_supported;
+
+            fill_channel_list_to_agent_db(fronthaul_iface, notification->channel_list());
+
+            update_vaps_info(fronthaul_iface, notification->vap_list().vaps);
+            update_vaps_type(fronthaul_iface, notification->vap_type_list().vap_types);
+
+            send_capability_report =
+                radio_capabilities_changed && db->statuses.ap_autoconfiguration_completed;
         }
 
-        const bool prev_ht_supported  = radio->ht_supported;
-        const bool prev_vht_supported = radio->vht_supported;
-        const bool prev_he_supported  = radio->he_supported;
-        const bool prev_eht_supported = radio->eht_supported;
-
-        radio->front.iface_mac    = notification->params().iface_mac;
-        radio->number_of_antennas = notification->params().ant_num;
-        radio->antenna_gain_dB    = notification->params().ant_gain;
-        radio->tx_power_dB        = notification->params().tx_power;
-        radio->max_supported_bw   = notification->params().max_bandwidth;
-
-        radio->ht_supported  = notification->params().ht_supported;
-        radio->ht_capability = notification->params().ht_capability;
-        std::copy_n(notification->params().ht_mcs_set, beerocks::message::HT_MCS_SET_SIZE,
-                    radio->ht_mcs_set.begin());
-
-        radio->vht_supported  = notification->params().vht_supported;
-        radio->vht_capability = notification->params().vht_capability;
-        std::copy_n(notification->params().vht_mcs_set, beerocks::message::VHT_MCS_SET_SIZE,
-                    radio->vht_mcs_set.begin());
-
-        radio->he_supported     = notification->params().he_supported;
-        radio->he_capability    = notification->params().he_capability;
-        radio->wifi6_capability = notification->params().wifi6_capability;
-        std::copy_n(notification->params().he_mcs_set, beerocks::message::HE_MCS_SET_SIZE,
-                    radio->he_mcs_set.begin());
-
-        radio->eht_supported = notification->params().eht_supported;
-
-        const bool radio_capabilities_changed = (prev_ht_supported != radio->ht_supported) ||
-                                                (prev_vht_supported != radio->vht_supported) ||
-                                                (prev_he_supported != radio->he_supported) ||
-                                                (prev_eht_supported != radio->eht_supported);
-
-        save_channel_params_to_db(fronthaul_iface, notification->cs_params());
-        if (notification->params().frequency_band != radio->wifi_channel.get_freq_type()) {
-            LOG(ERROR) << "Radio wifi channel's frequncy types does not match the frequency type "
-                          "of ACTION_APMANAGER_JOINED_NOTIFICATION message";
-            return false;
-        }
-
-        radio->front.zwdfs                 = notification->params().zwdfs;
-        radio->front.hybrid_mode_supported = notification->params().hybrid_mode_supported;
-
-        radio->front.radio_max_bss =
-            std::min(notification->radio_max_bss(), uint8_t(radio->front.bssids.size()));
-
-        radio->mscs_supported = static_cast<bool>(notification->radio_mscs_support());
-        radio->scs_supported  = static_cast<bool>(notification->radio_scs_support());
-
-        LOG(DEBUG) << "ZWDFS AP: " << radio->front.zwdfs << " MSCS support "
-                   << radio->mscs_supported << " SCS support " << radio->scs_supported;
-
-        fill_channel_list_to_agent_db(fronthaul_iface, notification->channel_list());
-
-        update_vaps_info(fronthaul_iface, notification->vap_list().vaps);
-        update_vaps_type(fronthaul_iface, notification->vap_type_list().vap_types);
-
-        if (radio_capabilities_changed && db->statuses.ap_autoconfiguration_completed) {
+        // The capability report runs vendor handlers that can enter WBAPI; release AgentDB first.
+        if (send_capability_report) {
             LOG(INFO) << "Radio capabilities changed on " << fronthaul_iface
                       << ", sending AP_CAPABILITY_REPORT_MESSAGE";
             m_task_pool.send_event(eTaskType::CAPABILITY_REPORTING,
                                    CapabilityReportingTask::eEvent::AP_CAPABILITY);
+        }
+
+        auto db    = AgentDB::get();
+        auto radio = db->radio(fronthaul_iface);
+        if (!radio) {
+            return false;
         }
 
         radio->chipset_vendor = std::move(chipset_vendor);
@@ -5270,24 +5284,35 @@ bool slave_thread::agent_fsm()
         }
         m_platform_manager_client->send_cmdu(cmdu_tx);
 
-        auto db = AgentDB::get();
+        bool transport_configured = true;
+        {
+            auto db = AgentDB::get();
 
-        // Configure the transport process to bind the al_mac address
-        if (!m_broker_client->configure_al_mac(db->bridge.mac)) {
-            LOG(FATAL) << "Failed configuring transport process!";
-        }
+            // Configure the transport process to bind the al_mac address
+            if (!m_broker_client->configure_al_mac(db->bridge.mac)) {
+                LOG(ERROR) << "Failed configuring transport process!";
+                transport_configured = false;
+            }
 
-        // In certification mode, if prplMesh is configured with local controller, do not enable
-        // the transport process until agent has connected to controller. This way we prevent
-        // the agent from connecting to another controller in the testbed, which might still be
-        // running from a previous test.
-        if (!(db->device_conf.certification_mode && db->device_conf.local_controller)) {
-            if (db->device_conf.management_mode != BPL_MGMT_MODE_NOT_MULTIAP) {
-                // Configure the transport process to use the network bridge
-                if (!m_broker_client->configure_interfaces(db->bridge.iface_name, {}, true, true)) {
-                    LOG(FATAL) << "Failed configuring transport process!";
+            // In certification mode, if prplMesh is configured with local controller, do not enable
+            // the transport process until agent has connected to controller. This way we prevent
+            // the agent from connecting to another controller in the testbed, which might still be
+            // running from a previous test.
+            if (transport_configured &&
+                !(db->device_conf.certification_mode && db->device_conf.local_controller)) {
+                if (db->device_conf.management_mode != BPL_MGMT_MODE_NOT_MULTIAP) {
+                    // Configure the transport process to use the network bridge
+                    if (!m_broker_client->configure_interfaces(db->bridge.iface_name, {}, true,
+                                                               true)) {
+                        LOG(ERROR) << "Failed configuring transport process!";
+                        transport_configured = false;
+                    }
                 }
             }
+        } // Task dispatch can run work synchronously; release AgentDB first.
+        if (!transport_configured) {
+            agent_reset();
+            break;
         }
         LOG(TRACE) << "goto STATE_WAIT_FOR_AUTO_CONFIGURATION_COMPLETE";
         m_agent_state = STATE_WAIT_FOR_AUTO_CONFIGURATION_COMPLETE;

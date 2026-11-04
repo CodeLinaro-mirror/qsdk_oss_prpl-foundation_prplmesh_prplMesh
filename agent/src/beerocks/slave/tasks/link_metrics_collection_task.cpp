@@ -901,369 +901,381 @@ void LinkMetricsCollectionTask::handle_ap_metrics_response(ieee1905_1::CmduMessa
     auto mid = cmdu_rx.getMessageId();
     LOG(DEBUG) << "Received AP_METRICS_RESPONSE_MESSAGE, mid=" << std::hex << mid;
 
-    auto db = AgentDB::get();
+    {
+        auto db = AgentDB::get();
 
-    if (db->controller_info.bridge_mac == net::network_utils::ZERO_MAC) {
-        LOG(ERROR) << "controller_info.bridge_mac == ZERO_MAC. Skip AP_METRICS_RESPONSE_MESSAGE";
-        return;
-    }
-
-    /**
-     * If AP Metrics Response message does not correspond to a previously received and forwarded
-     * AP Metrics Query message (which we know because message id is not set), then forward message
-     * to controller.
-     * This might happen when channel utilization value has crossed configured threshold or when
-     * periodic metrics reporting interval has elapsed.
-     */
-    if (0 == mid) {
-        m_btl_ctx.forward_cmdu_to_controller(cmdu_rx);
-        return;
-    }
-
-    /**
-     * When periodic metrics reporting interval has elapsed, we emulate that we have received an
-     * AP Metrics Query message from controller. To differentiate real queries from emulated ones,
-     * we use a "special" mid value.
-     * Note that this design is flaw as a real query might also have this special mid value. This
-     * is just a quick and dirty fix to pass 4.7.5 and 4.7.6 for M1
-     * TODO: to be fixed as part of #1328
-     */
-    if (UINT16_MAX == mid) {
-        mid = 0;
-    }
-
-    // radio metrics
-    auto in_radio_metrics_tlv = cmdu_rx.getClass<wfa_map::tlvProfile2RadioMetrics>();
-    if (!in_radio_metrics_tlv) {
-        LOG(ERROR) << "Failed to get class tlvProfile2RadioMetrics";
-        return;
-    }
-    sRadioMetrics radio_metrics;
-    radio_metrics.radio_uid     = in_radio_metrics_tlv->radio_uid();
-    radio_metrics.noise         = in_radio_metrics_tlv->noise();
-    radio_metrics.transmit      = in_radio_metrics_tlv->transmit();
-    radio_metrics.receive_self  = in_radio_metrics_tlv->receive_self();
-    radio_metrics.receive_other = in_radio_metrics_tlv->receive_other();
-    m_radio_ap_metric_response.push_back(radio_metrics);
-
-    // bss metrics
-    auto ap_metrics_tlv_list = cmdu_rx.getClassList<wfa_map::tlvApMetrics>();
-    if (ap_metrics_tlv_list.empty()) {
-        LOG(WARNING) << "got empty ap metrics response for mid=" << std::hex << mid;
-    }
-    auto ap_extended_metrics_tlv_list = cmdu_rx.getClassList<wfa_map::tlvApExtendedMetrics>();
-    if (ap_extended_metrics_tlv_list.empty()) {
-        LOG(WARNING) << "got empty ap extended metrics response for mid=" << std::hex << mid;
-    }
-
-    uint16_t mid_index = mid ?: UINT16_MAX; // UINT16_MAX used for internal AP_METRICS requests
-    auto ap_metric_queries_map = m_ap_metric_query.find(mid_index);
-    if (ap_metric_queries_map == m_ap_metric_query.end()) {
-        LOG(ERROR) << "No AP_Metrics_Query map found for MID : " << std::hex << mid_index
-                   << " found";
-        return;
-    }
-    auto pending_responses_map = m_ap_metric_query_pending_responses.find(mid_index);
-    if (pending_responses_map == m_ap_metric_query_pending_responses.end()) {
-        LOG(ERROR) << "No pending AP_Metrics responses found for MID : " << std::hex << mid_index;
-        return;
-    }
-
-    LOG(INFO) << "Found AP_Metrics_Query map for MID : " << std::hex << mid_index;
-
-    for (const auto &ap_metrics_tlv : ap_metrics_tlv_list) {
-        wfa_map::tlvApExtendedMetrics *ap_extended_metrics_tlv = 0;
-
-        if (!ap_metrics_tlv) {
-            LOG(WARNING) << "found null ap_metrics_tlv in response, skipping. mid=" << std::hex
-                         << mid;
-            continue;
-        }
-
-        auto bssid_tlv = ap_metrics_tlv->bssid();
-        for (const auto &tmp : ap_extended_metrics_tlv_list) {
-            if (tmp->bssid() == bssid_tlv) {
-                ap_extended_metrics_tlv = &*tmp;
-                break;
-            }
-        }
-        auto mac = std::find_if(
-            ap_metric_queries_map->second.begin(), ap_metric_queries_map->second.end(),
-            [&](sApMetricsQuery const &query) {
-                return ((query.bssid == bssid_tlv) && (mid_index == ap_metric_queries_map->first));
-            });
-
-        if (mac == ap_metric_queries_map->second.end()) {
-            LOG(ERROR) << "Failed search in ap_metric_query for bssid: " << bssid_tlv
-                       << " from mid=" << std::hex << mid_index;
+        if (db->controller_info.bridge_mac == net::network_utils::ZERO_MAC) {
+            LOG(ERROR)
+                << "controller_info.bridge_mac == ZERO_MAC. Skip AP_METRICS_RESPONSE_MESSAGE";
             return;
         }
 
-        sApExtendedMetrics extended_metrics{.bssid = ap_metrics_tlv->bssid()};
-
-        if (ap_extended_metrics_tlv) {
-            extended_metrics.broadcast_bytes_sent = ap_extended_metrics_tlv->broadcast_bytes_sent();
-            extended_metrics.broadcast_bytes_received =
-                ap_extended_metrics_tlv->broadcast_bytes_received();
-            extended_metrics.multicast_bytes_sent = ap_extended_metrics_tlv->multicast_bytes_sent();
-            extended_metrics.multicast_bytes_received =
-                ap_extended_metrics_tlv->multicast_bytes_received();
-            extended_metrics.unicast_bytes_sent = ap_extended_metrics_tlv->unicast_bytes_sent();
-            extended_metrics.unicast_bytes_received =
-                ap_extended_metrics_tlv->unicast_bytes_received();
+        /**
+         * If AP Metrics Response message does not correspond to a previously received and forwarded
+         * AP Metrics Query message (which we know because message id is not set), then forward message
+         * to controller.
+         * This might happen when channel utilization value has crossed configured threshold or when
+         * periodic metrics reporting interval has elapsed.
+         */
+        if (0 == mid) {
+            m_btl_ctx.forward_cmdu_to_controller(cmdu_rx);
+            return;
         }
 
-        sApMetrics metric;
-        // Copy data to the response vector
-        metric.bssid               = ap_metrics_tlv->bssid();
-        metric.channel_utilization = ap_metrics_tlv->channel_utilization();
-        metric.number_of_stas_currently_associated =
-            ap_metrics_tlv->number_of_stas_currently_associated();
-        metric.estimated_service_parameters = ap_metrics_tlv->estimated_service_parameters();
-        auto info                           = ap_metrics_tlv->estimated_service_info_field();
-        for (size_t i = 0; i < ap_metrics_tlv->estimated_service_info_field_length(); i++) {
-            metric.estimated_service_info_field.push_back(info[i]);
+        /**
+         * When periodic metrics reporting interval has elapsed, we emulate that we have received an
+         * AP Metrics Query message from controller. To differentiate real queries from emulated ones,
+         * we use a "special" mid value.
+         * Note that this design is flaw as a real query might also have this special mid value. This
+         * is just a quick and dirty fix to pass 4.7.5 and 4.7.6 for M1
+         * TODO: to be fixed as part of #1328
+         */
+        if (UINT16_MAX == mid) {
+            mid = 0;
         }
 
-        // Check the BSSID to which STA is connected before adding it (to avoid duplication)
-        auto radio = db->get_radio_by_mac(metric.bssid, AgentDB::eMacType::BSSID);
-        if (!radio) {
-            LOG(ERROR) << "radio containing BSS " << metric.bssid << " not found";
-            continue;
+        // radio metrics
+        auto in_radio_metrics_tlv = cmdu_rx.getClass<wfa_map::tlvProfile2RadioMetrics>();
+        if (!in_radio_metrics_tlv) {
+            LOG(ERROR) << "Failed to get class tlvProfile2RadioMetrics";
+            return;
+        }
+        sRadioMetrics radio_metrics;
+        radio_metrics.radio_uid     = in_radio_metrics_tlv->radio_uid();
+        radio_metrics.noise         = in_radio_metrics_tlv->noise();
+        radio_metrics.transmit      = in_radio_metrics_tlv->transmit();
+        radio_metrics.receive_self  = in_radio_metrics_tlv->receive_self();
+        radio_metrics.receive_other = in_radio_metrics_tlv->receive_other();
+        m_radio_ap_metric_response.push_back(radio_metrics);
+
+        // bss metrics
+        auto ap_metrics_tlv_list = cmdu_rx.getClassList<wfa_map::tlvApMetrics>();
+        if (ap_metrics_tlv_list.empty()) {
+            LOG(WARNING) << "got empty ap metrics response for mid=" << std::hex << mid;
+        }
+        auto ap_extended_metrics_tlv_list = cmdu_rx.getClassList<wfa_map::tlvApExtendedMetrics>();
+        if (ap_extended_metrics_tlv_list.empty()) {
+            LOG(WARNING) << "got empty ap extended metrics response for mid=" << std::hex << mid;
         }
 
-        std::vector<sStaTrafficStats> traffic_stats_response;
+        uint16_t mid_index = mid ?: UINT16_MAX; // UINT16_MAX used for internal AP_METRICS requests
+        auto ap_metric_queries_map = m_ap_metric_query.find(mid_index);
+        if (ap_metric_queries_map == m_ap_metric_query.end()) {
+            LOG(ERROR) << "No AP_Metrics_Query map found for MID : " << std::hex << mid_index
+                       << " found";
+            return;
+        }
+        auto pending_responses_map = m_ap_metric_query_pending_responses.find(mid_index);
+        if (pending_responses_map == m_ap_metric_query_pending_responses.end()) {
+            LOG(ERROR) << "No pending AP_Metrics responses found for MID : " << std::hex
+                       << mid_index;
+            return;
+        }
 
-        for (const auto &sta_traffic :
-             cmdu_rx.getClassList<wfa_map::tlvAssociatedStaTrafficStats>()) {
-            if (!sta_traffic) {
-                LOG(ERROR) << "Failed to get class list for tlvAssociatedStaTrafficStats";
+        LOG(INFO) << "Found AP_Metrics_Query map for MID : " << std::hex << mid_index;
+
+        for (const auto &ap_metrics_tlv : ap_metrics_tlv_list) {
+            wfa_map::tlvApExtendedMetrics *ap_extended_metrics_tlv = 0;
+
+            if (!ap_metrics_tlv) {
+                LOG(WARNING) << "found null ap_metrics_tlv in response, skipping. mid=" << std::hex
+                             << mid;
                 continue;
             }
 
-            auto assoc_client = radio->associated_clients.find(sta_traffic->sta_mac());
-            if (assoc_client != radio->associated_clients.end() &&
-                assoc_client->second.bssid == metric.bssid) {
-                traffic_stats_response.push_back({
-                    sta_traffic->sta_mac(),
-                    sta_traffic->byte_sent(),
-                    sta_traffic->byte_received(),
-                    sta_traffic->packets_sent(),
-                    sta_traffic->packets_received(),
-                    sta_traffic->tx_packets_error(),
-                    sta_traffic->rx_packets_error(),
-                    sta_traffic->retransmission_count(),
-                });
+            auto bssid_tlv = ap_metrics_tlv->bssid();
+            for (const auto &tmp : ap_extended_metrics_tlv_list) {
+                if (tmp->bssid() == bssid_tlv) {
+                    ap_extended_metrics_tlv = &*tmp;
+                    break;
+                }
             }
-        }
+            auto mac = std::find_if(ap_metric_queries_map->second.begin(),
+                                    ap_metric_queries_map->second.end(),
+                                    [&](sApMetricsQuery const &query) {
+                                        return ((query.bssid == bssid_tlv) &&
+                                                (mid_index == ap_metric_queries_map->first));
+                                    });
 
-        std::vector<sStaLinkMetrics> link_metrics_response;
-        for (const auto &sta_link_metric :
-             cmdu_rx.getClassList<wfa_map::tlvAssociatedStaLinkMetrics>()) {
-            if (!sta_link_metric) {
-                LOG(ERROR) << "Failed getClassList<wfa_map::tlvAssociatedStaLinkMetrics>";
-                continue;
-            }
-            if (sta_link_metric->bssid_info_list_length() != 1) {
-                LOG(ERROR) << "sta_link_metric->bssid_info_list_length() should be equal to 1";
-                continue;
-            }
-            auto response_list = sta_link_metric->bssid_info_list(0);
-            if (std::get<1>(response_list).bssid == metric.bssid) {
-                link_metrics_response.push_back(
-                    {sta_link_metric->sta_mac(), std::get<1>(response_list)});
-            }
-        }
-
-        std::vector<sStaQosCtrlParams> qos_ctrl_response;
-        for (const auto &sta_qos_ctrl_params :
-             cmdu_rx.getClassList<wfa_map::tlvAssociatedWiFi6StaStatusReport>()) {
-            if (!sta_qos_ctrl_params) {
-                LOG(ERROR) << "Failed getClassList<wfa_map::tlvAssociatedWiFi6StaStatusReport>";
+            if (mac == ap_metric_queries_map->second.end()) {
+                LOG(ERROR) << "Failed search in ap_metric_query for bssid: " << bssid_tlv
+                           << " from mid=" << std::hex << mid_index;
                 return;
             }
-            auto assoc_client = radio->associated_clients.find(sta_qos_ctrl_params->sta_mac());
-            if (assoc_client != radio->associated_clients.end() &&
-                assoc_client->second.bssid == metric.bssid) {
-                uint8_t tid_list_length = sta_qos_ctrl_params->tid_queue_size_list_length();
 
-                sStaQosCtrlParams sta_qos_params;
-                sta_qos_params.sta_mac = sta_qos_ctrl_params->sta_mac();
-                for (uint8_t tid_index = 0; tid_index < tid_list_length; tid_index++) {
-                    auto tid_tuple        = sta_qos_ctrl_params->tid_queue_size_list(tid_index);
-                    auto &qos_ctrl_params = std::get<1>(tid_tuple);
-                    sta_qos_params.tid_queue_size[tid_index] = qos_ctrl_params.queue_size;
+            sApExtendedMetrics extended_metrics{.bssid = ap_metrics_tlv->bssid()};
+
+            if (ap_extended_metrics_tlv) {
+                extended_metrics.broadcast_bytes_sent =
+                    ap_extended_metrics_tlv->broadcast_bytes_sent();
+                extended_metrics.broadcast_bytes_received =
+                    ap_extended_metrics_tlv->broadcast_bytes_received();
+                extended_metrics.multicast_bytes_sent =
+                    ap_extended_metrics_tlv->multicast_bytes_sent();
+                extended_metrics.multicast_bytes_received =
+                    ap_extended_metrics_tlv->multicast_bytes_received();
+                extended_metrics.unicast_bytes_sent = ap_extended_metrics_tlv->unicast_bytes_sent();
+                extended_metrics.unicast_bytes_received =
+                    ap_extended_metrics_tlv->unicast_bytes_received();
+            }
+
+            sApMetrics metric;
+            // Copy data to the response vector
+            metric.bssid               = ap_metrics_tlv->bssid();
+            metric.channel_utilization = ap_metrics_tlv->channel_utilization();
+            metric.number_of_stas_currently_associated =
+                ap_metrics_tlv->number_of_stas_currently_associated();
+            metric.estimated_service_parameters = ap_metrics_tlv->estimated_service_parameters();
+            auto info                           = ap_metrics_tlv->estimated_service_info_field();
+            for (size_t i = 0; i < ap_metrics_tlv->estimated_service_info_field_length(); i++) {
+                metric.estimated_service_info_field.push_back(info[i]);
+            }
+
+            // Check the BSSID to which STA is connected before adding it (to avoid duplication)
+            auto radio = db->get_radio_by_mac(metric.bssid, AgentDB::eMacType::BSSID);
+            if (!radio) {
+                LOG(ERROR) << "radio containing BSS " << metric.bssid << " not found";
+                continue;
+            }
+
+            std::vector<sStaTrafficStats> traffic_stats_response;
+
+            for (const auto &sta_traffic :
+                 cmdu_rx.getClassList<wfa_map::tlvAssociatedStaTrafficStats>()) {
+                if (!sta_traffic) {
+                    LOG(ERROR) << "Failed to get class list for tlvAssociatedStaTrafficStats";
+                    continue;
                 }
 
-                qos_ctrl_response.push_back({sta_qos_params});
+                auto assoc_client = radio->associated_clients.find(sta_traffic->sta_mac());
+                if (assoc_client != radio->associated_clients.end() &&
+                    assoc_client->second.bssid == metric.bssid) {
+                    traffic_stats_response.push_back({
+                        sta_traffic->sta_mac(),
+                        sta_traffic->byte_sent(),
+                        sta_traffic->byte_received(),
+                        sta_traffic->packets_sent(),
+                        sta_traffic->packets_received(),
+                        sta_traffic->tx_packets_error(),
+                        sta_traffic->rx_packets_error(),
+                        sta_traffic->retransmission_count(),
+                    });
+                }
             }
+
+            std::vector<sStaLinkMetrics> link_metrics_response;
+            for (const auto &sta_link_metric :
+                 cmdu_rx.getClassList<wfa_map::tlvAssociatedStaLinkMetrics>()) {
+                if (!sta_link_metric) {
+                    LOG(ERROR) << "Failed getClassList<wfa_map::tlvAssociatedStaLinkMetrics>";
+                    continue;
+                }
+                if (sta_link_metric->bssid_info_list_length() != 1) {
+                    LOG(ERROR) << "sta_link_metric->bssid_info_list_length() should be equal to 1";
+                    continue;
+                }
+                auto response_list = sta_link_metric->bssid_info_list(0);
+                if (std::get<1>(response_list).bssid == metric.bssid) {
+                    link_metrics_response.push_back(
+                        {sta_link_metric->sta_mac(), std::get<1>(response_list)});
+                }
+            }
+
+            std::vector<sStaQosCtrlParams> qos_ctrl_response;
+            for (const auto &sta_qos_ctrl_params :
+                 cmdu_rx.getClassList<wfa_map::tlvAssociatedWiFi6StaStatusReport>()) {
+                if (!sta_qos_ctrl_params) {
+                    LOG(ERROR) << "Failed getClassList<wfa_map::tlvAssociatedWiFi6StaStatusReport>";
+                    return;
+                }
+                auto assoc_client = radio->associated_clients.find(sta_qos_ctrl_params->sta_mac());
+                if (assoc_client != radio->associated_clients.end() &&
+                    assoc_client->second.bssid == metric.bssid) {
+                    uint8_t tid_list_length = sta_qos_ctrl_params->tid_queue_size_list_length();
+
+                    sStaQosCtrlParams sta_qos_params;
+                    sta_qos_params.sta_mac = sta_qos_ctrl_params->sta_mac();
+                    for (uint8_t tid_index = 0; tid_index < tid_list_length; tid_index++) {
+                        auto tid_tuple        = sta_qos_ctrl_params->tid_queue_size_list(tid_index);
+                        auto &qos_ctrl_params = std::get<1>(tid_tuple);
+                        sta_qos_params.tid_queue_size[tid_index] = qos_ctrl_params.queue_size;
+                    }
+
+                    qos_ctrl_response.push_back({sta_qos_params});
+                }
+            }
+
+            // Fill a response vector
+            m_ap_metric_response.push_back({
+                metric,
+                extended_metrics,
+                traffic_stats_response,
+                link_metrics_response,
+                qos_ctrl_response,
+            });
+
+            // Remove an entry from the processed query
+            ap_metric_queries_map->second.erase(
+                std::remove_if(ap_metric_queries_map->second.begin(),
+                               ap_metric_queries_map->second.end(),
+                               [&](sApMetricsQuery const &query) {
+                                   return ((mac->bssid == query.bssid) &&
+                                           (mid_index == ap_metric_queries_map->first));
+                               }),
+                ap_metric_queries_map->second.end());
         }
-
-        // Fill a response vector
-        m_ap_metric_response.push_back({
-            metric,
-            extended_metrics,
-            traffic_stats_response,
-            link_metrics_response,
-            qos_ctrl_response,
-        });
-
-        // Remove an entry from the processed query
-        ap_metric_queries_map->second.erase(
-            std::remove_if(ap_metric_queries_map->second.begin(),
-                           ap_metric_queries_map->second.end(),
-                           [&](sApMetricsQuery const &query) {
-                               return ((mac->bssid == query.bssid) &&
-                                       (mid_index == ap_metric_queries_map->first));
-                           }),
-            ap_metric_queries_map->second.end());
-    }
-    auto &pending_responses = pending_responses_map->second;
-    if (pending_responses == 0) {
-        LOG(DEBUG) << "pending AP_Metrics responses is already zero for MID : " << std::hex
-                   << mid_index;
-        return;
-    }
-
-    --pending_responses;
-    if (pending_responses > 0) {
-        LOG(DEBUG) << "Still expecting " << pending_responses << " AP metrics monitor responses.";
-        return;
-    }
-
-    if (!ap_metric_queries_map->second.empty()) {
-        LOG(WARNING) << "Missing " << ap_metric_queries_map->second.size()
-                     << " AP metrics entries for MID : " << std::hex << mid_index
-                     << ". Sending partial AP_METRICS_RESPONSE_MESSAGE";
-    }
-
-    m_ap_metric_query.erase(ap_metric_queries_map);
-    m_ap_metric_query_pending_responses.erase(pending_responses_map);
-
-    // We received all responses - prepare and send response message to the controller
-    auto cmdu_header = m_cmdu_tx.create(mid, ieee1905_1::eMessageType::AP_METRICS_RESPONSE_MESSAGE);
-
-    if (!cmdu_header) {
-        LOG(ERROR) << "Failed building IEEE1905 AP_METRICS_RESPONSE_MESSAGE";
-        return;
-    }
-
-    // Prepare tlvApMetrics for each processed query
-    for (const auto &response : m_ap_metric_response) {
-        auto ap_metrics_response_tlv = m_cmdu_tx.addClass<wfa_map::tlvApMetrics>();
-        if (!ap_metrics_response_tlv) {
-            LOG(ERROR) << "Failed addClass<wfa_map::tlvApMetrics>";
+        auto &pending_responses = pending_responses_map->second;
+        if (pending_responses == 0) {
+            LOG(DEBUG) << "pending AP_Metrics responses is already zero for MID : " << std::hex
+                       << mid_index;
             return;
         }
 
-        ap_metrics_response_tlv->bssid()               = response.metric.bssid;
-        ap_metrics_response_tlv->channel_utilization() = response.metric.channel_utilization;
-        ap_metrics_response_tlv->number_of_stas_currently_associated() =
-            response.metric.number_of_stas_currently_associated;
-        ap_metrics_response_tlv->estimated_service_parameters() =
-            response.metric.estimated_service_parameters;
-        if (!ap_metrics_response_tlv->alloc_estimated_service_info_field(
-                response.metric.estimated_service_info_field.size())) {
-            LOG(ERROR) << "Couldn't allocate "
-                          "ap_metrics_response_tlv->alloc_estimated_service_info_field";
-            return;
-        }
-        std::copy_n(response.metric.estimated_service_info_field.begin(),
-                    response.metric.estimated_service_info_field.size(),
-                    ap_metrics_response_tlv->estimated_service_info_field());
-
-        auto ap_extended_metrics_tlv = m_cmdu_tx.addClass<wfa_map::tlvApExtendedMetrics>();
-
-        if (!ap_extended_metrics_tlv) {
-            LOG(ERROR) << "Failed addClass<wfa_map::tlvApExtendedMetrics>";
+        --pending_responses;
+        if (pending_responses > 0) {
+            LOG(DEBUG) << "Still expecting " << pending_responses
+                       << " AP metrics monitor responses.";
             return;
         }
 
-        ap_extended_metrics_tlv->bssid()              = response.extended_metric.bssid;
-        ap_extended_metrics_tlv->unicast_bytes_sent() = response.extended_metric.unicast_bytes_sent;
-        ap_extended_metrics_tlv->unicast_bytes_received() =
-            response.extended_metric.unicast_bytes_received;
-        ap_extended_metrics_tlv->broadcast_bytes_sent() =
-            response.extended_metric.broadcast_bytes_sent;
-        ap_extended_metrics_tlv->broadcast_bytes_received() =
-            response.extended_metric.broadcast_bytes_received;
-        ap_extended_metrics_tlv->multicast_bytes_sent() =
-            response.extended_metric.multicast_bytes_sent;
-        ap_extended_metrics_tlv->multicast_bytes_received() =
-            response.extended_metric.multicast_bytes_received;
-
-        for (auto &stat : response.sta_traffic_stats) {
-            auto sta_traffic_response_tlv =
-                m_cmdu_tx.addClass<wfa_map::tlvAssociatedStaTrafficStats>();
-
-            if (!sta_traffic_response_tlv) {
-                LOG(ERROR) << "Failed addClass<wfa_map::tlvAssociatedStaTrafficStats>";
-                continue;
-            }
-
-            sta_traffic_response_tlv->sta_mac()              = stat.sta_mac;
-            sta_traffic_response_tlv->byte_sent()            = stat.byte_sent;
-            sta_traffic_response_tlv->byte_received()        = stat.byte_received;
-            sta_traffic_response_tlv->packets_sent()         = stat.packets_sent;
-            sta_traffic_response_tlv->packets_received()     = stat.packets_received;
-            sta_traffic_response_tlv->tx_packets_error()     = stat.tx_packets_error;
-            sta_traffic_response_tlv->rx_packets_error()     = stat.rx_packets_error;
-            sta_traffic_response_tlv->retransmission_count() = stat.retransmission_count;
-
-            // adding, currently only with sta-mac set, an associated sta EXTENDED link metrics tlv
-            auto extended = m_cmdu_tx.addClass<wfa_map::tlvAssociatedStaExtendedLinkMetrics>();
-            if (!extended) {
-                LOG(ERROR) << "adding wfa_map::tlvAssociatedStaExtendedLinkMetrics failed";
-                continue;
-            }
-            extended->associated_sta() = stat.sta_mac;
+        if (!ap_metric_queries_map->second.empty()) {
+            LOG(WARNING) << "Missing " << ap_metric_queries_map->second.size()
+                         << " AP metrics entries for MID : " << std::hex << mid_index
+                         << ". Sending partial AP_METRICS_RESPONSE_MESSAGE";
         }
 
-        for (auto &link_metric : response.sta_link_metrics) {
-            auto sta_link_metric_response_tlv =
-                m_cmdu_tx.addClass<wfa_map::tlvAssociatedStaLinkMetrics>();
+        m_ap_metric_query.erase(ap_metric_queries_map);
+        m_ap_metric_query_pending_responses.erase(pending_responses_map);
 
-            if (!sta_link_metric_response_tlv) {
-                LOG(ERROR) << "Failed addClass<wfa_map::tlvAssociatedStaLinkMetrics>";
-                continue;
-            }
+        // We received all responses - prepare and send response message to the controller
+        auto cmdu_header =
+            m_cmdu_tx.create(mid, ieee1905_1::eMessageType::AP_METRICS_RESPONSE_MESSAGE);
 
-            sta_link_metric_response_tlv->sta_mac() = link_metric.sta_mac;
-            if (!sta_link_metric_response_tlv->alloc_bssid_info_list(1)) {
-                LOG(ERROR) << "Failed alloc_bssid_info_list";
-                continue;
-            }
-            auto &sta_link_metric_response =
-                std::get<1>(sta_link_metric_response_tlv->bssid_info_list(0));
-            sta_link_metric_response = link_metric.bssid_info;
+        if (!cmdu_header) {
+            LOG(ERROR) << "Failed building IEEE1905 AP_METRICS_RESPONSE_MESSAGE";
+            return;
         }
 
-        // For each station one "Associated Wifi 6 Sta Status tlv" is added to
-        // "AP Metrics Response Message". And value of the tlv fields are populated
-        // with values from reponse vector.
-        for (auto &qos_control_params : response.sta_wifi_6_status) {
-            auto sta_wifi6_status_report_response_tlv =
-                m_cmdu_tx.addClass<wfa_map::tlvAssociatedWiFi6StaStatusReport>();
-
-            if (!sta_wifi6_status_report_response_tlv) {
-                LOG(ERROR) << "Failed addClass<wfa_map::tlvAssociatedWiFi6StaStatusReport>";
+        // Prepare tlvApMetrics for each processed query
+        for (const auto &response : m_ap_metric_response) {
+            auto ap_metrics_response_tlv = m_cmdu_tx.addClass<wfa_map::tlvApMetrics>();
+            if (!ap_metrics_response_tlv) {
+                LOG(ERROR) << "Failed addClass<wfa_map::tlvApMetrics>";
                 return;
             }
 
-            sta_wifi6_status_report_response_tlv->sta_mac() = qos_control_params.sta_mac;
-            if (!sta_wifi6_status_report_response_tlv->alloc_tid_queue_size_list(
-                    IEEE80211_QOS_TID_MAX_UP)) {
-                LOG(ERROR) << "alloc_tid_queue_size_list() has failed!";
+            ap_metrics_response_tlv->bssid()               = response.metric.bssid;
+            ap_metrics_response_tlv->channel_utilization() = response.metric.channel_utilization;
+            ap_metrics_response_tlv->number_of_stas_currently_associated() =
+                response.metric.number_of_stas_currently_associated;
+            ap_metrics_response_tlv->estimated_service_parameters() =
+                response.metric.estimated_service_parameters;
+            if (!ap_metrics_response_tlv->alloc_estimated_service_info_field(
+                    response.metric.estimated_service_info_field.size())) {
+                LOG(ERROR) << "Couldn't allocate "
+                              "ap_metrics_response_tlv->alloc_estimated_service_info_field";
                 return;
             }
-            for (uint8_t n = 0; n < IEEE80211_QOS_TID_MAX_UP; n++) {
-                auto &ap_assoc_wifi_6_sta_status_report =
-                    std::get<1>(sta_wifi6_status_report_response_tlv->tid_queue_size_list(n));
-                ap_assoc_wifi_6_sta_status_report.tid        = n;
-                ap_assoc_wifi_6_sta_status_report.queue_size = qos_control_params.tid_queue_size[n];
+            std::copy_n(response.metric.estimated_service_info_field.begin(),
+                        response.metric.estimated_service_info_field.size(),
+                        ap_metrics_response_tlv->estimated_service_info_field());
+
+            auto ap_extended_metrics_tlv = m_cmdu_tx.addClass<wfa_map::tlvApExtendedMetrics>();
+
+            if (!ap_extended_metrics_tlv) {
+                LOG(ERROR) << "Failed addClass<wfa_map::tlvApExtendedMetrics>";
+                return;
+            }
+
+            ap_extended_metrics_tlv->bssid() = response.extended_metric.bssid;
+            ap_extended_metrics_tlv->unicast_bytes_sent() =
+                response.extended_metric.unicast_bytes_sent;
+            ap_extended_metrics_tlv->unicast_bytes_received() =
+                response.extended_metric.unicast_bytes_received;
+            ap_extended_metrics_tlv->broadcast_bytes_sent() =
+                response.extended_metric.broadcast_bytes_sent;
+            ap_extended_metrics_tlv->broadcast_bytes_received() =
+                response.extended_metric.broadcast_bytes_received;
+            ap_extended_metrics_tlv->multicast_bytes_sent() =
+                response.extended_metric.multicast_bytes_sent;
+            ap_extended_metrics_tlv->multicast_bytes_received() =
+                response.extended_metric.multicast_bytes_received;
+
+            for (auto &stat : response.sta_traffic_stats) {
+                auto sta_traffic_response_tlv =
+                    m_cmdu_tx.addClass<wfa_map::tlvAssociatedStaTrafficStats>();
+
+                if (!sta_traffic_response_tlv) {
+                    LOG(ERROR) << "Failed addClass<wfa_map::tlvAssociatedStaTrafficStats>";
+                    continue;
+                }
+
+                sta_traffic_response_tlv->sta_mac()              = stat.sta_mac;
+                sta_traffic_response_tlv->byte_sent()            = stat.byte_sent;
+                sta_traffic_response_tlv->byte_received()        = stat.byte_received;
+                sta_traffic_response_tlv->packets_sent()         = stat.packets_sent;
+                sta_traffic_response_tlv->packets_received()     = stat.packets_received;
+                sta_traffic_response_tlv->tx_packets_error()     = stat.tx_packets_error;
+                sta_traffic_response_tlv->rx_packets_error()     = stat.rx_packets_error;
+                sta_traffic_response_tlv->retransmission_count() = stat.retransmission_count;
+
+                // adding, currently only with sta-mac set, an associated sta EXTENDED link metrics tlv
+                auto extended = m_cmdu_tx.addClass<wfa_map::tlvAssociatedStaExtendedLinkMetrics>();
+                if (!extended) {
+                    LOG(ERROR) << "adding wfa_map::tlvAssociatedStaExtendedLinkMetrics failed";
+                    continue;
+                }
+                extended->associated_sta() = stat.sta_mac;
+            }
+
+            for (auto &link_metric : response.sta_link_metrics) {
+                auto sta_link_metric_response_tlv =
+                    m_cmdu_tx.addClass<wfa_map::tlvAssociatedStaLinkMetrics>();
+
+                if (!sta_link_metric_response_tlv) {
+                    LOG(ERROR) << "Failed addClass<wfa_map::tlvAssociatedStaLinkMetrics>";
+                    continue;
+                }
+
+                sta_link_metric_response_tlv->sta_mac() = link_metric.sta_mac;
+                if (!sta_link_metric_response_tlv->alloc_bssid_info_list(1)) {
+                    LOG(ERROR) << "Failed alloc_bssid_info_list";
+                    continue;
+                }
+                auto &sta_link_metric_response =
+                    std::get<1>(sta_link_metric_response_tlv->bssid_info_list(0));
+                sta_link_metric_response = link_metric.bssid_info;
+            }
+
+            // For each station one "Associated Wifi 6 Sta Status tlv" is added to
+            // "AP Metrics Response Message". And value of the tlv fields are populated
+            // with values from reponse vector.
+            for (auto &qos_control_params : response.sta_wifi_6_status) {
+                auto sta_wifi6_status_report_response_tlv =
+                    m_cmdu_tx.addClass<wfa_map::tlvAssociatedWiFi6StaStatusReport>();
+
+                if (!sta_wifi6_status_report_response_tlv) {
+                    LOG(ERROR) << "Failed addClass<wfa_map::tlvAssociatedWiFi6StaStatusReport>";
+                    return;
+                }
+
+                sta_wifi6_status_report_response_tlv->sta_mac() = qos_control_params.sta_mac;
+                if (!sta_wifi6_status_report_response_tlv->alloc_tid_queue_size_list(
+                        IEEE80211_QOS_TID_MAX_UP)) {
+                    LOG(ERROR) << "alloc_tid_queue_size_list() has failed!";
+                    return;
+                }
+                for (uint8_t n = 0; n < IEEE80211_QOS_TID_MAX_UP; n++) {
+                    auto &ap_assoc_wifi_6_sta_status_report =
+                        std::get<1>(sta_wifi6_status_report_response_tlv->tid_queue_size_list(n));
+                    ap_assoc_wifi_6_sta_status_report.tid = n;
+                    ap_assoc_wifi_6_sta_status_report.queue_size =
+                        qos_control_params.tid_queue_size[n];
+                }
             }
         }
-    }
+
+    } // Vendor handlers can enter WBAPI; release AgentDB first.
 
     // add radios tlv
     for (auto &response : m_radio_ap_metric_response) {
