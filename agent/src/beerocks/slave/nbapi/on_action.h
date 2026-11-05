@@ -16,7 +16,7 @@ namespace agent {
 namespace actions {
 
 /**
- * @brief Callback type used by the WPS action handler.
+ * @brief Callback type used by the WPS action handler for the action TriggerLocal.
  * Should run WPS PBC automatically (AP vs bSTA decided internally).
  *
  * @return true on success, false on failure.
@@ -28,6 +28,21 @@ using WpsAutoCb = std::function<bool()>;
  * Must be set during agent startup (after BackhaulManager is constructed).
  */
 void set_wps_callback(WpsAutoCb auto_cb);
+
+/**
+ * @brief Callback type used by the WPS action handler for the action NotifyController.
+ * Should hand the press to the thread that runs the bSTA path, local WPS PBC or the Multi-AP
+ * Push-Button Request (decided there), and return at once.
+ *
+ * @return true when the press was handed over, false when it was not.
+ */
+using PbcNotifyControllerCb = std::function<bool()>;
+
+/**
+ * @brief Install the NotifyController callback.
+ * Must be set during agent startup (after BackhaulManager is constructed).
+ */
+void set_pbc_notify_controller_callback(PbcNotifyControllerCb cb);
 
 /**
  * @brief Register the NBAPI functions exposed by the Agent.

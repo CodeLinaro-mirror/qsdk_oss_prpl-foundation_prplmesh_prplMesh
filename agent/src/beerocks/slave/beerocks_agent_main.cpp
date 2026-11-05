@@ -614,7 +614,10 @@ static int run_beerocks_slave(beerocks::config_file::sConfigSlave &beerocks_slav
 #ifdef ENABLE_NBAPI
     // Provide the auto WPS callback (decides AP vs bSTA internally)
     prplmesh::agent::actions::set_wps_callback(
-        [&backhaul_manager]() -> bool { return backhaul_manager.initiate_wps_pbc_auto(); });
+        [&backhaul_manager]() -> bool { return backhaul_manager.initiate_pbc_trigger_local(); });
+
+    prplmesh::agent::actions::set_pbc_notify_controller_callback(
+        [&backhaul_manager]() -> bool { return backhaul_manager.request_pbc_notify_controller(); });
 #endif //ENABLE_NBAPI
 
     auto agent = start_agent_thread(interfaces_map, beerocks_slave_conf, argc, argv);

@@ -155,6 +155,29 @@ public:
     bool initiate_wps_pbc_auto();
 
     /**
+     * @brief Hands a push-button press with the action NotifyController to the BackhaulManager
+     * thread.
+     *
+     * Can be called from any thread. The press is queued on an eventfd that the BackhaulManager
+     * event loop reads, and initiate_pbc_notify_controller() runs on the BackhaulManager thread.
+     * The result of that run is only logged.
+     *
+     * @return true when the press was queued, false when it was not queued.
+     */
+    bool request_pbc_notify_controller();
+
+    /**
+     * @brief Handles a push-button press with the action TriggerLocal.
+     *
+     * Logs the action, the path and the Multi-AP Push-Button Onboarding Support bit of the
+     * Controller, then runs initiate_wps_pbc_auto() on the caller thread. The Controller is not
+     * contacted.
+     *
+     * @return The result of initiate_wps_pbc_auto().
+     */
+    bool initiate_pbc_trigger_local();
+
+    /**
      * @brief Triggers WPS PBC (backhaul STA) on provided frequency
      *
      * @param freq frequency on which WPS PBC will be triggerd
@@ -667,6 +690,31 @@ private:
      * Broker client to exchange CMDU messages with broker server running in transport process.
      */
     std::shared_ptr<beerocks::btl::BrokerClient> m_broker_client;
+
+    /**
+     * Event file descriptor (semaphore mode) that queues push-button presses with the action
+     * NotifyController for the BackhaulManager thread. One read handles one press.
+     */
+    int m_pbc_press_event_fd = beerocks::net::FileDescriptor::invalid_descriptor;
+
+    /**
+     * @brief Handles one push-button press with the action NotifyController. Runs on the
+     * BackhaulManager thread only.
+     *
+     * The path depends on the onboarding state and on the Controller support:
+     *  - If the agent is not onboarded (same gate as initiate_wps_pbc_auto()), WPS PBC is
+     *    triggered on the Endpoint (bSTA) interface(s).
+     *  - If the agent is onboarded and the Controller does not support Multi-AP push-button
+     *    onboarding, WPS PBC is triggered on the fronthaul AP interfaces. 6 GHz radios are
+     *    skipped (no WPS on 6 GHz).
+     *  - Otherwise, one Multi-AP Push-Button Request message is sent to the Controller. No local
+     *    WPS is started, also when the send fails.
+     *
+     * The chosen path is logged. A failure is logged as an error.
+     *
+     * @return true when the WPS start or the Request was sent, false on failure.
+     */
+    bool initiate_pbc_notify_controller();
 
 private:
     /**

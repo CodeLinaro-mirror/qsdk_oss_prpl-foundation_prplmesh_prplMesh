@@ -145,16 +145,56 @@
 
         /* Provides control and status parameters related to Wi-Fi Protected Setup (WPS) functionality on the agent. */
         %persistent object WPS {
+            /* What a push-button press (InitiateWPSPBC() without Action) does once the agent is
+             * onboarded. Values:
+             *   NotifyController - send a Multi-AP Push-Button Request message to the Controller.
+             *                      The Controller starts the push-button onboarding (mesh-wide or
+             *                      on this agent only). If the Controller does not support
+             *                      Multi-AP push-button onboarding, WPS is triggered on the Access
+             *                      Point interfaces (Fronthauls).
+             *   TriggerLocal - trigger WPS on the Access Point interfaces (Fronthauls) of this
+             *                  agent only. The Controller is not contacted.
+             */
+            %persistent string PBCInitiationAction {
+                default "NotifyController";
+                on action validate call check_enum [
+                            "NotifyController",
+                            "TriggerLocal"
+                        ];
+            }
+
             /**
             * InitiateWPSPBC
             *
             * Triggers a WPS Push Button Connect (PBC) action on the agent.
             *
-            * When invoked, the agent will check its onboarding status:
-            *   - If not onboarded: triggers WPS on Endpoint interfaces (bSTA).
-            *   - If onboarded: triggers WPS on Access Point interfaces (Fronthauls).
+            * Action (optional): "NotifyController" or "TriggerLocal". It overrides
+            * PBCInitiationAction for this call only. Without Action, the call follows
+            * PBCInitiationAction. Any other value gives an error, and the agent takes no
+            * onboarding action.
+            *
+            * Behavior:
+            *   - If not onboarded: triggers WPS on Endpoint interfaces (bSTA), for both actions.
+            *   - TriggerLocal: triggers WPS on Access Point interfaces (Fronthauls).
+            *   - NotifyController, and the Controller does not support Multi-AP push-button
+            *     onboarding: triggers WPS on Access Point interfaces (Fronthauls).
+            *   - NotifyController, and the Controller supports it: sends one Multi-AP
+            *     Push-Button Request message to the Controller and starts no local WPS. There is
+            *     no local WPS fallback when the Request is not sent.
+            *
+            * With the default NotifyController, each caller without Action (button, user
+            * interface, ACS, application) sends the press to the Controller when the Controller
+            * supports Multi-AP push-button onboarding. A caller that needs WPS on this agent only
+            * passes Action = "TriggerLocal".
+            *
+            * Return:
+            *   - TriggerLocal: success when WPS was triggered, an error otherwise.
+            *   - NotifyController: returns at once. Success means that the agent accepted the
+            *     press. It does not mean that WPS started or that the Request was sent. The
+            *     agent logs the chosen path and each failure. An error means that the agent
+            *     could not accept the press.
             */
-            %instance bool InitiateWPSPBC();
+            %instance bool InitiateWPSPBC(%in string Action);
         }
 
     @AGENT_ROOT_DM_Footer@
