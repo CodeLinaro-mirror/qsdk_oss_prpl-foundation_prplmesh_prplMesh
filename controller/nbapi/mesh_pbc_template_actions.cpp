@@ -475,6 +475,106 @@ eMeshPbcBssConfigResult mesh_pbc_get_bss_config(const std::string &ssc_template_
     return eMeshPbcBssConfigResult::FOUND;
 }
 
+static void event_mesh_pbc_template_configuration_changed(const char *const sig_name,
+                                                          const amxc_var_t *const data,
+                                                          void *const priv)
+{
+    if (!templates_events_enabled()) {
+        return;
+    }
+    if (!amxd_dm_signal_get_object(beerocks::nbapi::Amxrt::getDatamodel(), data)) {
+        LOG(WARNING) << "Failed to get " << TEMPLATES_ROOT_DM << "." << MESH_PBC_TEMPLATE_TABLE
+                     << " instance from signal";
+        return;
+    }
+    LOG(DEBUG) << "event_mesh_pbc_template_configuration_changed";
+    templates_request_apply();
+}
+
+static void event_mesh_pbc_template_instance_changed(const char *const sig_name,
+                                                     const amxc_var_t *const data, void *const priv)
+{
+    if (!templates_events_enabled()) {
+        return;
+    }
+    if (!amxd_dm_signal_get_object(beerocks::nbapi::Amxrt::getDatamodel(), data)) {
+        LOG(WARNING) << "Failed to get " << TEMPLATES_ROOT_DM << "." << MESH_PBC_TEMPLATE_TABLE
+                     << " from instance signal";
+        return;
+    }
+    LOG(DEBUG) << "event_mesh_pbc_template_instance_changed";
+    templates_request_apply();
+}
+
+/**
+ * @brief Removes the entries that are not an SSCTemplate instance from SSCTemplateReferences.
+ *
+ * Runs after each delete of an SSCTemplate instance. A saved list with an entry that is not an
+ * SSCTemplate instance does not load, because each entry is validated. Each list keeps only
+ * the entries that still name an existing SSCTemplate instance, so the write is valid also
+ * when several instances were deleted before the events are handled. A list that cannot be
+ * split is cleared.
+ */
+static void event_mesh_pbc_ssc_template_removed(const char *const sig_name,
+                                                const amxc_var_t *const data, void *const priv)
+{
+    auto dm              = beerocks::nbapi::Amxrt::getDatamodel();
+    amxd_object_t *table = amxd_dm_findf(dm, "%s.%s", TEMPLATES_ROOT_DM, MESH_PBC_TEMPLATE_TABLE);
+    if (!table) {
+        return;
+    }
+    amxd_object_for_each(instance, it, table)
+    {
+        amxd_object_t *mesh_pbc_template = amxc_container_of(it, amxd_object_t, it);
+        const std::string list = get_param_string(mesh_pbc_template, SSC_TEMPLATE_REFS_PARAM);
+        std::vector<std::string> entries;
+        const bool split = mesh_pbc_split_csv(list, entries);
+        std::string kept;
+        std::string removed;
+        for (const auto &entry : entries) {
+            if (split && mesh_pbc_resolve_templates_reference(entry, SSC_TEMPLATE_TABLE)) {
+                kept += (kept.empty() ? "" : ",") + entry;
+            } else {
+                removed += (removed.empty() ? "" : ",") + entry;
+            }
+        }
+        if (split && removed.empty()) {
+            continue;
+        }
+        if (!split) {
+            kept.clear();
+            removed = list;
+        }
+        amxd_trans_t transaction;
+        if (amxd_trans_init(&transaction) != amxd_status_ok) {
+            LOG(ERROR) << "Failed to initialize the transaction for " << SSC_TEMPLATE_REFS_PARAM;
+            continue;
+        }
+        amxd_trans_select_object(&transaction, mesh_pbc_template);
+        amxd_trans_set_value(cstring_t, &transaction, SSC_TEMPLATE_REFS_PARAM, kept.c_str());
+        const amxd_status_t status = amxd_trans_apply(&transaction, dm);
+        amxd_trans_clean(&transaction);
+        const std::string path = mesh_pbc_instance_path(MESH_PBC_TEMPLATE_TABLE, mesh_pbc_template);
+        if (status != amxd_status_ok) {
+            LOG(ERROR) << "Failed to remove \"" << removed << "\" from " << path << "."
+                       << SSC_TEMPLATE_REFS_PARAM << ": " << amxd_status_string(status);
+            continue;
+        }
+        LOG(INFO) << path << "." << SSC_TEMPLATE_REFS_PARAM << ": removed \"" << removed
+                  << "\", not an SSCTemplate instance";
+    }
+}
+
+std::vector<beerocks::nbapi::sEvents> get_mesh_pbc_template_events_list(void)
+{
+    return {
+        {"event_mesh_pbc_template_configuration_changed",
+         event_mesh_pbc_template_configuration_changed},
+        {"event_mesh_pbc_template_instance_changed", event_mesh_pbc_template_instance_changed},
+        {"event_mesh_pbc_ssc_template_removed", event_mesh_pbc_ssc_template_removed},
+    };
+}
+
 std::vector<beerocks::nbapi::sActionsCallback> get_mesh_pbc_template_actions_list(void)
 {
     return {
