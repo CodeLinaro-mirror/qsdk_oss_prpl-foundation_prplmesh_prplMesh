@@ -2734,6 +2734,7 @@ static bool template_stage_bss_on_radio(
     if (!bss_info.backhaul && !bss_info.fronthaul) {
         bss_info.fronthaul = true; /* fail-safe default before AKM matching */
     }
+    bss_info.ssc_template_ref = template_tr181_row_path("SSCTemplate", ssc_inst);
 
     {
         const std::string sec_gen_csv = get_param_string(security_inst, "OperatingGenerationFlag");
