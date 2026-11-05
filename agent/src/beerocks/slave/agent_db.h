@@ -33,14 +33,6 @@
 #include <thread>
 #include <unordered_set>
 
-#ifdef ENABLE_NBAPI
-#include "ambiorix_impl.h"
-
-#else
-#include "ambiorix_dummy.h"
-
-#endif // ENABLE_NBAPI
-
 namespace beerocks {
 
 /**
@@ -75,7 +67,7 @@ namespace beerocks {
  * }                                    // hold a refernce to it.
  *
  * {
- *     auto db = AgentDB::get();        // Unsafe! Don't do it! NBAPI, WBAPI and HAL
+ *     auto db = AgentDB::get();        // Unsafe! Don't do it! AgentDM, NBAPI, WBAPI and HAL
  *     hal->refresh_radio_info();       // calls that use WBAPI take AMX. The lock order is
  * }                                    // AMX -> AgentDB, so taking AMX while holding the
  *                                      // database can deadlock. Copy the values, release
@@ -109,7 +101,6 @@ private:
     std::recursive_mutex m_db_mutex;
     void db_lock() { m_db_mutex.lock(); }
     void db_unlock() { m_db_mutex.unlock(); }
-    std::shared_ptr<beerocks::nbapi::Ambiorix> m_ambiorix_datamodel{};
 
     /* Put down from here database members and functions used by the Agent modules */
 
@@ -576,39 +567,6 @@ public:
     bool get_mac_by_ssid(const sMacAddr &ruid, const std::string &ssid, sMacAddr &value);
 
     /**
-     * @brief Initialize Agent Data model.
-     *
-     * This method should be called in initialization state, otherwise data-model methods fail.
-     *
-     * @param dm Ambiorix shared ptr to access data model.
-     * @return True if success otherwise false.
-     */
-    bool init_data_model(std::shared_ptr<beerocks::nbapi::Ambiorix> dm);
-
-    /**
-     * @brief Sets MACAddress to the Agent Data model.
-     *
-     * Path is: "Agent.MACAddress".
-     *
-     * @param mac MAC address for Bridge Interface.
-     * @return True if success otherwise false.
-     */
-    bool dm_set_agent_mac(const std::string &mac);
-
-    void dm_set_fronthaul_interfaces(const std::string &interfaces);
-
-    void dm_set_management_mode(const std::string &mode);
-
-    void dm_set_agent_state(const std::string &cur, const std::string &max);
-
-    void dm_set_controller_connected(bool connected);
-
-    std::string dm_create_fronthaul_object(const std::string &iface);
-
-    void dm_set_fronthaul_state(const std::string &path, const std::string &cur,
-                                const std::string &max);
-
-    void dm_fronthaul_disconnected(const std::string &path);
 
     /**
      * @brief 1905.1 Neighbor device information
