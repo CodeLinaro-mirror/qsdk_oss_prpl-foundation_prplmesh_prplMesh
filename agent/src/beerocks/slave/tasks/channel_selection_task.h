@@ -217,6 +217,17 @@ private:
     bool store_controller_preference(
         const std::shared_ptr<wfa_map::tlvChannelPreference> channel_preference_tlv);
 
+    /**
+     * @brief Check if a radio is used by the wireless backhaul link (bSTA).
+     *
+     * If it is, the Channel Selection Response TLV uses status code 0x03.
+     *
+     * @param[in] radio_mac Radio UID of the radio to check.
+     * @retval true The backhaul is wireless and its bSTA runs on this radio.
+     * @retval false Wired backhaul, unknown backhaul radio, or the bSTA runs on another radio.
+     */
+    bool check_if_radio_used_by_backhaul(const sMacAddr &radio_mac);
+
     bool check_received_preferences_contain_violation(const sMacAddr &radio_mac);
 
     bool check_is_there_better_channel_than_current(const sMacAddr &radio_mac);
