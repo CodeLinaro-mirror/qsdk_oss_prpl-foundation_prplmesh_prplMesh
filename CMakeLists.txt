@@ -228,6 +228,16 @@ elseif (TARGET_PLATFORM STREQUAL "linux")
     set(BEEROCKS_BH_WIRE_IFACE "eth1" CACHE STRING "Backhaul wire iface")
 endif()
 
+# The recipes pass the NBAPI bus URI only as a compiler define: inside UBUS_SOCK
+# (prplOS) or in CXXFLAGS (RDK-B). Take it from there for the odl configuration.
+set(AMBIORIX_BUS_URI "ubus:/var/run/ubus/ubus.sock")
+foreach(flags IN ITEMS "${UBUS_SOCK}" "${CMAKE_CXX_FLAGS}")
+    if (flags MATCHES "-DAMBIORIX_BUS_URI=[\\\\'\"]*([a-z]+:[^\\\\'\" ]*)")
+        set(AMBIORIX_BUS_URI "${CMAKE_MATCH_1}")
+    endif()
+endforeach()
+string(REGEX REPLACE ":.*" "" AMBIORIX_BUS_BACKEND "${AMBIORIX_BUS_URI}")
+
 if (TARGET_PLATFORM_TYPE STREQUAL "turris-omnia")
     add_compile_definitions(MISALIGNED_DWORD_ACCESS_NEEDS_SPECIAL_HANDLING)
 endif()
