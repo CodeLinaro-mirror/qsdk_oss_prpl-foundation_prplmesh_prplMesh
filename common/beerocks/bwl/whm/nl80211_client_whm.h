@@ -159,7 +159,7 @@ public:
 
 private:
     void get_sta_info_from_assoc_device(beerocks::wbapi::AmbiorixVariantSmartPtr &assoc_device,
-                                        sta_info &sta_info);
+                                        const std::string &assoc_device_path, sta_info &sta_info);
 
     void get_sta_info_from_end_point(beerocks::wbapi::AmbiorixVariantSmartPtr &end_point,
                                      sta_info &sta_info);
