@@ -49,52 +49,50 @@ static mon_wlan_hal::Event wpaCtrl_to_bwl_event(const std::string &opcode)
     return mon_wlan_hal::Event::Invalid;
 }
 
-static void read_station_stats(const AmbiorixVariant &station_obj, SStaStats &sta_stats,
+static void read_station_stats(const AmbiorixVariant &sta_top_obj,
+                               const AmbiorixVariant &stats_container, SStaStats &sta_stats,
                                bool is_read_unicast)
 {
     // TODO: PPM-4002
-    // sta_stats.tx_bytes was filled with sta_info.tx_bytes that is read from AssociatedDevice.TxBytes;
-    // sta_stats.tx_bytes_cnt reads again from AssociatedDevice.TxBytes; etc
+    stats_container.read_child(sta_stats.tx_bytes, "BytesSent");
+    stats_container.read_child(sta_stats.rx_bytes, "BytesReceived");
+    stats_container.read_child(sta_stats.tx_bytes_cnt, "BytesSent");
+    stats_container.read_child(sta_stats.rx_bytes_cnt, "BytesReceived");
 
-    station_obj.read_child(sta_stats.tx_bytes, "TxBytes");
-    station_obj.read_child(sta_stats.rx_bytes, "RxBytes");
-    station_obj.read_child(sta_stats.tx_bytes_cnt, "TxBytes");
-    station_obj.read_child(sta_stats.rx_bytes_cnt, "RxBytes");
+    stats_container.read_child(sta_stats.tx_errors_cnt, "ErrorsSent");
+    stats_container.read_child(sta_stats.rx_errors_cnt, "ErrorsReceived");
+    stats_container.read_child(sta_stats.tx_packets, "PacketsSent");
+    stats_container.read_child(sta_stats.rx_packets, "PacketsReceived");
 
-    station_obj.read_child(sta_stats.tx_errors_cnt, "TxErrors");
-    station_obj.read_child(sta_stats.rx_errors_cnt, "RxErrors");
-    station_obj.read_child(sta_stats.tx_packets, "TxPacketCount");
-    station_obj.read_child(sta_stats.rx_packets, "RxPacketCount");
-
-    station_obj.read_child(sta_stats.rx_packets_cnt, "RxPacketCount");
+    stats_container.read_child(sta_stats.rx_packets_cnt, "PacketsReceived");
     if (is_read_unicast) {
         // RX traffic is always transmitted at high PHY rates, so using a unicast-specific counter is not necessary
-        station_obj.read_child(sta_stats.tx_packets_cnt, "TxUnicastPacketCount");
+        stats_container.read_child(sta_stats.tx_packets_cnt, "TxUnicastPacketCount");
     } else {
-        station_obj.read_child(sta_stats.tx_packets_cnt, "TxPacketCount");
+        stats_container.read_child(sta_stats.tx_packets_cnt, "PacketsSent");
     }
 
-    station_obj.read_child(sta_stats.retrans_count, "Tx_Retransmissions");
-    station_obj.read_child(sta_stats.utilization_receive, "UtilizationReceive");
-    station_obj.read_child(sta_stats.utilization_transmit, "UtilizationTransmit");
+    stats_container.read_child(sta_stats.retrans_count, "RetransCount");
+    sta_top_obj.read_child(sta_stats.utilization_receive, "UtilizationReceive");
+    sta_top_obj.read_child(sta_stats.utilization_transmit, "UtilizationTransmit");
 
     uint32_t u32Val = 0;
-    if (station_obj.read_child(u32Val, "LastDataDownlinkRate")) {
+    if (stats_container.read_child(u32Val, "LastDataDownlinkRate")) {
         sta_stats.last_data_downlink_rate = u32Val;
         sta_stats.tx_phy_rate_100kb       = u32Val / 100;
     }
-    if (station_obj.read_child(u32Val, "LastDataUplinkRate")) {
+    if (stats_container.read_child(u32Val, "LastDataUplinkRate")) {
         sta_stats.last_data_uplink_rate = u32Val;
         sta_stats.rx_phy_rate_100kb     = u32Val / 100;
     }
 
-    if (station_obj.read_child(u32Val, "DownlinkBandwidth")) {
+    if (stats_container.read_child(u32Val, "DownlinkBandwidth")) {
         std::string sVal       = std::to_string(u32Val);
         sta_stats.dl_bandwidth = wbapi_utils::bandwith_from_string(sVal + "MHz");
     }
 
     float s_float;
-    if (station_obj.read_child(s_float, "SignalNoiseRatio")) {
+    if (sta_top_obj.read_child(s_float, "SignalNoiseRatio")) {
         if (s_float >= beerocks::SNR_MIN) {
             sta_stats.rx_snr_watt = std::pow(10, s_float / float(10));
             sta_stats.rx_snr_watt_samples_cnt++;
@@ -102,7 +100,7 @@ static void read_station_stats(const AmbiorixVariant &station_obj, SStaStats &st
     }
 
     int32_t signal_dbm = 0;
-    station_obj.read_child(signal_dbm, "SignalStrength");
+    sta_top_obj.read_child(signal_dbm, "SignalStrength");
     if (signal_dbm != 0) {
         sta_stats.rx_rssi_watt += std::pow(10, (int8_t(signal_dbm) / 10.0));
         sta_stats.rx_rssi_watt_samples_cnt++;
@@ -457,7 +455,13 @@ bool mon_wlan_hal_whm::update_stations_stats(const std::string &vap_iface_name,
         return false;
     }
 
-    read_station_stats(*assoc_device_obj, sta_stats, is_read_unicast);
+    AmbiorixVariantSmartPtr stats_obj = m_ambiorix_cl.get_object(assoc_device_path + "Stats.");
+    if (!stats_obj) {
+        LOG(ERROR) << "Failed to get object: " << assoc_device_path << "Stats.";
+        return false;
+    }
+
+    read_station_stats(*assoc_device_obj, *stats_obj, sta_stats, is_read_unicast);
     return true;
 }
 
@@ -509,7 +513,7 @@ bool mon_wlan_hal_whm::update_vap_stations_stats(const std::string &vap_iface_na
         }
 
         SStaStats station_stats;
-        read_station_stats(station_obj, station_stats, is_read_unicast);
+        read_station_stats(station_obj, station_obj, station_stats, is_read_unicast);
         auto sta_mac           = tlvf::mac_from_string(mac_addr);
         vap_sta_stats[sta_mac] = station_stats;
     }
