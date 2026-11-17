@@ -66,13 +66,13 @@ protected:
         m_log_conf.sLog.syslog_levels = "off";
         m_logger.reset(new beerocks::logging("provisioned_dpp_event_test", m_log_conf.sLog));
 
-        m_amxrt                  = std::make_shared<beerocks::nbapi::Amxrt>();
+        m_event_loop             = std::make_shared<beerocks::EventLoopImpl>();
+        m_amxrt                  = std::make_shared<beerocks::nbapi::Amxrt>(m_event_loop);
         char app_name[]          = "provisioned_dpp_event_test";
         std::vector<char *> argv = {app_name, nullptr};
 
         ASSERT_EQ(0, m_amxrt->Initialize(argv.size() - 1, argv.data(), nullptr));
 
-        m_event_loop = std::make_shared<beerocks::EventLoopImpl>();
         ASSERT_TRUE(m_event_loop->register_handlers(amxp_signal_fd(), {}));
 
         // Only the ProvisionedDPP handlers run; the others need a full Controller.

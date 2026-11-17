@@ -3,6 +3,7 @@
     %global uris += ["usp:/var/run/usp/broker_controller_path"];
     %global usp.connect-retry = true;
     %global usp.register-retry = true;
+    %global usp.requires-device-prefix = true;
     %global usp.EndpointID = "proto::prplmesh-controller";
     %global usp.registrations += ["Device.IEEE1905."];
     %global usp.translate += {

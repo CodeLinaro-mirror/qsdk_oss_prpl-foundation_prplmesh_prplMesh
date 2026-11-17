@@ -10,6 +10,7 @@
 
 #include <bcl/beerocks_backport.h>
 #include <mapf/common/amx_mutex.h>
+#include <mapf/common/amxb_config.h>
 
 #include "include/ambiorix_connection.h"
 
@@ -67,8 +68,8 @@ bool AmbiorixConnection::init()
     amxc_var_t *usp_section = amxc_var_add_key(amxc_htable_t, m_config, "usp", NULL);
     amxc_var_add_key(bool, usp_section, "requires-device-prefix", true);
 
-    // set usp configuration
-    if (amxb_set_config(m_config) != 0) {
+    // set usp configuration, unless it would replace the one of amxrt
+    if (!amxrt_owns_amxb_config() && amxb_set_config(m_config) != 0) {
         LOG(ERROR) << "Failed to set amxb config";
     }
 

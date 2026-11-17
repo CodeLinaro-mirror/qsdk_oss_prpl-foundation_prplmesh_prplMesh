@@ -1,6 +1,7 @@
  %config {
     %global auto-detect = false;
     %global usp.connect-retry = true;
+    %global usp.requires-device-prefix = true;
     %global backends = [
       "/usr/bin/mods/amxb/mod-amxb-ubus.so",
       "/usr/bin/mods/usp/mod-amxb-usp.so"
