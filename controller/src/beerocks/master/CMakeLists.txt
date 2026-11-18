@@ -122,3 +122,4 @@ endif()
 
 add_subdirectory("db/unit_tests")
 add_subdirectory("tasks/unit_tests")
+add_subdirectory("dpp/unit_tests")
