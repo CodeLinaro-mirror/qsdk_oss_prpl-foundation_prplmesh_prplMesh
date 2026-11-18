@@ -227,6 +227,7 @@ if (BUILD_TESTS)
         ${MODULE_PATH}/unit_tests/assoc_frame_body_extract_test.cpp
         ${MODULE_PATH}/unit_tests/csv_bitmask_filtering.cpp
         ${MODULE_PATH}/unit_tests/key_value_parser_test.cpp
+        ${MODULE_PATH}/unit_tests/sta_dpp_enrollee_test.cpp
     )
     if(BWL_TYPE STREQUAL "WHM")
         list(APPEND unit_tests_sources
