@@ -72,6 +72,7 @@ parse_testbed_devices_file(){
     done
 
     export "CRAM_REMOTE_COMMAND=$CRAM_REMOTE_COMMAND_1"
+    export "TARGET_LAN_IP=$IP_1"
 }
 
 copy_logs_of_targets(){
