@@ -283,7 +283,7 @@ TEST(DppUtilities, Base64UrlAndHex)
     EXPECT_FALSE(dpp::is_hex_string(""));
     EXPECT_FALSE(dpp::is_hex_string("abc"));
     EXPECT_FALSE(dpp::is_hex_string("gg"));
-    EXPECT_EQ("fbff0080", dpp::bytes_to_hex_string(bytes.data(), bytes.size()));
+    EXPECT_EQ("fbff0080", beerocks::string_utils::bytes_to_hex_string(bytes.data(), bytes.size()));
 }
 
 // PUBLIC_INTERFACE
@@ -706,7 +706,7 @@ TEST(DppUtilities, EmptyEncodingAndPreEpochDate)
     const uint8_t byte = 0;
     EXPECT_TRUE(dpp::base64url_encode(nullptr, 1).empty());
     EXPECT_TRUE(dpp::base64url_encode(&byte, 0).empty());
-    EXPECT_TRUE(dpp::bytes_to_hex_string(&byte, 0).empty());
+    EXPECT_TRUE(beerocks::string_utils::bytes_to_hex_string(&byte, 0).empty());
     std::time_t epoch = 99;
     EXPECT_FALSE(dpp::parse_rfc3339_utc("1969-12-31T23:59:59Z", epoch));
     EXPECT_EQ(0U, epoch);
@@ -762,7 +762,7 @@ TEST(DppCrypto, RejectsRsaKeysAtEcInterfaces)
     std::vector<uint8_t> der(static_cast<size_t>(length));
     auto *ptr = der.data();
     ASSERT_EQ(length, i2d_PUBKEY(rsa.get(), &ptr));
-    const auto hex = dpp::bytes_to_hex_string(der.data(), der.size());
+    const auto hex = beerocks::string_utils::bytes_to_hex_string(der.data(), der.size());
     dpp::DppKeyPtr parsed;
     EXPECT_FALSE(dpp::parse_ec_pubkey_hex(hex, parsed));
     EXPECT_EQ(nullptr, parsed.get());
