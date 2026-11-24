@@ -2415,6 +2415,18 @@ void ApManager::handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx)
                 LOG(ERROR) << "handle_qos_management_descriptor failed for BSSID "
                            << descriptor_tlv->bssid() << ", client "
                            << descriptor_tlv->client_mac();
+
+                // Return the request MID so the agent can send the Error Response.
+                auto notification = message_com::create_vs_message<
+                    beerocks_message::cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_FAILURE>(
+                    cmdu_tx, beerocks_header->id());
+                if (!notification) {
+                    LOG(ERROR) << "Failed building message!";
+                    return;
+                }
+                notification->bssid() = descriptor_tlv->bssid();
+                notification->qmid()  = descriptor_tlv->qmid();
+                send_cmdu(cmdu_tx);
                 return;
             }
         }
@@ -3999,6 +4011,8 @@ void ApManager::handle_hostapd_attached()
     notification->radio_rsn_override_support() = ap_wlan_hal->get_radio_info().rsn_override_support;
     notification->radio_mscs_support()         = ap_wlan_hal->get_radio_info().mscs_supported;
     notification->radio_scs_support()          = ap_wlan_hal->get_radio_info().scs_supported;
+    notification->radio_scs_traffic_description_support() =
+        ap_wlan_hal->get_radio_info().scs_traffic_description_supported;
 
     fill_cs_params(notification->cs_params());
 
@@ -4034,6 +4048,8 @@ void ApManager::handle_hostapd_attached()
     LOG(INFO) << " radio_max_bss = " << ap_wlan_hal->get_radio_info().radio_max_bss_supported;
     LOG(INFO) << " mscs_supported = " << ap_wlan_hal->get_radio_info().mscs_supported;
     LOG(INFO) << " scs_supported = " << ap_wlan_hal->get_radio_info().scs_supported;
+    LOG(INFO) << " scs_traffic_description_supported = "
+              << ap_wlan_hal->get_radio_info().scs_traffic_description_supported;
     LOG(INFO) << " chipset_vendor = " << ap_wlan_hal->get_radio_info().chipset_vendor;
 
     copy_vaps_info_and_type(ap_wlan_hal, notification->vap_list().vaps,

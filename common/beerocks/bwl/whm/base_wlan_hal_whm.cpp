@@ -1147,6 +1147,11 @@ void base_wlan_hal_whm::read_qos_management_support()
     if (!m_ambiorix_cl.get_param(m_radio_info.scs_supported, capabilities_path, "SCSSupport")) {
         LOG(DEBUG) << "SCSSupport is not available at " << capabilities_path;
     }
+
+    // Since pWHM does not have a separate capability flag for SCS Traffic Description,
+    // it can be assumed that if the SCS capability flag is set to one,
+    // then the SCS Traffic Description is also set to one.
+    m_radio_info.scs_traffic_description_supported = m_radio_info.scs_supported;
 }
 
 bool base_wlan_hal_whm::refresh_possible_channels_info(

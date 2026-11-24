@@ -53,9 +53,35 @@ private:
      * @brief Forward QoS management descriptor TLVs to the owning AP manager.
      *
      * @param cmdu_rx Service Prioritization Request CMDU.
+     * @param mid Service Prioritization Request MID.
      * @return true on success, false otherwise.
      */
-    bool handle_qos_management_descriptors(ieee1905_1::CmduMessageRx &cmdu_rx);
+    bool handle_qos_management_descriptors(ieee1905_1::CmduMessageRx &cmdu_rx, uint16_t mid);
+
+    /**
+     * @brief Handles Vendor Specific messages.
+     *
+     * @param[in] cmdu_rx Received CMDU.
+     * @param[in] src_mac MAC address of the message sender.
+     * @param[in] fd File descriptor of the socket connection with the slave that sent the message.
+     * @param[in] beerocks_header Shared pointer to beerocks header.
+     * @return true, if the message has been handled, otherwise false.
+     */
+    bool handle_vendor_specific(ieee1905_1::CmduMessageRx &cmdu_rx, const sMacAddr &src_mac, int fd,
+                                std::shared_ptr<beerocks_header> beerocks_header);
+
+    /**
+     * @brief Sends an Error Response with Profile-2 Error Code 0x0B for a QoS management
+     * descriptor the AP manager could not apply.
+     *
+     * @param[in] cmdu_rx Received CMDU.
+     * @param[in] fd File descriptor of the AP manager that sent the message.
+     * @param[in] beerocks_header Shared pointer to beerocks header.
+     */
+    void
+    handle_vs_qos_management_descriptor_failure(ieee1905_1::CmduMessageRx &cmdu_rx, int fd,
+                                                std::shared_ptr<beerocks_header> beerocks_header);
+
     void handle_slave_channel_selection_response(ieee1905_1::CmduMessageRx &cmdu_rx,
                                                  const sMacAddr &src_mac);
 
