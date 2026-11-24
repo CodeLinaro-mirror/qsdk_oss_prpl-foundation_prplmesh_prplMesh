@@ -28,7 +28,7 @@ public:
             return ::testing::AssertionFailure() << "key generation failed";
         }
         unsigned char *der = nullptr;
-        const int size = i2d_PUBKEY(bootstrap.get(), &der);
+        const int size     = i2d_PUBKEY(bootstrap.get(), &der);
         if (size <= 0 || !der) {
             return ::testing::AssertionFailure() << "public key encoding failed";
         }
@@ -59,7 +59,8 @@ public:
             !derive_intermediate_key(EVP_sha256(), mx, "first intermediate key", 32, k1) ||
             !aes_siv_decrypt_vector(k1, wrapped.data, wrapped.len,
                                     {std::vector<uint8_t>(header, header + 6),
-                                     std::vector<uint8_t>(attrs, attrs + before)}, clear) ||
+                                     std::vector<uint8_t>(attrs, attrs + before)},
+                                    clear) ||
             !parse_required_attr(clear.data(), clear.size(), k_dpp_attr_i_nonce, 16, nonce)) {
             return ::testing::AssertionFailure() << "request decryption failed";
         }
@@ -75,9 +76,13 @@ public:
         if (!ec_public_x(peer.get(), 32, pi_x) || !ec_public_x(protocol.get(), 32, pr_x) ||
             !ec_public_x(bootstrap.get(), 32, br_x) ||
             !hash_vector(EVP_sha256(),
-                         {{i_nonce.data(), i_nonce.size()}, {r_nonce.data(), r_nonce.size()},
-                          {pi_x.data(), pi_x.size()}, {pr_x.data(), pr_x.size()},
-                          {br_x.data(), br_x.size()}, {&role, 1}}, tag)) {
+                         {{i_nonce.data(), i_nonce.size()},
+                          {r_nonce.data(), r_nonce.size()},
+                          {pi_x.data(), pi_x.size()},
+                          {pr_x.data(), pr_x.size()},
+                          {br_x.data(), br_x.size()},
+                          {&role, 1}},
+                         tag)) {
             return ::testing::AssertionFailure() << "authentication tag failed";
         }
         append_dpp_attr(secondary, k_dpp_attr_r_auth_tag, tag.data(), tag.size());
@@ -128,8 +133,7 @@ public:
     {
         using namespace son::controller_dpp;
         DppAttributeView status, wrapped, nonce, object, conn_status;
-        if (!parse_required_attr(response.data(), response.size(), k_dpp_attr_status, 1,
-                                 status) ||
+        if (!parse_required_attr(response.data(), response.size(), k_dpp_attr_status, 1, status) ||
             status.data[0] != k_dpp_status_ok ||
             !get_dpp_attr(response.data(), response.size(), k_dpp_attr_wrapped_data, wrapped) ||
             !wrapped.header) {
@@ -162,8 +166,7 @@ public:
     }
 
     /** Enrollee DPP Connection Status Result with the given JSON result code. */
-    ::testing::AssertionResult connection_status_result(uint8_t result,
-                                                        std::vector<uint8_t> &frame)
+    ::testing::AssertionResult connection_status_result(uint8_t result, std::vector<uint8_t> &frame)
     {
         using namespace son::controller_dpp;
         const std::string json = "{\"result\":" + std::to_string(result) + "}";
