@@ -54,7 +54,8 @@ class TimerManagerMock : public beerocks::TimerManager {
 public:
     MOCK_METHOD(int, add_timer,
                 (const std::string &, std::chrono::milliseconds, std::chrono::milliseconds,
-                 const beerocks::EventLoop::EventHandler &), (override));
+                 const beerocks::EventLoop::EventHandler &),
+                (override));
     MOCK_METHOD(bool, remove_timer, (int &), (override));
 };
 
@@ -67,7 +68,7 @@ protected:
         logging.sLog.syslog_levels = "off";
         logger = std::make_unique<beerocks::logging>("controller-dpp-test", logging.sLog);
         config.management_mode = BPL_MGMT_MODE_NOT_MULTIAP;
-        database = std::make_unique<son::db>(config, *logger, controller_mac, nullptr);
+        database   = std::make_unique<son::db>(config, *logger, controller_mac, nullptr);
         controller = std::make_unique<son::Controller>(
             *database, std::make_unique<::testing::NiceMock<BrokerFactoryMock>>(),
             std::make_unique<::testing::NiceMock<UccServerMock>>(),
@@ -90,8 +91,8 @@ protected:
         auto tlv = message.addClass<wfa_map::tlvDppBootstrappingUriNotification>();
         ASSERT_NE(nullptr, tlv);
         tlv->backhaul_sta_address() = sta;
-        tlv->bssid() = bssid;
-        tlv->ruid() = radio_mac;
+        tlv->bssid()                = bssid;
+        tlv->ruid()                 = radio_mac;
         ASSERT_TRUE(tlv->set_dpp_uri(uri));
     }
 
@@ -105,11 +106,11 @@ protected:
     }
 
     const sMacAddr controller_mac = tlvf::mac_from_string("02:00:00:00:00:01");
-    const sMacAddr agent_mac = tlvf::mac_from_string("02:00:00:00:00:02");
-    const sMacAddr radio_mac = tlvf::mac_from_string("02:00:00:00:00:03");
-    const sMacAddr uri_mac = tlvf::mac_from_string("02:00:00:00:00:04");
-    const sMacAddr bssid_mac = tlvf::mac_from_string("02:00:00:00:00:05");
-    const sMacAddr zero = beerocks::net::network_utils::ZERO_MAC;
+    const sMacAddr agent_mac      = tlvf::mac_from_string("02:00:00:00:00:02");
+    const sMacAddr radio_mac      = tlvf::mac_from_string("02:00:00:00:00:03");
+    const sMacAddr uri_mac        = tlvf::mac_from_string("02:00:00:00:00:04");
+    const sMacAddr bssid_mac      = tlvf::mac_from_string("02:00:00:00:00:05");
+    const sMacAddr zero           = beerocks::net::network_utils::ZERO_MAC;
     beerocks::config_file::sConfigMaster logging{};
     son::db::sDbMasterConfig config{};
     std::unique_ptr<beerocks::logging> logger;
@@ -127,9 +128,9 @@ TEST_F(ControllerDppTest, ConstructorRegistersDppTasks)
 
 TEST_F(ControllerDppTest, DppTaskMessagesAreAcceptedByControllerDispatch)
 {
-    for (const auto type : {MessageType::CHIRP_NOTIFICATION_MESSAGE,
-                            MessageType::PROXIED_ENCAP_DPP_MESSAGE,
-                            MessageType::DIRECT_ENCAP_DPP_MESSAGE}) {
+    for (const auto type :
+         {MessageType::CHIRP_NOTIFICATION_MESSAGE, MessageType::PROXIED_ENCAP_DPP_MESSAGE,
+          MessageType::DIRECT_ENCAP_DPP_MESSAGE}) {
         ASSERT_TRUE(message.create(1, type));
         ASSERT_NO_FATAL_FAILURE(dispatch(true));
     }
@@ -153,16 +154,16 @@ TEST_F(ControllerDppTest, UriNotificationRejectsMissingEnrolleeAddress)
     EXPECT_EQ(0U, database->get_dpp_bootstrap_info_count());
 }
 
-class ControllerDppMacTest : public ControllerDppTest,
-                             public ::testing::WithParamInterface<int> {};
+class ControllerDppMacTest : public ControllerDppTest, public ::testing::WithParamInterface<int> {
+};
 
 TEST_P(ControllerDppMacTest, ImportsUriWithAddressPrecedenceAndDeduplicatesRetransmission)
 {
-    const int mode = GetParam();
-    const auto sta = mode == 0 ? agent_mac : zero;
-    const auto bssid = mode < 2 ? bssid_mac : zero;
+    const int mode      = GetParam();
+    const auto sta      = mode == 0 ? agent_mac : zero;
+    const auto bssid    = mode < 2 ? bssid_mac : zero;
     const auto expected = mode == 0 ? agent_mac : (mode == 1 ? bssid_mac : uri_mac);
-    const auto uri = valid_uri();
+    const auto uri      = valid_uri();
     ASSERT_NO_FATAL_FAILURE(notification(uri, sta, bssid));
     ASSERT_NO_FATAL_FAILURE(dispatch(true));
     ASSERT_EQ(1U, database->get_dpp_bootstrap_info_count());
