@@ -6,31 +6,14 @@
  * See LICENSE file for more details.
  */
 
-#include "controller_dpp_protocol.h"
 #include "dpp_internal.h"
 
 #include <bcl/beerocks_string_utils.h>
-#include <mapf/common/encryption.h>
 
-#include <json-c/json.h>
-#include <openssl/bn.h>
-#include <openssl/ec.h>
-#include <openssl/ecdsa.h>
-#include <openssl/hmac.h>
-#include <openssl/obj_mac.h>
-#include <openssl/rand.h>
-#include <openssl/sha.h>
-#include <openssl/x509.h>
-#if OPENSSL_VERSION_NUMBER >= 0x30000000L
-#include <openssl/core_names.h>
-#include <openssl/param_build.h>
-#include <openssl/params.h>
-#endif
-
-#include <algorithm>
-#include <cctype>
 #include <cstring>
 #include <ctime>
+#include <json-c/json.h>
+#include <openssl/x509.h>
 
 namespace son {
 namespace controller_dpp {
@@ -150,6 +133,103 @@ bool parse_dpp_connector_payload(const std::string &payload_json, DppConnectorPa
     return true;
 }
 
+namespace {
+
+/** Signing state shared by both connector builders once the JWS header is ready. */
+struct ConnectorSigner {
+    DppKey *key         = nullptr;
+    const EVP_MD *md    = nullptr;
+    size_t sig_part_len = 0;
+    std::string header_b64;
+};
+
+/** Set @a csign_pub_hex to the DER SubjectPublicKeyInfo of @a csign_key unless already set. */
+bool export_csign_pub_hex(DppKey *csign_key, std::string &csign_pub_hex, std::string &error)
+{
+    if (!csign_pub_hex.empty()) {
+        return true;
+    }
+
+    int len = i2d_PUBKEY(csign_key, nullptr);
+    if (len <= 0) {
+        error = "Failed encoding C-sign public key";
+        return false;
+    }
+    std::vector<uint8_t> der(len);
+    auto *ptr = der.data();
+    if (i2d_PUBKEY(csign_key, &ptr) != len) {
+        error = "Failed encoding C-sign public key";
+        return false;
+    }
+    csign_pub_hex = beerocks::string_utils::bytes_to_hex_string(der.data(), der.size());
+    return true;
+}
+
+/** Resolve kid, JWS algorithm and the base64url header for a connector signed by @a csign_key. */
+bool start_connector(DppKey *csign_key, std::string &csign_pub_hex, std::string &kid,
+                     ConnectorSigner &signer, std::string &error)
+{
+    if (!export_csign_pub_hex(csign_key, csign_pub_hex, error)) {
+        return false;
+    }
+    if (!compute_csign_kid(csign_pub_hex, kid)) {
+        error = "Failed computing connector kid";
+        return false;
+    }
+
+    std::string alg;
+    if (!ec_key_info(csign_key, alg, signer.md, signer.sig_part_len)) {
+        error = "Unsupported C-sign key";
+        return false;
+    }
+
+    json_object *header = json_object_new_object();
+    json_object_object_add(header, "typ", json_object_new_string("dppCon"));
+    json_object_object_add(header, "alg", json_object_new_string(alg.c_str()));
+    json_object_object_add(header, "kid", json_object_new_string(kid.c_str()));
+    const char *header_str = json_object_to_json_string_ext(header, JSON_C_TO_STRING_PLAIN);
+    signer.header_b64 =
+        base64url_encode(reinterpret_cast<const uint8_t *>(header_str), std::strlen(header_str));
+    json_object_put(header);
+
+    if (signer.header_b64.empty()) {
+        error = "Failed encoding connector";
+        return false;
+    }
+    signer.key = csign_key;
+    return true;
+}
+/** Sign @a payload_json and assemble the compact JWS "header.payload.signature". */
+bool finish_connector(const ConnectorSigner &signer, const std::string &payload_json,
+                      std::string &connector, std::string &error)
+{
+    const std::string payload_b64 = base64url_encode(
+        reinterpret_cast<const uint8_t *>(payload_json.data()), payload_json.size());
+    if (payload_b64.empty()) {
+        error = "Failed encoding connector";
+        return false;
+    }
+
+    const std::string signing_input = signer.header_b64 + "." + payload_b64;
+    std::string signature_raw;
+    if (!jws_sign(signer.key, signer.md, signer.sig_part_len, signing_input, signature_raw,
+                  error)) {
+        return false;
+    }
+
+    const std::string sig_b64 = base64url_encode(
+        reinterpret_cast<const uint8_t *>(signature_raw.data()), signature_raw.size());
+    if (sig_b64.empty()) {
+        error = "Failed encoding connector signature";
+        return false;
+    }
+
+    connector = signing_input + "." + sig_b64;
+    return true;
+}
+
+} // namespace
+
 bool build_signed_connector_from_payload(DppKey *csign_key, const std::string &payload_json,
                                          std::string &connector, std::string &csign_pub_hex,
                                          std::string &kid, std::string &error)
@@ -168,67 +248,11 @@ bool build_signed_connector_from_payload(DppKey *csign_key, const std::string &p
         return false;
     }
 
-    if (csign_pub_hex.empty()) {
-        int len = i2d_PUBKEY(csign_key, nullptr);
-        if (len <= 0) {
-            error = "Failed encoding C-sign public key";
-            return false;
-        }
-
-        std::vector<uint8_t> der(len);
-        auto *ptr = der.data();
-        if (i2d_PUBKEY(csign_key, &ptr) != len) {
-            error = "Failed encoding C-sign public key";
-            return false;
-        }
-        csign_pub_hex = bytes_to_hex_string(der.data(), der.size());
-    }
-
-    if (!compute_csign_kid(csign_pub_hex, kid)) {
-        error = "Failed computing connector kid";
+    ConnectorSigner signer;
+    if (!start_connector(csign_key, csign_pub_hex, kid, signer, error)) {
         return false;
     }
-
-    std::string alg;
-    const EVP_MD *md    = nullptr;
-    size_t sig_part_len = 0;
-    if (!ec_key_info(csign_key, alg, md, sig_part_len)) {
-        error = "Unsupported C-sign key";
-        return false;
-    }
-
-    json_object *header = json_object_new_object();
-    json_object_object_add(header, "typ", json_object_new_string("dppCon"));
-    json_object_object_add(header, "alg", json_object_new_string(alg.c_str()));
-    json_object_object_add(header, "kid", json_object_new_string(kid.c_str()));
-
-    const char *header_str = json_object_to_json_string_ext(header, JSON_C_TO_STRING_PLAIN);
-    std::string header_b64 =
-        base64url_encode(reinterpret_cast<const uint8_t *>(header_str), std::strlen(header_str));
-    std::string payload_b64 = base64url_encode(
-        reinterpret_cast<const uint8_t *>(payload_json.data()), payload_json.size());
-    json_object_put(header);
-
-    if (header_b64.empty() || payload_b64.empty()) {
-        error = "Failed encoding connector";
-        return false;
-    }
-
-    std::string signature_raw;
-    if (!jws_sign(csign_key, md, sig_part_len, header_b64 + "." + payload_b64, signature_raw,
-                  error)) {
-        return false;
-    }
-
-    std::string sig_b64 = base64url_encode(reinterpret_cast<const uint8_t *>(signature_raw.data()),
-                                           signature_raw.size());
-    if (sig_b64.empty()) {
-        error = "Failed encoding connector signature";
-        return false;
-    }
-
-    connector = header_b64 + "." + payload_b64 + "." + sig_b64;
-    return true;
+    return finish_connector(signer, payload_json, connector, error);
 }
 
 bool extract_dpp_netrole(const std::string &connector, std::string &net_role)
@@ -307,19 +331,8 @@ bool build_signed_connector(DppKey *csign_key, const std::string &netaccess_key_
         return false;
     }
 
-    if (csign_pub_hex.empty()) {
-        int len = i2d_PUBKEY(csign_key, nullptr);
-        if (len <= 0) {
-            error = "Failed encoding C-sign public key";
-            return false;
-        }
-        std::vector<uint8_t> der(len);
-        auto *ptr = der.data();
-        if (i2d_PUBKEY(csign_key, &ptr) != len) {
-            error = "Failed encoding C-sign public key";
-            return false;
-        }
-        csign_pub_hex = bytes_to_hex_string(der.data(), der.size());
+    if (!export_csign_pub_hex(csign_key, csign_pub_hex, error)) {
+        return false;
     }
 
     if (netaccess_pub_hex.empty()) {
@@ -330,34 +343,19 @@ bool build_signed_connector(DppKey *csign_key, const std::string &netaccess_key_
     }
 
     std::string kid;
-    if (!compute_csign_kid(csign_pub_hex, kid)) {
-        error = "Failed computing connector kid";
+    ConnectorSigner signer;
+    if (!start_connector(csign_key, csign_pub_hex, kid, signer, error)) {
         return false;
     }
-
-    std::string alg;
-    const EVP_MD *md    = nullptr;
-    size_t sig_part_len = 0;
-    if (!ec_key_info(csign_key, alg, md, sig_part_len)) {
-        error = "Unsupported C-sign key";
-        return false;
-    }
-
-    json_object *header = json_object_new_object();
-    json_object_object_add(header, "typ", json_object_new_string("dppCon"));
-    json_object_object_add(header, "alg", json_object_new_string(alg.c_str()));
-    json_object_object_add(header, "kid", json_object_new_string(kid.c_str()));
 
     DppKeyPtr netaccess_key;
     if (!parse_ec_pubkey_hex(netaccess_pub_hex, netaccess_key)) {
-        json_object_put(header);
         error = "Invalid netAccessKey";
         return false;
     }
 
     json_object *netaccess_jwk = nullptr;
     if (!ec_key_to_jwk(netaccess_key.get(), &netaccess_jwk, error)) {
-        json_object_put(header);
         return false;
     }
 
@@ -381,35 +379,11 @@ bool build_signed_connector(DppKey *csign_key, const std::string &netaccess_key_
         }
     }
 
-    const char *header_str  = json_object_to_json_string_ext(header, JSON_C_TO_STRING_PLAIN);
-    const char *payload_str = json_object_to_json_string_ext(payload, JSON_C_TO_STRING_PLAIN);
-    std::string header_b64 =
-        base64url_encode(reinterpret_cast<const uint8_t *>(header_str), std::strlen(header_str));
-    std::string payload_b64 =
-        base64url_encode(reinterpret_cast<const uint8_t *>(payload_str), std::strlen(payload_str));
-    json_object_put(header);
+    const std::string payload_json =
+        json_object_to_json_string_ext(payload, JSON_C_TO_STRING_PLAIN);
     json_object_put(payload);
 
-    if (header_b64.empty() || payload_b64.empty()) {
-        error = "Failed encoding connector";
-        return false;
-    }
-
-    std::string signature_raw;
-    if (!jws_sign(csign_key, md, sig_part_len, header_b64 + "." + payload_b64, signature_raw,
-                  error)) {
-        return false;
-    }
-
-    std::string sig_b64 = base64url_encode(reinterpret_cast<const uint8_t *>(signature_raw.data()),
-                                           signature_raw.size());
-    if (sig_b64.empty()) {
-        error = "Failed encoding connector signature";
-        return false;
-    }
-
-    connector = header_b64 + "." + payload_b64 + "." + sig_b64;
-    return true;
+    return finish_connector(signer, payload_json, connector, error);
 }
 
 bool validate_signed_connector(const std::string &connector, DppKey *csign_key,
@@ -489,7 +463,7 @@ bool validate_signed_connector(const std::string &connector, DppKey *csign_key,
         std::vector<uint8_t> der(pub_len);
         auto *ptr = der.data();
         if (i2d_PUBKEY(csign_key, &ptr) == pub_len) {
-            csign_pub_hex = bytes_to_hex_string(der.data(), der.size());
+            csign_pub_hex = beerocks::string_utils::bytes_to_hex_string(der.data(), der.size());
         }
     }
 
