@@ -91,6 +91,7 @@ protected:
             ASSERT_EQ(length, i2d_PUBKEY(key.get(), &ptr));
             public_key = dpp::base64url_encode(der.data(), der.size());
         }
+
         son::db::sDppBootstrappingInfo info;
         std::string error;
         ASSERT_TRUE(database->parse_dpp_bootstrap_info("DPP:M:020000000002;K:" + public_key + ";;",
@@ -100,7 +101,6 @@ protected:
         info.onboarded = onboarded;
         ASSERT_TRUE(database->add_dpp_bootstrap_info(std::move(info), error)) << error;
     }
-
     void dispatch(bool expected) { dispatch_from(agent_mac, expected); }
 
     /** Pretend the pending Authentication Request was sent @a age ago. */
@@ -683,8 +683,8 @@ TEST_F(DppProtocolTaskTest, ProxiedDuplicateAuthenticationResponseIsAckedAndIgno
     ASSERT_FALSE(HasFatalFailure());
     // hostapd may relay the Authentication Response twice: after success it hits the
     // "already complete" path (checked before the frame is parsed).
-    const std::vector<uint8_t> response{0x04, 0x09, 0x50, 0x6f, 0x9a, 0x1a, 0x01,
-                                        dpp::k_dpp_authentication_response};
+    const std::vector<uint8_t> response{0x04, 0x09, 0x50, 0x6f,
+                                        0x9a, 0x1a, 0x01, dpp::k_dpp_authentication_response};
     add_proxied(k_auth_response, false, response, 3, &agent_mac);
     ASSERT_FALSE(HasFatalFailure());
     dispatch(true);
@@ -721,8 +721,8 @@ TEST_F(DppProtocolTaskTest, ProxiedOwnDownlinkEchoIsNeitherAckedNorProcessed)
 {
     authenticate_proxied();
     ASSERT_FALSE(HasFatalFailure());
-    const std::vector<uint8_t> echo{0x04, 0x09, 0x50, 0x6f, 0x9a, 0x1a, 0x01,
-                                    dpp::k_dpp_authentication_confirm};
+    const std::vector<uint8_t> echo{0x04, 0x09, 0x50, 0x6f,
+                                    0x9a, 0x1a, 0x01, dpp::k_dpp_authentication_confirm};
     add_proxied(dpp::k_dpp_authentication_confirm, false, echo, 9, &agent_mac);
     ASSERT_FALSE(HasFatalFailure());
     dispatch(true);
@@ -757,8 +757,8 @@ TEST_F(DppProtocolTaskTest, UnsolicitedDirectEncapIsRejectedWithoutReply)
     dispatch(true);
     ASSERT_EQ(1U, transport.calls);
 
-    const std::vector<uint8_t> response{0x04, 0x09, 0x50, 0x6f, 0x9a, 0x1a, 0x01,
-                                        dpp::k_dpp_authentication_response};
+    const std::vector<uint8_t> response{0x04, 0x09, 0x50, 0x6f,
+                                        0x9a, 0x1a, 0x01, dpp::k_dpp_authentication_response};
     add_direct(response, 2);
     ASSERT_FALSE(HasFatalFailure());
     dispatch(false);
@@ -773,5 +773,5 @@ TEST_F(DppProtocolTaskTest, UnsolicitedDirectEncapIsRejectedWithoutReply)
     dispatch(false);
     EXPECT_EQ(1U, transport.calls);
 }
-
+ // namespace
 } // namespace

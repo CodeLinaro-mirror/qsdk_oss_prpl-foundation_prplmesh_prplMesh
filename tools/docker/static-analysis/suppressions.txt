@@ -18,3 +18,5 @@ syntaxError:controller/src/beerocks/master/unit_tests/afc_easymesh_tlv_test.cpp
 syntaxError:common/beerocks/bwl/unit_tests/ap_wlan_hal_whm_afc_test.cpp
 syntaxError:controller/src/beerocks/master/unit_tests/afc_spectrum_parser_test.cpp
 syntaxError:agent/src/beerocks/slave/unit_tests/afc_channel_preference_test.cpp
+syntaxError:controller/src/beerocks/master/tasks/unit_tests/dpp_cce_indication_task_test.cpp
+syntaxError:controller/src/beerocks/master/tasks/unit_tests/dpp_protocol_task_test.cpp
