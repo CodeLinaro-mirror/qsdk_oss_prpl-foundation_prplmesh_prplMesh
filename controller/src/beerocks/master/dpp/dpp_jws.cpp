@@ -6,20 +6,17 @@
  * See LICENSE file for more details.
  */
 
-#include "controller_dpp_protocol.h"
 #include "dpp_internal.h"
 
 #include <bcl/beerocks_string_utils.h>
-#include <mapf/common/encryption.h>
 
 #include <json-c/json.h>
 #include <openssl/bn.h>
 #include <openssl/ec.h>
 #include <openssl/ecdsa.h>
-#include <openssl/hmac.h>
+#include <openssl/evp.h>
 #include <openssl/obj_mac.h>
-#include <openssl/rand.h>
-#include <openssl/sha.h>
+#include <openssl/objects.h>
 #include <openssl/x509.h>
 #if OPENSSL_VERSION_NUMBER >= 0x30000000L
 #include <openssl/core_names.h>
@@ -28,9 +25,7 @@
 #endif
 
 #include <algorithm>
-#include <cctype>
 #include <cstring>
-#include <ctime>
 
 namespace son {
 namespace controller_dpp {
@@ -235,7 +230,7 @@ bool jwk_pubkey_to_der_hex(json_object *jwk, std::string &out_hex)
         return false;
     }
 
-    out_hex = bytes_to_hex_string(der.data(), der.size());
+    out_hex = beerocks::string_utils::bytes_to_hex_string(der.data(), der.size());
     return !out_hex.empty();
 }
 

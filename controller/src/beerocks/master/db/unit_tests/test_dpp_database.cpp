@@ -165,7 +165,8 @@ TEST_F(DppDatabaseTest, ParsesKeyOnlyUriInBothBase64Alphabets)
         EXPECT_TRUE(info.host.empty());
         EXPECT_TRUE(info.pkhash_valid);
         EXPECT_EQ(expected, info.pkhash);
-        EXPECT_EQ(dpp::bytes_to_hex_string(expected.data(), expected.size()), info.pkhash_hex);
+        EXPECT_EQ(beerocks::string_utils::bytes_to_hex_string(expected.data(), expected.size()),
+                  info.pkhash_hex);
         EXPECT_FALSE(info.chirp_matched);
     }
 }
@@ -191,13 +192,15 @@ TEST_F(DppDatabaseTest, ParsedBootstrapChirpMatchAndMismatch)
 
     auto wrong = stored->pkhash;
     wrong[0] ^= 1;
-    const auto wrong_hex = dpp::bytes_to_hex_string(wrong.data(), wrong.size());
+    const auto wrong_hex = beerocks::string_utils::bytes_to_hex_string(wrong.data(), wrong.size());
     const std::vector<uint8_t> wrong_encoded(wrong_hex.begin(), wrong_hex.end());
     received = "stale";
     EXPECT_EQ(nullptr, database->dpp_chirp_hash_matches(wrong_encoded.data(), wrong_encoded.size(),
                                                         received));
     // Mismatch diagnostics retain the supplied ASCII bytes, not a decoded digest.
-    EXPECT_EQ(dpp::bytes_to_hex_string(wrong_encoded.data(), wrong_encoded.size()), received);
+    EXPECT_EQ(
+        beerocks::string_utils::bytes_to_hex_string(wrong_encoded.data(), wrong_encoded.size()),
+        received);
 }
 
 // PUBLIC_INTERFACE
@@ -221,7 +224,7 @@ TEST_F(DppDatabaseTest, ParsedBootstrapRawChirpMatchAndMismatch)
     wrong[0] ^= 1;
     received = "stale";
     EXPECT_EQ(nullptr, database->dpp_chirp_hash_matches(wrong.data(), wrong.size(), received));
-    EXPECT_EQ(dpp::bytes_to_hex_string(wrong.data(), wrong.size()), received);
+    EXPECT_EQ(beerocks::string_utils::bytes_to_hex_string(wrong.data(), wrong.size()), received);
 }
 
 // PUBLIC_INTERFACE
@@ -330,7 +333,7 @@ TEST_F(DppDatabaseTest, ChirpHashEncodings)
     const auto hash = info.pkhash;
     ASSERT_TRUE(database->add_dpp_bootstrap_info(std::move(info), error));
     std::vector<uint8_t> raw(hash.begin(), hash.end());
-    const auto hex = dpp::bytes_to_hex_string(hash.data(), hash.size());
+    const auto hex = beerocks::string_utils::bytes_to_hex_string(hash.data(), hash.size());
     std::vector<std::vector<uint8_t>> encodings{raw, std::vector<uint8_t>(hex.begin(), hex.end())};
     raw.push_back(0);
     encodings.push_back(raw);
@@ -347,7 +350,7 @@ TEST_F(DppDatabaseTest, ChirpHashEncodings)
     }
     std::string received = "stale";
     EXPECT_EQ(nullptr, database->dpp_chirp_hash_matches(hash.data(), 31, received));
-    EXPECT_EQ(dpp::bytes_to_hex_string(hash.data(), 31), received);
+    EXPECT_EQ(beerocks::string_utils::bytes_to_hex_string(hash.data(), 31), received);
     EXPECT_EQ(nullptr, database->dpp_chirp_hash_matches(nullptr, 32, received));
     EXPECT_TRUE(received.empty());
 }
@@ -362,7 +365,7 @@ TEST_F(DppDatabaseTest, ChirpHashHighBitRegression)
     info.pkhash.fill(0xff);
     const auto hash = info.pkhash;
     ASSERT_TRUE(database->add_dpp_bootstrap_info(std::move(info), error));
-    const auto hex = dpp::bytes_to_hex_string(hash.data(), hash.size());
+    const auto hex = beerocks::string_utils::bytes_to_hex_string(hash.data(), hash.size());
     for (auto encoding : {std::vector<uint8_t>(hash.begin(), hash.end()),
                           std::vector<uint8_t>(hex.begin(), hex.end())}) {
         for (bool terminated : {false, true}) {
@@ -391,7 +394,7 @@ TEST_F(DppDatabaseTest, ParsedChirpDigestEncodings)
     std::array<uint8_t, SHA256_DIGEST_LENGTH> expected{};
     ASSERT_NE(nullptr, SHA256(input.data(), input.size(), expected.data()));
     EXPECT_EQ(expected, stored->chirp_hash);
-    const auto hex = dpp::bytes_to_hex_string(expected.data(), expected.size());
+    const auto hex = beerocks::string_utils::bytes_to_hex_string(expected.data(), expected.size());
     for (auto encoding : {std::vector<uint8_t>(expected.begin(), expected.end()),
                           std::vector<uint8_t>(hex.begin(), hex.end())}) {
         for (bool terminated : {false, true}) {
@@ -419,7 +422,7 @@ TEST_F(DppDatabaseTest, ChirpDigestHighBitRegression)
     info.chirp_hash.back() = 0;
     const auto hash        = info.chirp_hash;
     ASSERT_TRUE(database->add_dpp_bootstrap_info(std::move(info), error));
-    const auto hex = dpp::bytes_to_hex_string(hash.data(), hash.size());
+    const auto hex = beerocks::string_utils::bytes_to_hex_string(hash.data(), hash.size());
     for (auto encoding : {std::vector<uint8_t>(hash.begin(), hash.end()),
                           std::vector<uint8_t>(hex.begin(), hex.end())}) {
         for (bool terminated : {false, true}) {
@@ -441,14 +444,15 @@ TEST_F(DppDatabaseTest, ChirpDigestHighBitRegression)
 TEST_F(DppDatabaseTest, ChirpDiagnosticsWithoutEntries)
 {
     const std::vector<uint8_t> raw(32, 0xff);
-    const auto hex = dpp::bytes_to_hex_string(raw.data(), raw.size());
+    const auto hex = beerocks::string_utils::bytes_to_hex_string(raw.data(), raw.size());
     auto ascii     = std::vector<uint8_t>(hex.begin(), hex.end());
     ascii.push_back(0);
     for (const auto &encoding : {raw, ascii}) {
         std::string received = "stale";
         EXPECT_EQ(nullptr,
                   database->dpp_chirp_hash_matches(encoding.data(), encoding.size(), received));
-        EXPECT_EQ(dpp::bytes_to_hex_string(encoding.data(), encoding.size()), received);
+        EXPECT_EQ(beerocks::string_utils::bytes_to_hex_string(encoding.data(), encoding.size()),
+                  received);
     }
     std::string received = "stale";
     EXPECT_EQ(nullptr, database->dpp_chirp_hash_matches(nullptr, 32, received));
