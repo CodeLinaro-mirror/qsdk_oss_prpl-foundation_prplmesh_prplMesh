@@ -419,7 +419,7 @@ std::string private_hex(EVP_PKEY *key)
     std::vector<uint8_t> der(static_cast<size_t>(length));
     auto *ptr = der.data();
     EXPECT_EQ(length, i2d_PrivateKey(key, &ptr));
-    return dpp::bytes_to_hex_string(der.data(), der.size());
+    return beerocks::string_utils::bytes_to_hex_string(der.data(), der.size());
 }
 
 // PUBLIC_INTERFACE
@@ -513,7 +513,7 @@ TEST_F(DppConfigurationTest, PrivateDerPublicDerAndIndependentKid)
         std::vector<uint8_t> der(static_cast<size_t>(length));
         auto *ptr = der.data();
         ASSERT_EQ(length, i2d_PUBKEY(csign.get(), &ptr));
-        EXPECT_EQ(dpp::bytes_to_hex_string(der.data(), der.size()), pub);
+        EXPECT_EQ(beerocks::string_utils::bytes_to_hex_string(der.data(), der.size()), pub);
         dpp::DppKeyPtr public_key;
         ASSERT_TRUE(dpp::parse_ec_pubkey_hex(pub, public_key));
         std::vector<uint8_t> xy, parsed_xy;

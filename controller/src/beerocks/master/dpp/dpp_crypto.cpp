@@ -126,9 +126,7 @@ bool parse_ec_pubkey_der(const uint8_t *der, size_t len, DppKeyPtr &out)
     const unsigned char *ptr = der;
     EVP_PKEY *key            = d2i_PUBKEY(nullptr, &ptr, len);
     if (!key || ptr != der + len) {
-        if (key) {
-            EVP_PKEY_free(key);
-        }
+        EVP_PKEY_free(key);
         return false;
     }
     out.reset(key);
@@ -146,9 +144,7 @@ bool generate_ec_key(int nid, DppKeyPtr &out)
     }
     EVP_PKEY *key = EVP_PKEY_new();
     if (!key || EVP_PKEY_set1_EC_KEY(key, ec_key.get()) != 1) {
-        if (key) {
-            EVP_PKEY_free(key);
-        }
+        EVP_PKEY_free(key);
         return false;
     }
     out.reset(key);
@@ -261,17 +257,14 @@ bool ec_public_from_xy(int nid, const uint8_t *xy, size_t xy_len, DppKeyPtr &out
     }
     EVP_PKEY *key = EVP_PKEY_new();
     if (!key || EVP_PKEY_set1_EC_KEY(key, ec_key.get()) != 1) {
-        if (key) {
-            EVP_PKEY_free(key);
-        }
+        EVP_PKEY_free(key);
         return false;
     }
     out.reset(key);
     return true;
 #else
-    const size_t coord_len = xy_len / 2;
-    const char *group_name = OBJ_nid2sn(nid);
-    if (!group_name || coord_len == 0) {
+    const auto *group_name = OBJ_nid2sn(nid);
+    if (!group_name) {
         return false;
     }
 

@@ -6,46 +6,26 @@
  * See LICENSE file for more details.
  */
 
-#include "controller_dpp_protocol.h"
 #include "dpp_internal.h"
 
 #include <bcl/beerocks_string_utils.h>
-#include <mapf/common/encryption.h>
 
-#include <json-c/json.h>
 #include <openssl/bn.h>
+#include <openssl/crypto.h>
 #include <openssl/ec.h>
-#include <openssl/ecdsa.h>
-#include <openssl/hmac.h>
+#include <openssl/evp.h>
 #include <openssl/obj_mac.h>
-#include <openssl/rand.h>
 #include <openssl/sha.h>
 #include <openssl/x509.h>
 #if OPENSSL_VERSION_NUMBER >= 0x30000000L
 #include <openssl/core_names.h>
-#include <openssl/param_build.h>
-#include <openssl/params.h>
 #endif
 
-#include <algorithm>
 #include <cctype>
-#include <cstring>
 #include <ctime>
 
 namespace son {
 namespace controller_dpp {
-
-std::string bytes_to_hex_string(const uint8_t *data, size_t len)
-{
-    static const char hex[] = "0123456789abcdef";
-    std::string out;
-    out.reserve(len * 2);
-    for (size_t i = 0; i < len; ++i) {
-        out.push_back(hex[(data[i] >> 4) & 0xF]);
-        out.push_back(hex[data[i] & 0xF]);
-    }
-    return out;
-}
 
 bool is_hex_string(const std::string &value)
 {
@@ -118,9 +98,7 @@ bool parse_ec_pubkey_hex(const std::string &hex, DppKeyPtr &out)
     const unsigned char *ptr = key_bytes.data();
     EVP_PKEY *pkey           = d2i_PUBKEY(nullptr, &ptr, key_bytes.size());
     if (!pkey || EVP_PKEY_base_id(pkey) != EVP_PKEY_EC) {
-        if (pkey) {
-            EVP_PKEY_free(pkey);
-        }
+        EVP_PKEY_free(pkey);
         return false;
     }
     out.reset(pkey);
@@ -192,7 +170,7 @@ bool derive_pubkey_hex_from_private(const std::string &hex, std::string &out_hex
         return false;
     }
 
-    out_hex = bytes_to_hex_string(der.data(), der.size());
+    out_hex = beerocks::string_utils::bytes_to_hex_string(der.data(), der.size());
     return !out_hex.empty();
 }
 
@@ -364,9 +342,7 @@ bool parse_ec_private_key_hex(const std::string &hex, DppKeyPtr &out)
     EVP_PKEY *pkey = EVP_PKEY_new();
     if (!pkey || EVP_PKEY_set1_EC_KEY(pkey, ec_key) != 1) {
         EC_KEY_free(ec_key);
-        if (pkey) {
-            EVP_PKEY_free(pkey);
-        }
+        EVP_PKEY_free(pkey);
         return false;
     }
     EC_KEY_free(ec_key);
@@ -408,7 +384,7 @@ bool encode_ec_private_key_hex(DppKey *key, std::string &out_hex)
     const int written = i2d_PrivateKey(key, &ptr);
 #endif
     if (written == der_len) {
-        out_hex = bytes_to_hex_string(der.data(), der.size());
+        out_hex = beerocks::string_utils::bytes_to_hex_string(der.data(), der.size());
     }
     OPENSSL_cleanse(der.data(), der.size());
     return !out_hex.empty();
