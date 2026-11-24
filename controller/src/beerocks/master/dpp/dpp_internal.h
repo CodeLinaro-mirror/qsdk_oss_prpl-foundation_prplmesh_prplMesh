@@ -127,8 +127,6 @@ bool aes_siv_decrypt_vector(const std::vector<uint8_t> &key, const uint8_t *wrap
 bool parse_required_attr(const uint8_t *attrs, size_t attrs_len, uint16_t attr_id,
                          size_t expected_len, DppAttributeView &attr);
 
-std::string bytes_to_hex_string(const uint8_t *data, size_t len);
-
 bool is_hex_string(const std::string &value);
 
 std::string base64url_encode(const uint8_t *data, size_t len);
