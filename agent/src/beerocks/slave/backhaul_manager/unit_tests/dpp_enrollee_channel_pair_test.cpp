@@ -776,22 +776,21 @@ struct sFakePwhm {
     int registrations = 0;
     sCceBootstrapPick resolve(sFakeCceCache &cache, Clock::time_point now)
     {
-        return resolve_cce_bootstrap(
-            cache, now, kCceRetry,
-            [this](uint32_t, const std::string &, std::string &why) {
-                ++validations;
-                why = reason;
-                return validation;
-            },
-            [this](uint32_t &id, std::string &uri) {
-                ++registrations;
-                if (!accept) {
-                    return false;
-                }
-                id  = next_id;
-                uri = "DPP:C:115/36;K:x;;";
-                return true;
-            });
+        return resolve_cce_bootstrap(cache, now, kCceRetry,
+                                     [this](uint32_t, const std::string &, std::string &why) {
+                                         ++validations;
+                                         why = reason;
+                                         return validation;
+                                     },
+                                     [this](uint32_t &id, std::string &uri) {
+                                         ++registrations;
+                                         if (!accept) {
+                                             return false;
+                                         }
+                                         id  = next_id;
+                                         uri = "DPP:C:115/36;K:x;;";
+                                         return true;
+                                     });
     }
 };
 
