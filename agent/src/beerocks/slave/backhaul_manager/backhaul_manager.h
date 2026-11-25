@@ -665,9 +665,9 @@ private:
     // CCE frequencies of a target: logged, and the URI list of its target cycle passes.
     const size_t DPP_CHIRP_TARGET_MAX_FREQS = 8;
     // Target cycles started right after an answered last pass, per WATCH start.
-    const unsigned DPP_CHIRP_ANSWERED_RESTARTS_MAX  = 2;
-    const int DPP_CHIRP_FALLBACK_FIRST_SECONDS      = 180; // READY to the first fallback
-    const int DPP_CHIRP_COOLDOWN_JITTER_SECONDS     = 60;  // 0..60 s added to a fallback step
+    const unsigned DPP_CHIRP_ANSWERED_RESTARTS_MAX = 2;
+    const int DPP_CHIRP_FALLBACK_FIRST_SECONDS     = 180; // READY to the first fallback
+    const int DPP_CHIRP_COOLDOWN_JITTER_SECONDS    = 60;  // 0..60 s added to a fallback step
     // Fallback timer after each failed fallback; the last step repeats.
     const std::vector<int> DPP_CHIRP_RETRY_COOLDOWN_SECONDS = {600, 1200, 1800};
     // Backoff of a CCE target after each failed target cycle; the last step repeats.

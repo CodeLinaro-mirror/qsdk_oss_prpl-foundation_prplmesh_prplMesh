@@ -1858,6 +1858,38 @@ void BackhaulManager::prepare_dpp_enrollee()
 #endif // USE_PRPLMESH_WHM
 }
 
+bool BackhaulManager::get_local_bootstrap_uri(std::string &uri, std::string &err_string)
+{
+#if defined(USE_PRPLMESH_WHM)
+    if (m_dpp_key_io_disabled) {
+        err_string = "DPP key store disabled: persistent key I/O failure";
+        return false;
+    }
+    std::string message;
+    auto key_result = m_dpp_key_store.load_or_create(message);
+    if (!message.empty())
+        LOG(WARNING) << "DPP key store: " << message;
+    if (!dpp_enrollee::is_success(key_result)) {
+        if (key_result == dpp_enrollee::eKeyStoreResult::WRITE_ERROR ||
+            key_result == dpp_enrollee::eKeyStoreResult::INVALID_PATH) {
+            m_dpp_key_io_disabled = true;
+            LOG(ERROR) << "DPP preparation disabled for this process: persistent key I/O failure";
+        }
+        err_string = std::string("DPP key store: ") + dpp_enrollee::to_string(key_result);
+        return false;
+    }
+    uri = dpp_enrollee::build_bootstrap_uri(m_dpp_key_store.public_key_der());
+    if (uri.empty()) {
+        err_string = "failed to build the DPP bootstrap URI";
+        return false;
+    }
+    return true;
+#else
+    err_string = "DPP Enrollee is not supported in this build";
+    return false;
+#endif // USE_PRPLMESH_WHM
+}
+
 bool BackhaulManager::dpp_chirp_holds_wait_wps(std::chrono::steady_clock::time_point expired_at)
 {
 #if defined(USE_PRPLMESH_WHM)
@@ -2020,10 +2052,10 @@ void BackhaulManager::run_dpp_auto_chirp()
     // default channels and the channels of scanned APs with a CCE. The start guard covers the
     // URI channels; each chirp sent (DPP-TX type=13) extends it, see handle_dpp_enrollee_event().
     const auto uri_channels = static_cast<int>(dpp_enrollee::count_chan_list_channels(chan_list));
-    campaign.state      = eDppChirpState::PASS;
-    campaign.iface      = iface;
-    campaign.pass_start = now;
-    campaign.deadline   = now + std::chrono::seconds(DPP_CHIRP_PASS_WATCHDOG_SECONDS +
+    campaign.state          = eDppChirpState::PASS;
+    campaign.iface          = iface;
+    campaign.pass_start     = now;
+    campaign.deadline       = now + std::chrono::seconds(DPP_CHIRP_PASS_WATCHDOG_SECONDS +
                                                    DPP_CHIRP_SECS_PER_URI_CHANNEL * uri_channels);
     const std::string trigger =
         campaign.fallback_cycle
@@ -2093,7 +2125,7 @@ uint32_t BackhaulManager::dpp_cycle_bootstrap_id(const sDppChirpCandidate &candi
     const auto &iface    = candidate.info->sta_iface;
     chan_list            = main.chan_list;
     const auto scoped    = dpp_enrollee::select_cce_channel_list(candidate.band, candidate.channels,
-                                                                 campaign.target_freqs);
+                                                              campaign.target_freqs);
     if (!dpp_enrollee::use_cce_channel_list(campaign.fallback_cycle, iface == campaign.target_iface,
                                             scoped, main.chan_list)) {
         return main.id;
@@ -2508,8 +2540,8 @@ void BackhaulManager::run_dpp_watch_round(const std::vector<sDppChirpCandidate> 
     if (target_candidate || fallback_due) {
         // One cycle of the existing chirp: a CCE target starts on its bSTA, a
         // fallback on the band order.
-        campaign.fallback_cycle = !target_candidate;
-        campaign.target_iface   = target_candidate ? target_candidate->info->sta_iface : "";
+        campaign.fallback_cycle    = !target_candidate;
+        campaign.target_iface      = target_candidate ? target_candidate->info->sta_iface : "";
         campaign.target_freqs      = target_candidate ? target.freqs : std::vector<uint32_t>{};
         campaign.answered_restarts = 0;
         if (target_candidate) {
