@@ -184,8 +184,9 @@ void ap_wlan_hal_whm::subscribe_to_ap_mgmt_frame_events()
 
     std::string filter = "(path matches '" + wbapi_utils::search_path_ap() +
                          "[0-9]+.$')"
-                         " && (notification == '" +
-                         AMX_CL_MGMT_ACT_FRAME_EVT + "')";
+                         " && ((notification == '" +
+                         AMX_CL_MGMT_ACT_FRAME_EVT + "') || (notification == '" +
+                         AMX_CL_MGMT_ASSOC_FRAME_EVT + "'))";
 
     m_ambiorix_cl.subscribe_to_object_event(wbapi_utils::search_path_ap(), event_handler, filter);
 }
@@ -1978,7 +1979,8 @@ bool ap_wlan_hal_whm::process_ap_bss_event(const std::string &interface,
 
         // Add the message to the queue
         event_queue_push(Event::BSS_TM_Response, msg_buff);
-    } else if (name_notification == AMX_CL_MGMT_ACT_FRAME_EVT) {
+    } else if ((name_notification == AMX_CL_MGMT_ACT_FRAME_EVT) ||
+               (name_notification == AMX_CL_MGMT_ASSOC_FRAME_EVT)) {
 
         std::string frame_body_str;
         if (!event_data->read_child<>(frame_body_str, "frame") || frame_body_str.empty()) {

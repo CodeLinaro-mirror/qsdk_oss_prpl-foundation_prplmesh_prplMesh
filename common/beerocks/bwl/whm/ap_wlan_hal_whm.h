@@ -248,7 +248,8 @@ private:
     void subscribe_to_ap_bss_tm_events();
 
     /**
-     * @brief Subscribe to Ap event "MgmtActionFrameReceived" from pwhm
+     * @brief Subscribe to Ap events "MgmtActionFrameReceived" and
+     *        "MgmtAssocFrameReceived" from pwhm
      */
     void subscribe_to_ap_mgmt_frame_events();
 
