@@ -23,6 +23,23 @@ run_make() {
     fi
 }
 
+# Lab: rebuild libswlc and pWHM from the git checkouts prepared by ../build.sh
+# (LIBSWLC_GIT_REF, PWHM_GIT_REF). libswlc goes first because pWHM compiles
+# against its staged headers.
+lab_build_pkg() {
+    local pkg="$1"
+    local src="/home/openwrt/prplMesh_source/build/$1-src"
+    [ -f "$src/.lab_rev" ] || return 0
+    rsync -rl --exclude=/.git/ "$src/" "/home/openwrt/$pkg/"
+    make "package/$pkg/clean"
+    make "package/$pkg/prepare" USE_SOURCE_DIR="/home/openwrt/$pkg" V=s
+    run_make "package/$pkg/compile" NO_DEPS=1
+    # Change /etc/prplwrt-version so tools/deploy_firmware.py reflashes the device.
+    echo "${pkg^^}_GIT_REV=$(cat "$src/.lab_rev")" >> files/etc/prplwrt-version
+}
+lab_build_pkg libswlc
+lab_build_pkg pwhm
+
 # Rebuild prplMesh without rebuilding dependencies
 # Repackage the image with the new prplMesh ipk
 run_make package/prplmesh/compile NO_DEPS=1

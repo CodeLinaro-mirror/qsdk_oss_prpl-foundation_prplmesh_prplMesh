@@ -51,6 +51,23 @@ build_image() {
           /Building prplOS/ { p = 0; }'
 }
 
+# Lab: fetch <url> <ref> into <dir> and record the revision in <dir>/.lab_rev.
+# An empty <ref> removes the marker, so the prplOS feed version is used.
+lab_fetch_src() {
+    local name="$1" url="$2" ref="$3" dir="$4"
+    if [ -z "$ref" ] ; then
+        rm -f "$dir/.lab_rev"
+        return 0
+    fi
+    dbg "Fetching $name $ref from $url"
+    git init --quiet "$dir" || exit 1
+    git -C "$dir" fetch --quiet --depth 1 "$url" "$ref" || exit 1
+    git -C "$dir" checkout --quiet --force FETCH_HEAD || exit 1
+    git -C "$dir" clean --quiet -ffdx || exit 1
+    git -C "$dir" rev-parse HEAD > "$dir/.lab_rev" || exit 1
+    dbg "$name revision: $(cat "$dir/.lab_rev")"
+}
+
 build_prplmesh() {
     build_dir="$1"
     container_name="prplmesh-builder-${TARGET_DEVICE}-$(uuidgen)"
@@ -66,6 +83,12 @@ build_prplmesh() {
         interactive="-i"
     fi
     dbg "Container name will be $container_name"
+    # Lab: fetch libswlc (LIBSWLC_GIT_REF) and pWHM (PWHM_GIT_REF) so
+    # scripts/build.sh rebuilds them instead of the prplOS feed versions.
+    # build/ is visible in the container through the read-only
+    # prplMesh_source mount (and excluded from the prplMesh copy).
+    lab_fetch_src libswlc "$LIBSWLC_GIT_URL" "$LIBSWLC_GIT_REF" "${rootdir}/build/libswlc-src"
+    lab_fetch_src pWHM "$PWHM_GIT_URL" "$PWHM_GIT_REF" "${rootdir}/build/pwhm-src"
     trap 'docker rm -f $container_name' EXIT
     docker run "$interactive" \
            --name "$container_name" \
@@ -237,6 +260,14 @@ CACHE_DIR="${rootdir}/build"
 PRPLOS_REPOSITORY='https://gitlab.com/prpl-foundation/prplos/prplos.git'
 # prplos latest-24.10_2026-12-04
 PRPLOS_VERSION='4e827d1db8efa5a6ea37ff6f30d3e0f4902917f2'
+# Lab: libswlc and pWHM git refs built into the image instead of the prplOS
+# feed versions (pWHM !419 + !488 DPP support; the pWHM DPP CCE code needs
+# libswlc SWL_STACAP_VENDOR_WFA_DPP_CCE). Set a *_GIT_REF to "" to use the
+# feed version.
+LIBSWLC_GIT_URL="${LIBSWLC_GIT_URL:-https://gitlab.com/prpl-foundation/prplmesh/pwhm/libraries/libswlc.git}"
+LIBSWLC_GIT_REF="${LIBSWLC_GIT_REF-dev_PPM-4328_dpp_cce}"
+PWHM_GIT_URL="${PWHM_GIT_URL:-https://gitlab.com/prpl-foundation/prplmesh/pwhm/plugins/pwhm.git}"
+PWHM_GIT_REF="${PWHM_GIT_REF-dev-PPM-4328}"
 DOCKER_TARGET_STAGE="prplmesh-builder"
 SHELL_ONLY=false
 
