@@ -446,6 +446,21 @@ public:
         // and bandwidth.
         std::shared_ptr<sSwitchChannelRequest> last_switch_channel_request;
 
+        // Briefly suppress late CAC/CSA notifications after termination. The
+        // deadline also bounds suppression if a cancellation reply never arrives.
+        struct sCacTermination {
+            std::shared_ptr<const sSwitchChannelRequest> request;
+            uint8_t return_channel = 0;
+            bool pending           = false;
+            std::chrono::steady_clock::time_point expires_at{};
+
+            bool is_active(
+                std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) const
+            {
+                return request && now < expires_at;
+            }
+        } cac_termination;
+
         std::string chipset_vendor;
     };
     struct {

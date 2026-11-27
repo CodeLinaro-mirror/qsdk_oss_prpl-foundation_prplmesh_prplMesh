@@ -201,6 +201,18 @@ void CacFsm::config_fsm()
                 }
                 m_ifname = switch_channel_report->switch_channel_notification->ifname;
 
+                const auto &notification = *switch_channel_report->switch_channel_notification;
+                auto db                  = AgentDB::get();
+                auto radio               = db->radio(m_ifname);
+                if (radio && radio->cac_termination.is_active(m_now()) &&
+                    notification.ap_channel_switch.switch_reason != CH_SWITCH_REASON_RADAR &&
+                    (notification.ap_channel_switch.channel ==
+                         radio->cac_termination.return_channel ||
+                     radio->cac_termination.request->matches_channel_switch(notification, true))) {
+                    LOG(DEBUG) << "Ignoring channel report for terminated CAC on " << m_ifname;
+                    return false;
+                }
+
                 send_preference_report();
                 return false;
             })
@@ -326,6 +338,14 @@ void CacFsm::config_fsm()
                     return false;
                 }
 
+                auto db    = AgentDB::get();
+                auto radio = db->radio(m_ifname);
+                if (!radio) {
+                    LOG(ERROR) << "Cannot terminate CAC for unknown interface " << m_ifname;
+                    transition.change_destination(fsm_state::ERROR);
+                    return true;
+                }
+
                 // 2. send stop-cac request to the driver
 
                 // save the time point we asked for stopping the cac
@@ -350,6 +370,16 @@ void CacFsm::config_fsm()
                     LOG(ERROR) << "Failed to send cancel cac request";
                     transition.change_destination(fsm_state::ERROR);
                     return true;
+                }
+
+                // Suppress reports before any abort notification or cancellation reply arrives.
+                radio->cac_termination = {m_active_switch_channel_request, m_original_channel, true,
+                                          m_now() + m_max_wait_for_cac_termination +
+                                              std::chrono::seconds(15)};
+                if (radio->last_switch_channel_request == m_active_switch_channel_request) {
+                    // Expiry of the notification guard must never revive a completion
+                    // record for the cancelled operation.
+                    radio->last_switch_channel_request.reset();
                 }
 
                 // moving to next state: WAIT_FOR_CAC_TERMINATION
@@ -413,6 +443,16 @@ void CacFsm::config_fsm()
                     return true;
                 }
 
+                auto db    = AgentDB::get();
+                auto radio = db->radio(m_ifname);
+                if (radio) {
+                    radio->cac_termination.pending    = false;
+                    radio->cac_termination.expires_at = m_now() + std::chrono::seconds(15);
+                    if (*success) {
+                        radio->cac_completion_time = m_now();
+                    }
+                }
+
                 if (!*success) {
                     LOG(ERROR) << "CAC termination failed for " << m_ifname;
                     transition.change_destination(fsm_state::ERROR);
@@ -431,6 +471,12 @@ void CacFsm::config_fsm()
                 // check timeout
                 if (is_timeout_waiting_for_cac_termination()) {
                     LOG(ERROR) << "timeout occurred waiting for cac termination";
+                    auto db    = AgentDB::get();
+                    auto radio = db->radio(m_ifname);
+                    if (radio) {
+                        radio->cac_termination.pending    = false;
+                        radio->cac_termination.expires_at = m_now() + std::chrono::seconds(15);
+                    }
                     transition.change_destination(fsm_state::ERROR);
                     return true;
                 }
@@ -565,6 +611,7 @@ bool CacFsm::send_cac_request(beerocks::AgentDB::sRadio *db_radio)
 
     // store the request in the database
     db_radio->last_switch_channel_request = m_active_switch_channel_request;
+    db_radio->cac_termination             = {};
 
     return true;
 }

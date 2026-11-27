@@ -165,7 +165,7 @@ protected:
         drain();
     }
 
-    void terminate(bool success, const std::string &uid = "02:00:00:00:00:01")
+    void terminate(bool success, const std::string &uid = "02:00:00:00:00:01", bool reply = true)
     {
         auto msg = std::make_shared<wfa_map::tlvProfile2CacTermination>(input.data(), input.size());
         ASSERT_TRUE(msg->alloc_cac_radios(1));
@@ -176,7 +176,7 @@ protected:
         radio.operating_class = 120;
         radio.channel         = 64;
         cac_fsm->fire(cac::fsm_event::CAC_TERMINATION_REQUEST, &msg);
-        if (cac_fsm->state() == cac::fsm_state::WAIT_FOR_CAC_TERMINATION) {
+        if (reply && cac_fsm->state() == cac::fsm_state::WAIT_FOR_CAC_TERMINATION) {
             uint8_t result = success;
             cac_fsm->fire(cac::fsm_event::CAC_TERMINATION_RESPONSE, &result);
         }
@@ -853,6 +853,36 @@ TEST_F(CoordinatedCacLifecycle, UnknownCacDurationAllowsWeatherRadarCac)
     completed();
     csa(64);
     expect_restoring();
+}
+
+TEST_F(CoordinatedCacLifecycle, CancellationGuardExpiresWithoutRevivingCompletion)
+{
+    request();
+    started();
+    terminate(true);
+    auto db           = AgentDB::get();
+    const auto &radio = *db->radio("wlan1");
+    EXPECT_FALSE(radio.cac_termination.pending);
+    EXPECT_TRUE(radio.cac_termination.is_active(now));
+    EXPECT_FALSE(radio.last_switch_channel_request);
+    EXPECT_TRUE(radio.cac_termination.is_active(now + seconds(14)));
+    EXPECT_FALSE(radio.cac_termination.is_active(now + seconds(15)));
+}
+
+TEST_F(CoordinatedCacLifecycle, CancellationTimeoutClearsPendingAndExpiresGuard)
+{
+    request();
+    started();
+    terminate(false, "02:00:00:00:00:01", false);
+    EXPECT_EQ(cac_fsm->state(), cac::fsm_state::WAIT_FOR_CAC_TERMINATION);
+    tick(seconds(16));
+    EXPECT_EQ(cac_fsm->state(), cac::fsm_state::ERROR);
+    auto db           = AgentDB::get();
+    const auto &radio = *db->radio("wlan1");
+    EXPECT_FALSE(radio.cac_termination.pending);
+    EXPECT_TRUE(radio.cac_termination.is_active(now));
+    EXPECT_FALSE(radio.cac_termination.is_active(now + seconds(15)));
+    EXPECT_FALSE(radio.last_switch_channel_request);
 }
 
 } // namespace
