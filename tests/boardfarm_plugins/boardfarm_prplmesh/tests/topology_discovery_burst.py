@@ -31,20 +31,19 @@ class TopologyDiscoveryBurst(PrplMeshBaseTest):
             raise SkipTest(ae)
 
         start = time.time()
-        controller.cmd_reply(
-            "CUSTOM_CMD,cmd,discovery_burst,base_mac,84:d3:2a:04:02:00,repeats,214"
-        )
+        try:
+            controller.cmd_reply(
+                "CUSTOM_CMD,cmd,discovery_burst,base_mac,84:d3:2a:04:02:00,repeats,214"
+            )
 
-        # Check that the last topology discovery message (contains al_mac 84:d3:2a:04:02:d5)
-        # received in the Agent side in less than 0.5 seconds.
-        # Note that it is important that the timeout shall be extremely low on linux server/PC
-        # environment. On real platform it shouldn't take more than 2 seconds.
-        self.check_log(agent, "84:d3:2a:04:02:d5", timeout=0.5)
-        end = time.time()
-        debug(f"dt={end - start} seconds\n")
-
-        # 60 seconds is the time defined by the standard to remove neighbors if no topology
-        # discovery message has been received from it.
-        # Sleep 65 seconds (+5 seconds as safety threshold) to promise that no topology
-        # notifications will be sent during the proceeding tests.
-        time.sleep(65)
+            # Check that the last topology discovery message (contains al_mac 84:d3:2a:04:02:d5)
+            # received in the Agent side in less than 0.5 seconds.
+            # Note that it is important that the timeout shall be extremely low on linux server/PC
+            # environment. On real platform it shouldn't take more than 2 seconds.
+            self.check_log(agent, "84:d3:2a:04:02:d5", timeout=0.5)
+            end = time.time()
+            debug(f"dt={end - start} seconds\n")
+        finally:
+            # Always let the synthetic neighbors expire, including after a failed check.
+            # The expiry is 60 seconds; allow 5 more seconds before the next test.
+            time.sleep(65)
