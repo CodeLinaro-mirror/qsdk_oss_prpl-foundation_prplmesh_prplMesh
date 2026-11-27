@@ -365,6 +365,10 @@ private:
      */
     int m_fsm_timer = beerocks::net::FileDescriptor::invalid_descriptor;
 
+    // Poll CAC cancellation without blocking HAL event processing.
+    int m_cancel_cac_timer = beerocks::net::FileDescriptor::invalid_descriptor;
+    void send_cancel_cac_response(uint16_t message_id, bool success);
+
     /**
      * File descriptor of the timer to resume deauthenticating unknown stations.
      */

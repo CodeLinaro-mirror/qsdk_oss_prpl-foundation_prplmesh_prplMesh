@@ -468,6 +468,12 @@ bool ApManager::stop()
 
     m_state = eApManagerState::TERMINATED;
 
+    if (m_cancel_cac_timer != beerocks::net::FileDescriptor::invalid_descriptor) {
+        if (!m_timer_manager->remove_timer(m_cancel_cac_timer)) {
+            ok = false;
+        }
+    }
+
     if (m_slave_client) {
         m_slave_client.reset();
     }
@@ -1531,72 +1537,52 @@ void ApManager::handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx)
             LOG(ERROR) << "addClass cACTION_APMANAGER_HOSTAP_CANCEL_ACTIVE_CAC_REQUEST failed";
             return;
         }
-        bool cancel_cac_success = false;
-
-        if (!ap_wlan_hal->cancel_cac(request->cs_params().channel,
-                                     (beerocks::eWiFiBandwidth)request->cs_params().bandwidth,
-                                     request->cs_params().vht_center_frequency,
-                                     request->cs_params().channel_ext_above_primary)) {
-            LOG(ERROR) << "Cancel cac failed!";
-        }
-
-        // In order to make sure cac was actually canceled and radio is operational again
-        // we need to poll until radio state is ENABLED or DFS (in case radio is
-        // enabled back on DFS channel) or timeout.
-        // NOTE: bwl implementations default radio_state == UNKNOWN so consider them
-        // also as ENABLED.
-        auto timeout =
-            std::chrono::steady_clock::now() + std::chrono::seconds(MAX_CANCEL_CAC_TIMEOUT_SEC);
-        while (cancel_cac_success && std::chrono::steady_clock::now() < timeout) {
-            if (!ap_wlan_hal->refresh_radio_info()) {
-                LOG(WARNING) << "Radio could be temporary disabled, wait grace time "
-                             << std::chrono::duration_cast<std::chrono::seconds>(
-                                    timeout - std::chrono::steady_clock::now())
-                                    .count()
-                             << " sec.";
-                UTILS_SLEEP_MSEC(500);
-                continue;
-            }
-
-            if (ap_wlan_hal->get_radio_info().radio_state == bwl::eRadioState::ENABLED ||
-                (ap_wlan_hal->get_radio_info().radio_state == bwl::eRadioState::DFS) ||
-                (ap_wlan_hal->get_radio_info().radio_state == bwl::eRadioState::UNKNOWN)) {
-                cancel_cac_success = true;
-            } else {
-                LOG(WARNING) << "radio state is still not enabled, waiting for more "
-                             << std::chrono::duration_cast<std::chrono::seconds>(
-                                    timeout - std::chrono::steady_clock::now())
-                                    .count()
-                             << " seconds.";
-                UTILS_SLEEP_MSEC(500);
-            }
-        }
-
-        // send the result
-        auto response = message_com::create_vs_message<
-            beerocks_message::cACTION_APMANAGER_HOSTAP_CANCEL_ACTIVE_CAC_RESPONSE>(
-            cmdu_tx, beerocks_header->id());
-        if (!response) {
-            LOG(ERROR) << "Failed building cACTION_APMANAGER_HOSTAP_CANCEL_ACTIVE_CAC_RESPONSE!";
+        const auto message_id = beerocks_header->id();
+        if (m_cancel_cac_timer != beerocks::net::FileDescriptor::invalid_descriptor) {
+            LOG(WARNING) << "CAC cancellation already in progress";
+            send_cancel_cac_response(message_id, false);
             return;
         }
-        response->success() = cancel_cac_success;
-        send_cmdu(cmdu_tx);
 
-        // As part of cancel CAC flow hostapd is re-enabled on diffrent (previous) channel
-        // and hostapd may not send CSA (channel switch notification) event.
-        // Generate CSA notification anyway and send to upper layers to make
-        // sure agent DB is up to date.
-        if (response->success()) {
-            auto notification = message_com::create_vs_message<
-                beerocks_message::cACTION_APMANAGER_HOSTAP_CSA_NOTIFICATION>(cmdu_tx);
-            if (!notification) {
-                LOG(ERROR) << "Failed building message!";
-                return;
-            }
-            ap_wlan_hal->refresh_radio_info();
-            fill_cs_params(notification->cs_params());
-            send_cmdu(cmdu_tx);
+        const bool cancel_cac_accepted = ap_wlan_hal->cancel_cac(
+            request->cs_params().channel, (beerocks::eWiFiBandwidth)request->cs_params().bandwidth,
+            request->cs_params().vht_center_frequency,
+            request->cs_params().channel_ext_above_primary);
+        if (!cancel_cac_accepted) {
+            LOG(ERROR) << "Cancel cac failed!";
+            send_cancel_cac_response(message_id, false);
+            return;
+        }
+
+        // Copy values out of the receive buffer before returning to the event loop.
+        const auto return_channel = request->cs_params().channel;
+        const auto timeout =
+            std::chrono::steady_clock::now() + std::chrono::seconds(MAX_CANCEL_CAC_TIMEOUT_SEC);
+        m_cancel_cac_timer = m_timer_manager->add_timer(
+            "CAC cancellation", std::chrono::milliseconds(500), std::chrono::milliseconds(500),
+            [this, message_id, return_channel, timeout](int, beerocks::EventLoop &) {
+                bool success = false;
+                if (ap_wlan_hal->refresh_radio_info()) {
+                    const auto &radio = ap_wlan_hal->get_radio_info();
+                    // HALs without radio-state reporting use UNKNOWN.
+                    const bool ready = radio.radio_state == bwl::eRadioState::ENABLED ||
+                                       radio.radio_state == bwl::eRadioState::DFS ||
+                                       radio.radio_state == bwl::eRadioState::UNKNOWN;
+                    success = ready && radio.channel == return_channel;
+                }
+                if (!success && std::chrono::steady_clock::now() < timeout) {
+                    return true;
+                }
+                if (!success) {
+                    LOG(ERROR) << "Timed out waiting for radio to return after CAC cancellation";
+                }
+                send_cancel_cac_response(message_id, success);
+                m_timer_manager->remove_timer(m_cancel_cac_timer);
+                return true;
+            });
+        if (m_cancel_cac_timer == beerocks::net::FileDescriptor::invalid_descriptor) {
+            LOG(ERROR) << "Failed to create CAC cancellation timer";
+            send_cancel_cac_response(message_id, false);
         }
 
         break;
@@ -4564,6 +4550,31 @@ void ApManager::csa_notification_timer_elapsed(
     ap_wlan_hal->refresh_radio_info();
     fill_cs_params(notification->cs_params());
     send_cmdu(cmdu_tx);
+}
+
+void ApManager::send_cancel_cac_response(uint16_t message_id, bool success)
+{
+    auto response = message_com::create_vs_message<
+        beerocks_message::cACTION_APMANAGER_HOSTAP_CANCEL_ACTIVE_CAC_RESPONSE>(cmdu_tx, message_id);
+    if (!response) {
+        LOG(ERROR) << "Failed building cACTION_APMANAGER_HOSTAP_CANCEL_ACTIVE_CAC_RESPONSE!";
+        return;
+    }
+    response->success() = success;
+    send_cmdu(cmdu_tx);
+
+    // Hostapd may not send CSA when re-enabled on the previous channel. Publish
+    // the restored configuration after the cancellation response updates the tasks.
+    if (success) {
+        auto notification = message_com::create_vs_message<
+            beerocks_message::cACTION_APMANAGER_HOSTAP_CSA_NOTIFICATION>(cmdu_tx);
+        if (!notification) {
+            LOG(ERROR) << "Failed building message!";
+            return;
+        }
+        fill_cs_params(notification->cs_params());
+        send_cmdu(cmdu_tx);
+    }
 }
 
 void ApManager::start_csa_notification_timer(
