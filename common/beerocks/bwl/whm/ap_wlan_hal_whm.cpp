@@ -918,7 +918,8 @@ bool ap_wlan_hal_whm::switch_channel(int chan, beerocks::eWiFiBandwidth bw,
 bool ap_wlan_hal_whm::cancel_cac(int chan, beerocks::eWiFiBandwidth bw, int vht_center_frequency,
                                  int secondary_chan)
 {
-    return set_channel(chan, bw, vht_center_frequency);
+    // Restore bandwidth and HT40 extension direction along with the primary channel.
+    return switch_channel(chan, bw, vht_center_frequency, 0);
 }
 
 bool ap_wlan_hal_whm::failsafe_channel_set(int chan, int bw, int vht_center_frequency)
