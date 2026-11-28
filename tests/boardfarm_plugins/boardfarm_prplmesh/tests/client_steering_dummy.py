@@ -71,9 +71,8 @@ class ClientSteeringDummy(PrplMeshBaseTest):
 
         # Save values of SteeringSummaryStats parameters for STA1 (radio0) before client steering
         map_agent1_radio0 = self.get_topology()[agent1.mac].radios[agent1.radios[0].mac]
-        sta_steer_summ_stats_radio0_path = map_agent1_radio0.vaps[agent1.radios[0]
-                                                                  .vaps[0].bssid].path \
-            + ".STA.1.MultiAPSTA.SteeringSummaryStats"
+        sta_path = map_agent1_radio0.vaps[agent1.radios[0].vaps[0].bssid].clients[sta.mac].path
+        sta_steer_summ_stats_radio0_path = sta_path + ".MultiAPSTA.SteeringSummaryStats"
         sta_steer_summ_stats = controller.nbapi_get(sta_steer_summ_stats_radio0_path)
 
         # Check value of LastSteerTime parameter for STA1 before client steering
@@ -131,9 +130,8 @@ class ClientSteeringDummy(PrplMeshBaseTest):
         self.check_log(controller, r"sta {} disconnected due to steering request".format(sta.mac))
 
         map_agent1_radio1 = self.get_topology()[agent1.mac].radios[agent1.radios[1].mac]
-        sta_steer_summ_stats_radio1_path = map_agent1_radio1.vaps[agent1.radios[1]
-                                                                  .vaps[0].bssid].path \
-            + ".STA.1.MultiAPSTA.SteeringSummaryStats"
+        sta_path = map_agent1_radio1.vaps[agent1.radios[1].vaps[0].bssid].clients[sta.mac].path
+        sta_steer_summ_stats_radio1_path = sta_path + ".MultiAPSTA.SteeringSummaryStats"
 
         # Save value of LastSteerTime parameter for STA1 before a fixed waiting period
         before_wait_last_steer_time = controller.nbapi_get_parameter(
