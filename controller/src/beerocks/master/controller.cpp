@@ -162,6 +162,7 @@ const std::set<ieee1905_1::eMessageType> easymesh_message_types = {
     ieee1905_1::eMessageType::TRIGGER_CHANNEL_SWITCH_ANNOUNCEMENT_RESPONSE_MESSAGE,
     ieee1905_1::eMessageType::EARLY_AP_CAPABILITY_REPORT_MESSAGE,
     ieee1905_1::eMessageType::AVAILABLE_SPECTRUM_INQUIRY_MESSAGE,
+    ieee1905_1::eMessageType::BSS_CONFIGURATION_EXTENDED_REPORT_MESSAGE,
 };
 
 } // namespace
@@ -651,6 +652,8 @@ bool Controller::handle_cmdu_1905_1_message(uint32_t iface_index, const sMacAddr
         return handle_cmdu_1905_early_ap_capability_report_message(src_mac, cmdu_rx);
     case ieee1905_1::eMessageType::AVAILABLE_SPECTRUM_INQUIRY_MESSAGE:
         return handle_cmdu_1905_available_spectrum_inquiry_message(src_mac, cmdu_rx);
+    case ieee1905_1::eMessageType::BSS_CONFIGURATION_EXTENDED_REPORT_MESSAGE:
+        return handle_cmdu_1905_bss_configuration_extended_report_message(src_mac, cmdu_rx);
 
     // Empty cases are used to prevent error logs. Below message types are processed within tasks.
     case ieee1905_1::eMessageType::TOPOLOGY_RESPONSE_MESSAGE:
@@ -6011,6 +6014,213 @@ bool Controller::handle_cmdu_1905_bsta_mld_configuration_response_message(
     if (!son_actions::handle_backhaul_sta_mld_configuration_tlv(database, src_mac, cmdu_rx)) {
         LOG(ERROR) << "handle_backhaul_sta_mld_configuration_tlv has failed!";
         return false;
+    }
+
+    return true;
+}
+
+// TODO: Add an NBAPI action (and/or reconfiguration trigger) that decides when to call
+// send_bss_configuration_extended_request(). Until then, nothing in the Controller sends this
+// Request.
+bool Controller::send_bss_configuration_extended_request(
+    const sMacAddr &agent_al_mac,
+    const std::list<son::wireless_utils::sBssInfoConf> &rsn_bss_info_confs,
+    const std::list<son::wireless_utils::sBssInfoConf> &advanced_bss_info_confs,
+    const sMacAddr &ruid, beerocks::eFreqType band)
+{
+    // EasyMesh R6 sections 5.3.10.1 / 7.1.2 / 7.1.3: the Controller sends a BSS Configuration
+    // Extended Request message containing one RSN Parameters Configuration TLV and/or one BSS
+    // Advanced Configuration TLV to reconfigure operating BSS(s). A single Request may carry both
+    // TLVs (note in section 5.3.10.1), in which case the Agent reports both in a single Report.
+    if (rsn_bss_info_confs.empty() && advanced_bss_info_confs.empty()) {
+        LOG(ERROR) << "Nothing to send: neither RSN Parameters nor BSS Advanced Configuration "
+                      "provided for agent "
+                   << agent_al_mac;
+        return false;
+    }
+
+    if (!cmdu_tx.create(0, ieee1905_1::eMessageType::BSS_CONFIGURATION_EXTENDED_REQUEST_MESSAGE)) {
+        LOG(ERROR) << "CMDU creation of type BSS_CONFIGURATION_EXTENDED_REQUEST_MESSAGE has failed";
+        return false;
+    }
+
+    if (!rsn_bss_info_confs.empty()) {
+        if (!add_rsn_parameters_configuration_tlv(database, cmdu_tx, agent_al_mac, ruid,
+                                                  rsn_bss_info_confs, band)) {
+            LOG(ERROR) << "Failed adding RSN Parameters Configuration TLV for agent "
+                       << agent_al_mac;
+            return false;
+        }
+    }
+
+    if (!advanced_bss_info_confs.empty()) {
+        if (!add_bss_advanced_configuration_tlv(database, cmdu_tx, agent_al_mac, ruid,
+                                                advanced_bss_info_confs, band)) {
+            LOG(ERROR) << "Failed adding BSS Advanced Configuration TLV for agent "
+                       << agent_al_mac;
+            return false;
+        }
+    }
+
+    LOG(DEBUG) << "Sending BSS_CONFIGURATION_EXTENDED_REQUEST_MESSAGE to agent " << agent_al_mac
+               << " for radio " << ruid;
+    if (!son_actions::send_cmdu_to_agent(agent_al_mac, cmdu_tx, database)) {
+        return false;
+    }
+
+    // Keep the requested settings, the BSS Configuration Extended Report is checked against them.
+    // They are the ones filled in the TLVs by add_rsn_parameters_configuration_tlv() and
+    // add_bss_advanced_configuration_tlv().
+    auto &expected = m_bss_configuration_extended_expected[agent_al_mac][ruid];
+    expected       = {};
+    for (const auto &bss_info_conf : rsn_bss_info_confs) {
+        if (bss_info_conf.authentication_type == WSC::eWscAuth::WSC_AUTH_RSN) {
+            expected.security_ies[bss_info_conf.bss_index] =
+                son::wireless_utils::get_rsn_security_ies(bss_info_conf.additional_auth, band);
+        }
+    }
+    for (const auto &bss_info_conf : advanced_bss_info_confs) {
+        if (bss_info_conf.hidden_ssid != WSC::eWscVendorExtHiddenSsid::UNSET) {
+            expected.ssid_advertisement[bss_info_conf.bss_index] =
+                bss_info_conf.hidden_ssid != WSC::eWscVendorExtHiddenSsid::ENABLED;
+        }
+    }
+
+    return true;
+}
+
+bool Controller::handle_cmdu_1905_bss_configuration_extended_report_message(
+    const sMacAddr &src_mac, ieee1905_1::CmduMessageRx &cmdu_rx)
+{
+    const auto mid = cmdu_rx.getMessageId();
+    LOG(INFO) << "Received BSS_CONFIGURATION_EXTENDED_REPORT_MESSAGE, mid=" << std::hex << int(mid)
+              << " from " << src_mac;
+
+    auto agent = database.m_agents.get(src_mac);
+    if (!agent) {
+        LOG(WARNING) << "Agent with mac is not found in database mac=" << src_mac;
+        return false;
+    }
+
+    // EasyMesh R6 section 5.3.10.1 / 7.1.2 / 7.1.3: the Report carries the RSN Parameters
+    // Configuration TLV and/or the BSS Advanced Configuration TLV of the operating BSS(s), after
+    // the Agent applied the Request.
+    auto rsn_report      = cmdu_rx.getClass<wfa_map::tlvRsnParametersConfiguration>();
+    auto advanced_report = cmdu_rx.getClass<wfa_map::tlvBssAdvancedConfiguration>();
+
+    if (!rsn_report && !advanced_report) {
+        LOG(WARNING) << "BSS Configuration Extended Report from " << src_mac
+                     << " has neither an RSN Parameters Configuration TLV nor a BSS Advanced "
+                        "Configuration TLV";
+        return false;
+    }
+
+    // EasyMesh R6 section 7.1.3: check that the settings applied by the Agent are the requested
+    // ones. The Report is not correlated to the Request by MID, the expected settings are those of
+    // the last Request sent for each reported radio.
+    auto &expected_radios = m_bss_configuration_extended_expected[src_mac];
+    std::vector<sMacAddr> reported_ruids;
+    auto expected_radio = [&](const sMacAddr &ruid) -> sBssConfigurationExtendedExpected * {
+        if (std::find(reported_ruids.begin(), reported_ruids.end(), ruid) ==
+            reported_ruids.end()) {
+            reported_ruids.push_back(ruid);
+        }
+        auto it = expected_radios.find(ruid);
+        return it == expected_radios.end() ? nullptr : &it->second;
+    };
+
+    if (rsn_report) {
+        for (uint8_t r = 0; r < rsn_report->num_radio(); ++r) {
+            auto radio_tuple = rsn_report->radios(r);
+            if (!std::get<0>(radio_tuple)) {
+                return false;
+            }
+            auto &radio   = std::get<1>(radio_tuple);
+            auto expected = expected_radio(radio.ruid());
+            for (uint8_t b = 0; b < radio.num_bss(); ++b) {
+                auto bss_tuple = radio.bsss(b);
+                if (!std::get<0>(bss_tuple)) {
+                    return false;
+                }
+                auto &bss = std::get<1>(bss_tuple);
+                LOG(DEBUG) << "RSN Parameters reported on ruid=" << radio.ruid()
+                           << " bssid=" << bss.bssid() << " bss_index=" << int(bss.bss_index())
+                           << " security_ies_length=" << int(bss.security_ies_length());
+
+                if (!expected || !expected->security_ies.count(bss.bss_index())) {
+                    LOG(WARNING) << "RSN Parameters reported for BSS index="
+                                 << int(bss.bss_index()) << " of radio " << radio.ruid()
+                                 << " were not requested";
+                    continue;
+                }
+                const auto &requested = expected->security_ies.at(bss.bss_index());
+                if (bss.security_ies_length() != requested.size() ||
+                    !std::equal(requested.begin(), requested.end(), bss.security_ies())) {
+                    LOG(WARNING) << "RSN Parameters applied on BSS index=" << int(bss.bss_index())
+                                 << " of radio " << radio.ruid()
+                                 << " differ from the requested ones";
+                }
+                expected->security_ies.erase(bss.bss_index());
+            }
+        }
+    }
+
+    if (advanced_report) {
+        for (uint8_t r = 0; r < advanced_report->num_radio(); ++r) {
+            auto radio_tuple = advanced_report->radios(r);
+            if (!std::get<0>(radio_tuple)) {
+                return false;
+            }
+            auto &radio   = std::get<1>(radio_tuple);
+            auto expected = expected_radio(radio.ruid());
+            for (uint8_t b = 0; b < radio.num_bss(); ++b) {
+                auto bss_tuple = radio.bsss(b);
+                if (!std::get<0>(bss_tuple)) {
+                    return false;
+                }
+                auto &bss = std::get<1>(bss_tuple);
+                LOG(DEBUG) << "BSS Advanced Configuration reported on ruid=" << radio.ruid()
+                           << " bssid=" << bss.bssid() << " bss_index=" << int(bss.bss_index())
+                           << " ssid_advertisement="
+                           << int(bss.bss_infos().ssid_advertisement);
+
+                if (!expected || !expected->ssid_advertisement.count(bss.bss_index())) {
+                    LOG(WARNING) << "SSID advertisement reported for BSS index="
+                                 << int(bss.bss_index()) << " of radio " << radio.ruid()
+                                 << " was not requested";
+                    continue;
+                }
+                const bool requested = expected->ssid_advertisement.at(bss.bss_index());
+                if (bool(bss.bss_infos().ssid_advertisement) != requested) {
+                    LOG(WARNING) << "SSID advertisement applied on BSS index="
+                                 << int(bss.bss_index()) << " of radio " << radio.ruid()
+                                 << " is " << int(bss.bss_infos().ssid_advertisement)
+                                 << ", requested " << int(requested);
+                }
+                expected->ssid_advertisement.erase(bss.bss_index());
+            }
+        }
+    }
+
+    // Whatever is left was requested but not reported, i.e. not applied by the Agent.
+    for (const auto &ruid : reported_ruids) {
+        auto it = expected_radios.find(ruid);
+        if (it == expected_radios.end()) {
+            continue;
+        }
+        for (const auto &security_ies : it->second.security_ies) {
+            LOG(WARNING) << "RSN Parameters requested for BSS index=" << int(security_ies.first)
+                         << " of radio " << ruid << " were not reported";
+        }
+        for (const auto &ssid_advertisement : it->second.ssid_advertisement) {
+            LOG(WARNING) << "SSID advertisement requested for BSS index="
+                         << int(ssid_advertisement.first) << " of radio " << ruid
+                         << " was not reported";
+        }
+        expected_radios.erase(it);
+    }
+    if (expected_radios.empty()) {
+        m_bss_configuration_extended_expected.erase(src_mac);
     }
 
     return true;
