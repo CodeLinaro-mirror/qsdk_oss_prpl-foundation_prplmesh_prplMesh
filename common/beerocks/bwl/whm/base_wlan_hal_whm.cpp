@@ -1093,6 +1093,8 @@ void base_wlan_hal_whm::read_rsn_support()
     auto radio_index = wbapi_utils::get_object_id(m_radio_path);
     std::string radio_path;
 
+    m_radio_info.akm_suites_support = {};
+
     for (auto &it : *result) {
         const std::string &ap_path = it.first;
         auto &ap_obj               = it.second;
@@ -1125,6 +1127,8 @@ void base_wlan_hal_whm::read_rsn_support()
         // OR-ing because capability is true if at least one AccessPoint advertises it
         m_radio_info.rsn_override_support |=
             (modes_available.find("WPA3-Personal-Compatibility") != std::string::npos);
+
+        update_akm_suites_support(modes_available);
     }
 
     //radio->wifi_channel.get_freq_type()
@@ -1132,6 +1136,25 @@ void base_wlan_hal_whm::read_rsn_support()
         << "Radio "
         << beerocks::utils::convert_frequency_type_to_string(m_radio_info.frequency_band)
         << " RSN Overriding Supported";
+}
+
+void base_wlan_hal_whm::update_akm_suites_support(const std::string &modes_available)
+{
+    auto has_mode = [&modes_available](const char *mode) {
+        return modes_available.find(mode) != std::string::npos;
+    };
+
+    // OR-ing because the capability is true if at least one AccessPoint advertises it.
+    // "WPA3-Personal" also matches "WPA2-WPA3-Personal" and "WPA3-Personal-Compatibility".
+    auto &akm = m_radio_info.akm_suites_support;
+    akm.psk_support |= has_mode("WPA-Personal") || has_mode("WPA2-Personal") ||
+                       has_mode("WPA-WPA2-Personal") || has_mode("WPA2-WPA3-Personal");
+    akm.sae_support |= has_mode("WPA3-Personal");
+    akm.dpp_support |= has_mode("DPP");
+
+    LOG(DEBUG) << "Radio " << m_radio_path << " AKM suites [PSK=" << akm.psk_support
+               << ", SAE=" << akm.sae_support << ", DPP=" << akm.dpp_support
+               << "] (ModesAvailable: " << modes_available << ")";
 }
 
 void base_wlan_hal_whm::read_qos_management_support()

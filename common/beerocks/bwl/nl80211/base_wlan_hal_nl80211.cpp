@@ -764,6 +764,52 @@ bool base_wlan_hal_nl80211::refresh_radio_info()
         }
     }
 
+    // Derive the AKM suites supported by the radio (reported in the AKM Suite Capabilities TLV)
+    // from the key management of the BSSs hostapd currently runs on this radio.
+    if (get_type() != HALType::Station) {
+        for (int bss_idx = 0;; bss_idx++) {
+            auto bss_iter = reply.find("bss[" + std::to_string(bss_idx) + "]");
+            if (bss_iter == reply.end()) {
+                break;
+            }
+
+            // The main BSS is reached through the default (empty) ifname.
+            parsed_obj_map_t bss_config;
+            if (!wpa_ctrl_send_msg("GET_CONFIG", bss_config,
+                                   (bss_idx == 0) ? std::string() : bss_iter->second)) {
+                LOG(DEBUG) << "GET_CONFIG failed for " << bss_iter->second
+                           << ", skipping its AKM suites";
+                continue;
+            }
+
+            auto key_mgmt_iter = bss_config.find("key_mgmt");
+            if (key_mgmt_iter == bss_config.end()) {
+                continue;
+            }
+
+            // key_mgmt is a space separated list of hostapd tokens (e.g. "WPA-PSK SAE").
+            const std::string key_mgmt = " " + key_mgmt_iter->second + " ";
+            auto has_key_mgmt          = [&key_mgmt](const char *token) {
+                return key_mgmt.find(std::string(" ") + token + " ") != std::string::npos;
+            };
+
+            // OR-ing because the capability is true if at least one BSS advertises it.
+            auto &akm = m_radio_info.akm_suites_support;
+            akm.psk_support |=
+                has_key_mgmt("WPA-PSK") || has_key_mgmt("WPA-PSK-SHA256") || has_key_mgmt("FT-PSK");
+            akm.sae_support |= has_key_mgmt("SAE") || has_key_mgmt("FT-SAE") ||
+                               has_key_mgmt("SAE-EXT-KEY") || has_key_mgmt("FT-SAE-EXT-KEY");
+            akm.dpp_support |= has_key_mgmt("DPP");
+
+            LOG(DEBUG) << "BSS " << bss_iter->second << " key_mgmt: " << key_mgmt_iter->second;
+        }
+
+        LOG(DEBUG) << "radio " << m_radio_info.iface_name
+                   << " AKM suites [PSK=" << m_radio_info.akm_suites_support.psk_support
+                   << ", SAE=" << m_radio_info.akm_suites_support.sae_support
+                   << ", DPP=" << m_radio_info.akm_suites_support.dpp_support << "]";
+    }
+
     return true;
 } // namespace nl80211
 

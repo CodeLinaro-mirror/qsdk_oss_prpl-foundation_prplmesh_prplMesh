@@ -19,13 +19,13 @@ tlvAkmSuiteCapabilities:
     _type: uint8_t
     _length_var: True
   backhaul_bss_akm_suite_selectors:
-    _type: sBssAkmSuiteSelector
+    _type: cBssAkmSuiteSelector
     _length: [ number_of_bh_bss_akm_suite_selectors ]
   number_of_fh_bss_akm_suite_selectors:
     _type: uint8_t
     _length_var: True
   fronthaul_bss_akm_suite_selectors:
-    _type: sBssAkmSuiteSelector
+    _type: cBssAkmSuiteSelector
     _length: [ number_of_fh_bss_akm_suite_selectors ]
 
 sBssAkmSuiteSelector:
@@ -46,3 +46,16 @@ eAkmSuiteOUI:
   _enum_storage: uint32_t
   IEEE80211: 0x000FAC
   WEC: 0x506F9A
+
+cBssAkmSuiteSelector:
+  _type: class
+  oui:
+    _type: sVendorOUI
+    _comment: |
+      Any OUI value specified in Table 9-133 of "IEEE Std. 802.11-2016" or Table 55 of "Wi-Fi Easy
+      Connect Specification".
+  akm_suite_type:
+    _type: uint8_t
+    _comment: |
+      Any suite type value specified in Table 9-133 of "IEEE Std. 802.11-2016" or Table 55 of
+      "Wi-Fi Easy Connect Specification".

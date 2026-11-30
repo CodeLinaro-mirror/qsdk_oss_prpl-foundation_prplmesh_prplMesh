@@ -3651,6 +3651,17 @@ bool slave_thread::handle_cmdu_ap_manager_message(const std::string &fronthaul_i
         radio->mscs_supported = static_cast<bool>(notification->radio_mscs_support());
         radio->scs_supported  = static_cast<bool>(notification->radio_scs_support());
 
+        const uint8_t akm_suites_bitmask = notification->radio_akm_suites_support();
+        radio->akm_suites_support.psk_support =
+            (akm_suites_bitmask & beerocks_message::eAkmSuites::eAkmSuites_psk);
+        radio->akm_suites_support.sae_support =
+            (akm_suites_bitmask & beerocks_message::eAkmSuites::eAkmSuites_sae);
+        radio->akm_suites_support.dpp_support =
+            (akm_suites_bitmask & beerocks_message::eAkmSuites::eAkmSuites_dpp);
+        LOG(DEBUG) << "AKM suites support [PSK=" << radio->akm_suites_support.psk_support
+                   << ", SAE=" << radio->akm_suites_support.sae_support
+                   << ", DPP=" << radio->akm_suites_support.dpp_support << "]";
+
         LOG(DEBUG) << "Radio : "
                    << beerocks::utils::convert_frequency_type_to_string(
                           notification->params().frequency_band)

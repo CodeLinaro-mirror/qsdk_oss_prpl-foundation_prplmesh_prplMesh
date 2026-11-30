@@ -440,6 +440,13 @@ public:
         } sMloModesSupport;
         sMloModesSupport ap_modes_support, bsta_modes_support;
 
+        // AKM suites supported by the radio, reported by the fronthaul manager
+        struct sAkmSuitesSupport {
+            bool psk_support = false;
+            bool sae_support = false;
+            bool dpp_support = false;
+        } akm_suites_support;
+
         bool report_indepent_scans_policy = false;
 
         // Information on the last channel switch request which containing the requested channel

@@ -37,44 +37,78 @@ uint8_t& tlvAkmSuiteCapabilities::number_of_bh_bss_akm_suite_selectors() {
     return (uint8_t&)(*m_number_of_bh_bss_akm_suite_selectors);
 }
 
-std::tuple<bool, tlvAkmSuiteCapabilities::sBssAkmSuiteSelector&> tlvAkmSuiteCapabilities::backhaul_bss_akm_suite_selectors(size_t idx) {
+std::tuple<bool, cBssAkmSuiteSelector&> tlvAkmSuiteCapabilities::backhaul_bss_akm_suite_selectors(size_t idx) {
     bool ret_success = ( (m_backhaul_bss_akm_suite_selectors_idx__ > 0) && (m_backhaul_bss_akm_suite_selectors_idx__ > idx) );
     size_t ret_idx = ret_success ? idx : 0;
     if (!ret_success) {
         TLVF_LOG(ERROR) << "Requested index is greater than the number of available entries";
     }
-    return std::forward_as_tuple(ret_success, m_backhaul_bss_akm_suite_selectors[ret_idx]);
+    return std::forward_as_tuple(ret_success, *(m_backhaul_bss_akm_suite_selectors_vector[ret_idx]));
 }
 
-bool tlvAkmSuiteCapabilities::alloc_backhaul_bss_akm_suite_selectors(size_t count) {
-    if (m_lock_order_counter__ > 0) {;
+std::shared_ptr<cBssAkmSuiteSelector> tlvAkmSuiteCapabilities::create_backhaul_bss_akm_suite_selectors() {
+    if (m_lock_order_counter__ > 0) {
         TLVF_LOG(ERROR) << "Out of order allocation for variable length list backhaul_bss_akm_suite_selectors, abort!";
-        return false;
+        return nullptr;
     }
-    size_t len = sizeof(sBssAkmSuiteSelector) * count;
-    if(getBuffRemainingBytes() < len )  {
-        TLVF_LOG(ERROR) << "Not enough available space on buffer - can't allocate";
-        return false;
+    size_t len = cBssAkmSuiteSelector::get_initial_size();
+    if (m_lock_allocation__) {
+        TLVF_LOG(ERROR) << "Can't create new element before adding the previous one";
+        return nullptr;
+    }
+    if (getBuffRemainingBytes() < len) {
+        TLVF_LOG(ERROR) << "Not enough available space on buffer";
+        return nullptr;
     }
     m_lock_order_counter__ = 0;
-    uint8_t *src = (uint8_t *)&m_backhaul_bss_akm_suite_selectors[*m_number_of_bh_bss_akm_suite_selectors];
-    uint8_t *dst = src + len;
+    m_lock_allocation__ = true;
+    uint8_t *src = (uint8_t *)m_backhaul_bss_akm_suite_selectors;
+    if (m_backhaul_bss_akm_suite_selectors_idx__ > 0) {
+        src = (uint8_t *)m_backhaul_bss_akm_suite_selectors_vector[m_backhaul_bss_akm_suite_selectors_idx__ - 1]->getBuffPtr();
+    }
     if (!m_parse__) {
+        uint8_t *dst = src + len;
         size_t move_length = getBuffRemainingBytes(src) - len;
         std::copy_n(src, move_length, dst);
     }
     m_number_of_fh_bss_akm_suite_selectors = (uint8_t *)((uint8_t *)(m_number_of_fh_bss_akm_suite_selectors) + len);
-    m_fronthaul_bss_akm_suite_selectors = (sBssAkmSuiteSelector *)((uint8_t *)(m_fronthaul_bss_akm_suite_selectors) + len);
-    m_backhaul_bss_akm_suite_selectors_idx__ += count;
-    *m_number_of_bh_bss_akm_suite_selectors += count;
+    m_fronthaul_bss_akm_suite_selectors = (cBssAkmSuiteSelector *)((uint8_t *)(m_fronthaul_bss_akm_suite_selectors) + len);
+    return std::make_shared<cBssAkmSuiteSelector>(src, getBuffRemainingBytes(src), m_parse__);
+}
+
+bool tlvAkmSuiteCapabilities::add_backhaul_bss_akm_suite_selectors(std::shared_ptr<cBssAkmSuiteSelector> ptr) {
+    if (ptr == nullptr) {
+        TLVF_LOG(ERROR) << "Received entry is nullptr";
+        return false;
+    }
+    if (m_lock_allocation__ == false) {
+        TLVF_LOG(ERROR) << "No call to create_backhaul_bss_akm_suite_selectors was called before add_backhaul_bss_akm_suite_selectors";
+        return false;
+    }
+    uint8_t *src = (uint8_t *)m_backhaul_bss_akm_suite_selectors;
+    if (m_backhaul_bss_akm_suite_selectors_idx__ > 0) {
+        src = (uint8_t *)m_backhaul_bss_akm_suite_selectors_vector[m_backhaul_bss_akm_suite_selectors_idx__ - 1]->getBuffPtr();
+    }
+    if (ptr->getStartBuffPtr() != src) {
+        TLVF_LOG(ERROR) << "Received entry pointer is different than expected (expecting the same pointer returned from add method)";
+        return false;
+    }
+    if (ptr->getLen() > getBuffRemainingBytes(ptr->getStartBuffPtr())) {;
+        TLVF_LOG(ERROR) << "Not enough available space on buffer";
+        return false;
+    }
+    m_backhaul_bss_akm_suite_selectors_idx__++;
+    if (!m_parse__) { (*m_number_of_bh_bss_akm_suite_selectors)++; }
+    size_t len = ptr->getLen();
+    m_number_of_fh_bss_akm_suite_selectors = (uint8_t *)((uint8_t *)(m_number_of_fh_bss_akm_suite_selectors) + len - ptr->get_initial_size());
+    m_fronthaul_bss_akm_suite_selectors = (cBssAkmSuiteSelector *)((uint8_t *)(m_fronthaul_bss_akm_suite_selectors) + len - ptr->get_initial_size());
+    m_backhaul_bss_akm_suite_selectors_vector.push_back(ptr);
     if (!buffPtrIncrementSafe(len)) {
         LOG(ERROR) << "buffPtrIncrementSafe(" << std::dec << len << ") Failed!";
         return false;
     }
-    if(m_length){ (*m_length) += len; }
-    if (!m_parse__) { 
-        for (size_t i = m_backhaul_bss_akm_suite_selectors_idx__ - count; i < m_backhaul_bss_akm_suite_selectors_idx__; i++) { m_backhaul_bss_akm_suite_selectors[i].struct_init(); }
-    }
+    if(!m_parse__ && m_length){ (*m_length) += len; }
+    m_lock_allocation__ = false;
     return true;
 }
 
@@ -82,42 +116,74 @@ uint8_t& tlvAkmSuiteCapabilities::number_of_fh_bss_akm_suite_selectors() {
     return (uint8_t&)(*m_number_of_fh_bss_akm_suite_selectors);
 }
 
-std::tuple<bool, tlvAkmSuiteCapabilities::sBssAkmSuiteSelector&> tlvAkmSuiteCapabilities::fronthaul_bss_akm_suite_selectors(size_t idx) {
+std::tuple<bool, cBssAkmSuiteSelector&> tlvAkmSuiteCapabilities::fronthaul_bss_akm_suite_selectors(size_t idx) {
     bool ret_success = ( (m_fronthaul_bss_akm_suite_selectors_idx__ > 0) && (m_fronthaul_bss_akm_suite_selectors_idx__ > idx) );
     size_t ret_idx = ret_success ? idx : 0;
     if (!ret_success) {
         TLVF_LOG(ERROR) << "Requested index is greater than the number of available entries";
     }
-    return std::forward_as_tuple(ret_success, m_fronthaul_bss_akm_suite_selectors[ret_idx]);
+    return std::forward_as_tuple(ret_success, *(m_fronthaul_bss_akm_suite_selectors_vector[ret_idx]));
 }
 
-bool tlvAkmSuiteCapabilities::alloc_fronthaul_bss_akm_suite_selectors(size_t count) {
-    if (m_lock_order_counter__ > 1) {;
+std::shared_ptr<cBssAkmSuiteSelector> tlvAkmSuiteCapabilities::create_fronthaul_bss_akm_suite_selectors() {
+    if (m_lock_order_counter__ > 1) {
         TLVF_LOG(ERROR) << "Out of order allocation for variable length list fronthaul_bss_akm_suite_selectors, abort!";
-        return false;
+        return nullptr;
     }
-    size_t len = sizeof(sBssAkmSuiteSelector) * count;
-    if(getBuffRemainingBytes() < len )  {
-        TLVF_LOG(ERROR) << "Not enough available space on buffer - can't allocate";
-        return false;
+    size_t len = cBssAkmSuiteSelector::get_initial_size();
+    if (m_lock_allocation__) {
+        TLVF_LOG(ERROR) << "Can't create new element before adding the previous one";
+        return nullptr;
+    }
+    if (getBuffRemainingBytes() < len) {
+        TLVF_LOG(ERROR) << "Not enough available space on buffer";
+        return nullptr;
     }
     m_lock_order_counter__ = 1;
-    uint8_t *src = (uint8_t *)&m_fronthaul_bss_akm_suite_selectors[*m_number_of_fh_bss_akm_suite_selectors];
-    uint8_t *dst = src + len;
+    m_lock_allocation__ = true;
+    uint8_t *src = (uint8_t *)m_fronthaul_bss_akm_suite_selectors;
+    if (m_fronthaul_bss_akm_suite_selectors_idx__ > 0) {
+        src = (uint8_t *)m_fronthaul_bss_akm_suite_selectors_vector[m_fronthaul_bss_akm_suite_selectors_idx__ - 1]->getBuffPtr();
+    }
     if (!m_parse__) {
+        uint8_t *dst = src + len;
         size_t move_length = getBuffRemainingBytes(src) - len;
         std::copy_n(src, move_length, dst);
     }
-    m_fronthaul_bss_akm_suite_selectors_idx__ += count;
-    *m_number_of_fh_bss_akm_suite_selectors += count;
+    return std::make_shared<cBssAkmSuiteSelector>(src, getBuffRemainingBytes(src), m_parse__);
+}
+
+bool tlvAkmSuiteCapabilities::add_fronthaul_bss_akm_suite_selectors(std::shared_ptr<cBssAkmSuiteSelector> ptr) {
+    if (ptr == nullptr) {
+        TLVF_LOG(ERROR) << "Received entry is nullptr";
+        return false;
+    }
+    if (m_lock_allocation__ == false) {
+        TLVF_LOG(ERROR) << "No call to create_fronthaul_bss_akm_suite_selectors was called before add_fronthaul_bss_akm_suite_selectors";
+        return false;
+    }
+    uint8_t *src = (uint8_t *)m_fronthaul_bss_akm_suite_selectors;
+    if (m_fronthaul_bss_akm_suite_selectors_idx__ > 0) {
+        src = (uint8_t *)m_fronthaul_bss_akm_suite_selectors_vector[m_fronthaul_bss_akm_suite_selectors_idx__ - 1]->getBuffPtr();
+    }
+    if (ptr->getStartBuffPtr() != src) {
+        TLVF_LOG(ERROR) << "Received entry pointer is different than expected (expecting the same pointer returned from add method)";
+        return false;
+    }
+    if (ptr->getLen() > getBuffRemainingBytes(ptr->getStartBuffPtr())) {;
+        TLVF_LOG(ERROR) << "Not enough available space on buffer";
+        return false;
+    }
+    m_fronthaul_bss_akm_suite_selectors_idx__++;
+    if (!m_parse__) { (*m_number_of_fh_bss_akm_suite_selectors)++; }
+    size_t len = ptr->getLen();
+    m_fronthaul_bss_akm_suite_selectors_vector.push_back(ptr);
     if (!buffPtrIncrementSafe(len)) {
         LOG(ERROR) << "buffPtrIncrementSafe(" << std::dec << len << ") Failed!";
         return false;
     }
-    if(m_length){ (*m_length) += len; }
-    if (!m_parse__) { 
-        for (size_t i = m_fronthaul_bss_akm_suite_selectors_idx__ - count; i < m_fronthaul_bss_akm_suite_selectors_idx__; i++) { m_fronthaul_bss_akm_suite_selectors[i].struct_init(); }
-    }
+    if(!m_parse__ && m_length){ (*m_length) += len; }
+    m_lock_allocation__ = false;
     return true;
 }
 
@@ -125,10 +191,10 @@ void tlvAkmSuiteCapabilities::class_swap()
 {
     tlvf_swap(16, reinterpret_cast<uint8_t*>(m_length));
     for (size_t i = 0; i < m_backhaul_bss_akm_suite_selectors_idx__; i++){
-        m_backhaul_bss_akm_suite_selectors[i].struct_swap();
+        std::get<1>(backhaul_bss_akm_suite_selectors(i)).class_swap();
     }
     for (size_t i = 0; i < m_fronthaul_bss_akm_suite_selectors_idx__; i++){
-        m_fronthaul_bss_akm_suite_selectors[i].struct_swap();
+        std::get<1>(fronthaul_bss_akm_suite_selectors(i)).class_swap();
     }
 }
 
@@ -195,12 +261,21 @@ bool tlvAkmSuiteCapabilities::init()
         return false;
     }
     if(m_length && !m_parse__){ (*m_length) += sizeof(uint8_t); }
-    m_backhaul_bss_akm_suite_selectors = reinterpret_cast<sBssAkmSuiteSelector*>(m_buff_ptr__);
+    m_backhaul_bss_akm_suite_selectors = reinterpret_cast<cBssAkmSuiteSelector*>(m_buff_ptr__);
     uint8_t number_of_bh_bss_akm_suite_selectors = *m_number_of_bh_bss_akm_suite_selectors;
-    m_backhaul_bss_akm_suite_selectors_idx__ = number_of_bh_bss_akm_suite_selectors;
-    if (!buffPtrIncrementSafe(sizeof(sBssAkmSuiteSelector) * (number_of_bh_bss_akm_suite_selectors))) {
-        LOG(ERROR) << "buffPtrIncrementSafe(" << std::dec << sizeof(sBssAkmSuiteSelector) * (number_of_bh_bss_akm_suite_selectors) << ") Failed!";
-        return false;
+    m_backhaul_bss_akm_suite_selectors_idx__ = 0;
+    for (size_t i = 0; i < number_of_bh_bss_akm_suite_selectors; i++) {
+        auto backhaul_bss_akm_suite_selectors = create_backhaul_bss_akm_suite_selectors();
+        if (!backhaul_bss_akm_suite_selectors || !backhaul_bss_akm_suite_selectors->isInitialized()) {
+            TLVF_LOG(ERROR) << "create_backhaul_bss_akm_suite_selectors() failed";
+            return false;
+        }
+        if (!add_backhaul_bss_akm_suite_selectors(backhaul_bss_akm_suite_selectors)) {
+            TLVF_LOG(ERROR) << "add_backhaul_bss_akm_suite_selectors() failed";
+            return false;
+        }
+        // swap back since backhaul_bss_akm_suite_selectors will be swapped as part of the whole class swap
+        backhaul_bss_akm_suite_selectors->class_swap();
     }
     m_number_of_fh_bss_akm_suite_selectors = reinterpret_cast<uint8_t*>(m_buff_ptr__);
     if (!m_parse__) *m_number_of_fh_bss_akm_suite_selectors = 0;
@@ -209,12 +284,21 @@ bool tlvAkmSuiteCapabilities::init()
         return false;
     }
     if(m_length && !m_parse__){ (*m_length) += sizeof(uint8_t); }
-    m_fronthaul_bss_akm_suite_selectors = reinterpret_cast<sBssAkmSuiteSelector*>(m_buff_ptr__);
+    m_fronthaul_bss_akm_suite_selectors = reinterpret_cast<cBssAkmSuiteSelector*>(m_buff_ptr__);
     uint8_t number_of_fh_bss_akm_suite_selectors = *m_number_of_fh_bss_akm_suite_selectors;
-    m_fronthaul_bss_akm_suite_selectors_idx__ = number_of_fh_bss_akm_suite_selectors;
-    if (!buffPtrIncrementSafe(sizeof(sBssAkmSuiteSelector) * (number_of_fh_bss_akm_suite_selectors))) {
-        LOG(ERROR) << "buffPtrIncrementSafe(" << std::dec << sizeof(sBssAkmSuiteSelector) * (number_of_fh_bss_akm_suite_selectors) << ") Failed!";
-        return false;
+    m_fronthaul_bss_akm_suite_selectors_idx__ = 0;
+    for (size_t i = 0; i < number_of_fh_bss_akm_suite_selectors; i++) {
+        auto fronthaul_bss_akm_suite_selectors = create_fronthaul_bss_akm_suite_selectors();
+        if (!fronthaul_bss_akm_suite_selectors || !fronthaul_bss_akm_suite_selectors->isInitialized()) {
+            TLVF_LOG(ERROR) << "create_fronthaul_bss_akm_suite_selectors() failed";
+            return false;
+        }
+        if (!add_fronthaul_bss_akm_suite_selectors(fronthaul_bss_akm_suite_selectors)) {
+            TLVF_LOG(ERROR) << "add_fronthaul_bss_akm_suite_selectors() failed";
+            return false;
+        }
+        // swap back since fronthaul_bss_akm_suite_selectors will be swapped as part of the whole class swap
+        fronthaul_bss_akm_suite_selectors->class_swap();
     }
     if (m_parse__) { class_swap(); }
     if (m_parse__) {
@@ -223,6 +307,85 @@ bool tlvAkmSuiteCapabilities::init()
             return false;
         }
     }
+    return true;
+}
+
+cBssAkmSuiteSelector::cBssAkmSuiteSelector(uint8_t* buff, size_t buff_len, bool parse) :
+    BaseClass(buff, buff_len, parse) {
+    m_init_succeeded = init();
+}
+cBssAkmSuiteSelector::cBssAkmSuiteSelector(std::shared_ptr<BaseClass> base, bool parse) :
+BaseClass(base->getBuffPtr(), base->getBuffRemainingBytes(), parse){
+    m_init_succeeded = init();
+}
+cBssAkmSuiteSelector::~cBssAkmSuiteSelector() {
+}
+sVendorOUI& cBssAkmSuiteSelector::oui() {
+    return (sVendorOUI&)(*m_oui);
+}
+
+uint8_t& cBssAkmSuiteSelector::akm_suite_type() {
+    return (uint8_t&)(*m_akm_suite_type);
+}
+
+void cBssAkmSuiteSelector::class_swap()
+{
+    m_oui->struct_swap();
+}
+
+bool cBssAkmSuiteSelector::finalize()
+{
+    if (m_parse__) {
+        TLVF_LOG(DEBUG) << "finalize() called but m_parse__ is set";
+        return true;
+    }
+    if (m_finalized__) {
+        TLVF_LOG(DEBUG) << "finalize() called for already finalized class";
+        return true;
+    }
+    if (!isPostInitSucceeded()) {
+        TLVF_LOG(ERROR) << "post init check failed";
+        return false;
+    }
+    if (m_inner__) {
+        if (!m_inner__->finalize()) {
+            TLVF_LOG(ERROR) << "m_inner__->finalize() failed";
+            return false;
+        }
+        auto tailroom = m_inner__->getMessageBuffLength() - m_inner__->getMessageLength();
+        m_buff_ptr__ -= tailroom;
+    }
+    class_swap();
+    m_finalized__ = true;
+    return true;
+}
+
+size_t cBssAkmSuiteSelector::get_initial_size()
+{
+    size_t class_size = 0;
+    class_size += sizeof(sVendorOUI); // oui
+    class_size += sizeof(uint8_t); // akm_suite_type
+    return class_size;
+}
+
+bool cBssAkmSuiteSelector::init()
+{
+    if (getBuffRemainingBytes() < get_initial_size()) {
+        TLVF_LOG(ERROR) << "Not enough available space on buffer. Class init failed";
+        return false;
+    }
+    m_oui = reinterpret_cast<sVendorOUI*>(m_buff_ptr__);
+    if (!buffPtrIncrementSafe(sizeof(sVendorOUI))) {
+        LOG(ERROR) << "buffPtrIncrementSafe(" << std::dec << sizeof(sVendorOUI) << ") Failed!";
+        return false;
+    }
+    if (!m_parse__) { m_oui->struct_init(); }
+    m_akm_suite_type = reinterpret_cast<uint8_t*>(m_buff_ptr__);
+    if (!buffPtrIncrementSafe(sizeof(uint8_t))) {
+        LOG(ERROR) << "buffPtrIncrementSafe(" << std::dec << sizeof(uint8_t) << ") Failed!";
+        return false;
+    }
+    if (m_parse__) { class_swap(); }
     return true;
 }
 

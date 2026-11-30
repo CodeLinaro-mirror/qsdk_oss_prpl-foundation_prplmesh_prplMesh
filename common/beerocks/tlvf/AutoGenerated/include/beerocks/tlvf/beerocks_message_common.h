@@ -362,6 +362,12 @@ enum eMLOModes: uint8_t {
     eMLOModes_emlmr = 0x10,
 };
 
+enum eAkmSuites: uint8_t {
+    eAkmSuites_psk = 0x1,
+    eAkmSuites_sae = 0x2,
+    eAkmSuites_dpp = 0x4,
+};
+
 typedef struct sNodeHostap {
     char iface_name[beerocks::message::IFACE_NAME_LENGTH];
     uint8_t iface_type;

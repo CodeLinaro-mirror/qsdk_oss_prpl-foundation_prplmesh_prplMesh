@@ -126,6 +126,12 @@ protected:
     void read_rsn_support();
 
     /**
+     * @brief update m_radio_info.akm_suites_support from the "ModesAvailable" security modes
+     * string of an AccessPoint belonging to m_radio (OR-ed with the already collected value).
+     */
+    void update_akm_suites_support(const std::string &modes_available);
+
+    /**
      * @brief try to read optional MSCS/SCS radio capabilities and fill
      * m_radio_info.{mscs_supported,scs_supported}
      */

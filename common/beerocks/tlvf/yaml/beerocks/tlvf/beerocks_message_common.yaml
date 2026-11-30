@@ -254,6 +254,18 @@ eMLOModes:
     Bit 4: EMLMR
     Bits 3-0: Reserved
 
+eAkmSuites:
+  _type: enum
+  _enum_storage: uint8_t
+  eAkmSuites_psk: 0x01
+  eAkmSuites_sae: 0x02
+  eAkmSuites_dpp: 0x04
+  _comment: |
+    Bitmask enum for the AKM suites supported by a radio.
+    Bit 0: PSK (IEEE 802.11 OUI, suite type 0x02)
+    Bit 1: SAE (IEEE 802.11 OUI, suite type 0x08)
+    Bit 2: DPP (WFA Easy Connect OUI, suite type 0x02)
+
 sNodeHostap:
   _type: struct
   iface_name:

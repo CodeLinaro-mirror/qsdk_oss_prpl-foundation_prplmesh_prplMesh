@@ -5585,8 +5585,11 @@ bool Controller::handle_tlv_profile3_akm_suite_capabilities(Agent &agent,
             continue;
         }
 
-        auto &selector =
+        auto &tlv_selector =
             std::get<1>(akm_suite_capabilities_tlv->backhaul_bss_akm_suite_selectors(i));
+
+        wfa_map::tlvAkmSuiteCapabilities::sBssAkmSuiteSelector selector{
+            sVendorOUI(uint32_t(tlv_selector.oui())), tlv_selector.akm_suite_type()};
 
         ss << "Backhaul BSS, OUI: "
            << wfa_map::tlvAkmSuiteCapabilities::eAkmSuiteOUI_str(
@@ -5603,8 +5606,11 @@ bool Controller::handle_tlv_profile3_akm_suite_capabilities(Agent &agent,
             continue;
         }
 
-        auto &selector =
+        auto &tlv_selector =
             std::get<1>(akm_suite_capabilities_tlv->fronthaul_bss_akm_suite_selectors(i));
+
+        wfa_map::tlvAkmSuiteCapabilities::sBssAkmSuiteSelector selector{
+            sVendorOUI(uint32_t(tlv_selector.oui())), tlv_selector.akm_suite_type()};
 
         ss << "Fronthaul BSS, OUI: "
            << wfa_map::tlvAkmSuiteCapabilities::eAkmSuiteOUI_str(
