@@ -741,6 +741,25 @@ public:
      */
     virtual bool update_mld_unit(std::string ssid, int8_t mld_unit, bool reconfigure) = 0;
 
+    /**
+     * @brief Apply RSN Overriding (MRSNO, EasyMesh R6.1 §17.2.105) parameters to an operating
+     * BSS from the raw RSN Parameters Configuration TLV Security IEs blob.
+     *
+     * Parses the RSNOE (0x29) / RSNO2E (0x2A) vendor elements from @p security_ies and writes
+     * the corresponding pWHM Security.RSNOverride* parameters. An empty @p security_ies clears
+     * the overrides. Default implementation is a no-op for HALs that do not support RSN
+     * Overriding (e.g. NL80211 / dummy).
+     *
+     * @param bssid BSSID of the BSS to reconfigure.
+     * @param security_ies Raw Security IEs blob from the RSN Parameters Configuration TLV.
+     * @return true on success or false on error.
+     */
+    virtual bool update_bss_rsn_override(const sMacAddr &bssid,
+                                         const std::vector<uint8_t> &security_ies)
+    {
+        return false;
+    }
+
 private:
     static const int frame_body_idx = (sizeof(s80211MgmtFrame::sHeader) * 2);
 

@@ -635,6 +635,152 @@ bool cACTION_APMANAGER_JOINED_NOTIFICATION::init()
     return true;
 }
 
+cACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST::cACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST(uint8_t* buff, size_t buff_len, bool parse) :
+    BaseClass(buff, buff_len, parse) {
+    m_init_succeeded = init();
+}
+cACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST::cACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST(std::shared_ptr<BaseClass> base, bool parse) :
+BaseClass(base->getBuffPtr(), base->getBuffRemainingBytes(), parse){
+    m_init_succeeded = init();
+}
+cACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST::~cACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST() {
+}
+sMacAddr& cACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST::bssid() {
+    return (sMacAddr&)(*m_bssid);
+}
+
+uint16_t& cACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST::security_ies_length() {
+    return (uint16_t&)(*m_security_ies_length);
+}
+
+uint8_t* cACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST::security_ies(size_t idx) {
+    if ( (m_security_ies_idx__ == 0) || (m_security_ies_idx__ <= idx) ) {
+        TLVF_LOG(ERROR) << "Requested index is greater than the number of available entries";
+        return nullptr;
+    }
+    return &(m_security_ies[idx]);
+}
+
+bool cACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST::set_security_ies(const void* buffer, size_t size) {
+    if (buffer == nullptr) {
+        TLVF_LOG(WARNING) << "set_security_ies received a null pointer.";
+        return false;
+    }
+    if (m_security_ies_idx__ != 0) {
+        TLVF_LOG(ERROR) << "set_security_ies was already allocated!";
+        return false;
+    }
+    if (!alloc_security_ies(size)) { return false; }
+    std::copy_n(reinterpret_cast<const uint8_t *>(buffer), size, m_security_ies);
+    return true;
+}
+bool cACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST::alloc_security_ies(size_t count) {
+    if (m_lock_order_counter__ > 0) {;
+        TLVF_LOG(ERROR) << "Out of order allocation for variable length list security_ies, abort!";
+        return false;
+    }
+    if (count > (static_cast<size_t>(std::numeric_limits<uint16_t>::max()) - *m_security_ies_length)) {
+        TLVF_LOG(ERROR) << "security_ies_length overflow";
+        return false;
+    }
+    size_t len = sizeof(uint8_t) * count;
+    if(getBuffRemainingBytes() < len )  {
+        TLVF_LOG(ERROR) << "Not enough available space on buffer - can't allocate";
+        return false;
+    }
+    if (!buffPtrIncrementSafe(len)) {
+        LOG(ERROR) << "buffPtrIncrementSafe(" << std::dec << len << ") Failed!";
+        return false;
+    }
+    uint8_t *src = (uint8_t *)&m_security_ies[*m_security_ies_length];
+    uint8_t *dst = src + len;
+    if (!m_parse__) {
+        size_t remaining = getBuffRemainingBytes(src);
+        if (remaining < len) {
+            TLVF_LOG(ERROR) << "Not enough available space on buffer - can't shift data";
+            return false;
+        }
+        size_t move_length = remaining - len;
+        std::memmove(dst, src, move_length);
+    }
+    m_lock_order_counter__ = 0;
+    m_security_ies_idx__ += count;
+    *m_security_ies_length += count;
+    return true;
+}
+
+void cACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST::class_swap()
+{
+    tlvf_swap(8*sizeof(eActionOp_APMANAGER), reinterpret_cast<uint8_t*>(m_action_op));
+    m_bssid->struct_swap();
+    tlvf_swap(16, reinterpret_cast<uint8_t*>(m_security_ies_length));
+}
+
+bool cACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST::finalize()
+{
+    if (m_parse__) {
+        TLVF_LOG(DEBUG) << "finalize() called but m_parse__ is set";
+        return true;
+    }
+    if (m_finalized__) {
+        TLVF_LOG(DEBUG) << "finalize() called for already finalized class";
+        return true;
+    }
+    if (!isPostInitSucceeded()) {
+        TLVF_LOG(ERROR) << "post init check failed";
+        return false;
+    }
+    if (m_inner__) {
+        if (!m_inner__->finalize()) {
+            TLVF_LOG(ERROR) << "m_inner__->finalize() failed";
+            return false;
+        }
+        auto tailroom = m_inner__->getMessageBuffLength() - m_inner__->getMessageLength();
+        m_buff_ptr__ -= tailroom;
+    }
+    class_swap();
+    m_finalized__ = true;
+    return true;
+}
+
+size_t cACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST::get_initial_size()
+{
+    size_t class_size = 0;
+    class_size += sizeof(sMacAddr); // bssid
+    class_size += sizeof(uint16_t); // security_ies_length
+    return class_size;
+}
+
+bool cACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST::init()
+{
+    if (getBuffRemainingBytes() < get_initial_size()) {
+        TLVF_LOG(ERROR) << "Not enough available space on buffer. Class init failed";
+        return false;
+    }
+    m_bssid = reinterpret_cast<sMacAddr*>(m_buff_ptr__);
+    if (!buffPtrIncrementSafe(sizeof(sMacAddr))) {
+        LOG(ERROR) << "buffPtrIncrementSafe(" << std::dec << sizeof(sMacAddr) << ") Failed!";
+        return false;
+    }
+    if (!m_parse__) { m_bssid->struct_init(); }
+    m_security_ies_length = reinterpret_cast<uint16_t*>(m_buff_ptr__);
+    if (!m_parse__) *m_security_ies_length = 0;
+    if (!buffPtrIncrementSafe(sizeof(uint16_t))) {
+        LOG(ERROR) << "buffPtrIncrementSafe(" << std::dec << sizeof(uint16_t) << ") Failed!";
+        return false;
+    }
+    m_security_ies = reinterpret_cast<uint8_t*>(m_buff_ptr__);
+    uint16_t security_ies_length = *m_security_ies_length;
+    if (m_parse__) {  tlvf_swap(16, reinterpret_cast<uint8_t*>(&security_ies_length)); }
+    m_security_ies_idx__ = security_ies_length;
+    if (!buffPtrIncrementSafe(sizeof(uint8_t) * (security_ies_length))) {
+        LOG(ERROR) << "buffPtrIncrementSafe(" << std::dec << sizeof(uint8_t) * (security_ies_length) << ") Failed!";
+        return false;
+    }
+    if (m_parse__) { class_swap(); }
+    return true;
+}
+
 cACTION_APMANAGER_ENABLE_APS_REQUEST::cACTION_APMANAGER_ENABLE_APS_REQUEST(uint8_t* buff, size_t buff_len, bool parse) :
     BaseClass(buff, buff_len, parse) {
     m_init_succeeded = init();

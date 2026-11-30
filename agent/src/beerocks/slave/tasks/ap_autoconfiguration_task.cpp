@@ -608,6 +608,9 @@ bool ApAutoConfigurationTask::handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx, ui
     case ieee1905_1::eMessageType::AP_MLD_CONFIGURATION_REQUEST_MESSAGE: {
         return handle_ap_mld_configuration_request(cmdu_rx);
     }
+    case ieee1905_1::eMessageType::BSS_CONFIGURATION_EXTENDED_REQUEST_MESSAGE: {
+        return handle_bss_configuration_extended_request(cmdu_rx);
+    }
     case ieee1905_1::eMessageType::VENDOR_SPECIFIC_MESSAGE: {
         // Internally, the 'handle_vendor_specific' might not really handle
         // the CMDU, thus we need to return the real return value and not 'true'.
@@ -618,6 +621,379 @@ bool ApAutoConfigurationTask::handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx, ui
         return false;
     }
     }
+}
+
+const ApAutoConfigurationTask::sBssConfig *
+ApAutoConfigurationTask::find_applied_bss_config(const std::vector<sBssConfig> &configs,
+                                                 const sMacAddr &bssid, uint8_t bss_index)
+{
+    // Same matching as handle_rsn_parameters_configuration_tlv() and
+    // handle_bss_advanced_configuration_tlv(), so the reported BSS is the one the Request was
+    // applied on.
+    auto it = std::find_if(configs.begin(), configs.end(), [&](const sBssConfig &config) {
+        return (bssid != net::network_utils::ZERO_MAC && bssid == config.payload_config.bssid) ||
+               (config.m2_config.bss_index != 0 && config.m2_config.bss_index == bss_index);
+    });
+    return it == configs.end() ? nullptr : &(*it);
+}
+
+bool ApAutoConfigurationTask::add_rsn_parameters_configuration_report(
+    wfa_map::tlvRsnParametersConfiguration &requested, ieee1905_1::CmduMessageTx &report_tx)
+{
+    auto report = report_tx.addClass<wfa_map::tlvRsnParametersConfiguration>();
+    if (!report) {
+        LOG(ERROR) << "Failed adding RSN Parameters Configuration TLV";
+        return false;
+    }
+
+    const auto wild_mac = tlvf::mac_from_string(network_utils::WILD_MAC_STRING);
+
+    for (uint8_t r = 0; r < requested.num_radio(); ++r) {
+        auto radio_tuple = requested.radios(r);
+        if (!std::get<0>(radio_tuple)) {
+            LOG(ERROR) << "Malformed RSN Parameters Configuration TLV";
+            return false;
+        }
+        auto &requested_radio = std::get<1>(radio_tuple);
+
+        std::string radio_iface;
+        beerocks::eFreqType freq_type = beerocks::eFreqType::FREQ_UNKNOWN;
+        {
+            auto db    = AgentDB::get();
+            auto radio = db->get_radio_by_mac(requested_radio.ruid(), AgentDB::eMacType::RADIO);
+            if (!radio) {
+                LOG(WARNING) << "RSN Parameters Configuration: unknown radio "
+                             << requested_radio.ruid();
+                continue;
+            }
+            radio_iface = radio->front.iface_name;
+            freq_type   = radio->wifi_channel.get_freq_type();
+        }
+        const auto &applied = m_applied_bss_configs[radio_iface];
+
+        auto report_radio = report->create_radios();
+        if (!report_radio) {
+            return false;
+        }
+        report_radio->ruid() = requested_radio.ruid();
+
+        for (uint8_t b = 0; b < requested_radio.num_bss(); ++b) {
+            auto bss_tuple = requested_radio.bsss(b);
+            if (!std::get<0>(bss_tuple)) {
+                LOG(ERROR) << "Malformed RSN Parameters Configuration TLV";
+                return false;
+            }
+            auto &requested_bss = std::get<1>(bss_tuple);
+
+            auto config = find_applied_bss_config(applied, requested_bss.bssid(),
+                                                  requested_bss.bss_index());
+            if (!config) {
+                LOG(WARNING) << "RSN Parameters Configuration: no BSS matches BSSID "
+                             << requested_bss.bssid()
+                             << " BSS index=" << int(requested_bss.bss_index());
+                continue;
+            }
+
+            // The Security IEs can only be generated for the RSN modes the Agent knows. The
+            // fallback security mode selected for unrecognized IEs has none, the BSS is then left
+            // out of the Report, which tells the Controller its RSN Parameters were not applied.
+            if (config->additional_auth == son::wireless_utils::eAdditionalAuth::NONE) {
+                LOG(WARNING) << "RSN Parameters Configuration: BSS index="
+                             << int(config->m2_config.bss_index)
+                             << " does not operate with an RSN mode, not reported";
+                continue;
+            }
+            auto security_ies =
+                son::wireless_utils::get_rsn_security_ies(config->additional_auth, freq_type);
+            if (security_ies.empty()) {
+                LOG(ERROR) << "No Security IEs for RSN mode " << int(config->additional_auth)
+                           << " on band " << freq_type;
+                return false;
+            }
+
+            auto report_bss = report_radio->create_bsss();
+            if (!report_bss) {
+                return false;
+            }
+            report_bss->bssid()     = config->payload_config.bssid == wild_mac
+                                          ? net::network_utils::ZERO_MAC
+                                          : config->payload_config.bssid;
+            report_bss->bss_index() = config->m2_config.bss_index;
+            if (!report_bss->set_security_ies(security_ies.data(), security_ies.size())) {
+                LOG(ERROR) << "set_security_ies failed";
+                return false;
+            }
+            if (!report_radio->add_bsss(report_bss)) {
+                return false;
+            }
+        }
+        if (!report->add_radios(report_radio)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool ApAutoConfigurationTask::add_bss_advanced_configuration_report(
+    wfa_map::tlvBssAdvancedConfiguration &requested, ieee1905_1::CmduMessageTx &report_tx)
+{
+    auto report = report_tx.addClass<wfa_map::tlvBssAdvancedConfiguration>();
+    if (!report) {
+        LOG(ERROR) << "Failed adding BSS Advanced Configuration TLV";
+        return false;
+    }
+
+    const auto wild_mac = tlvf::mac_from_string(network_utils::WILD_MAC_STRING);
+
+    for (uint8_t r = 0; r < requested.num_radio(); ++r) {
+        auto radio_tuple = requested.radios(r);
+        if (!std::get<0>(radio_tuple)) {
+            LOG(ERROR) << "Malformed BSS Advanced Configuration TLV";
+            return false;
+        }
+        auto &requested_radio = std::get<1>(radio_tuple);
+
+        std::string radio_iface;
+        {
+            auto db    = AgentDB::get();
+            auto radio = db->get_radio_by_mac(requested_radio.ruid(), AgentDB::eMacType::RADIO);
+            if (!radio) {
+                LOG(WARNING) << "BSS Advanced Configuration: unknown radio "
+                             << requested_radio.ruid();
+                continue;
+            }
+            radio_iface = radio->front.iface_name;
+        }
+        const auto &applied = m_applied_bss_configs[radio_iface];
+
+        auto report_radio = report->create_radios();
+        if (!report_radio) {
+            return false;
+        }
+        report_radio->ruid() = requested_radio.ruid();
+
+        for (uint8_t b = 0; b < requested_radio.num_bss(); ++b) {
+            auto bss_tuple = requested_radio.bsss(b);
+            if (!std::get<0>(bss_tuple)) {
+                LOG(ERROR) << "Malformed BSS Advanced Configuration TLV";
+                return false;
+            }
+            auto &requested_bss = std::get<1>(bss_tuple);
+
+            auto config = find_applied_bss_config(applied, requested_bss.bssid(),
+                                                  requested_bss.bss_index());
+            if (!config) {
+                LOG(WARNING) << "BSS Advanced Configuration: no BSS matches BSSID "
+                             << requested_bss.bssid()
+                             << " BSS index=" << int(requested_bss.bss_index());
+                continue;
+            }
+
+            auto report_bss = report_radio->create_bsss();
+            if (!report_bss) {
+                return false;
+            }
+            report_bss->bssid()     = config->payload_config.bssid == wild_mac
+                                          ? net::network_utils::ZERO_MAC
+                                          : config->payload_config.bssid;
+            report_bss->bss_index() = config->m2_config.bss_index;
+            report_bss->bss_infos().ssid_advertisement =
+                config->m2_config.hidden_ssid == WSC::eWscVendorExtHiddenSsid::ENABLED ? 0 : 1;
+            if (!report_radio->add_bsss(std::move(report_bss))) {
+                return false;
+            }
+        }
+        if (!report->add_radios(std::move(report_radio))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool ApAutoConfigurationTask::handle_bss_configuration_extended_request(
+    ieee1905_1::CmduMessageRx &cmdu_rx)
+{
+    const auto mid = cmdu_rx.getMessageId();
+
+    // EasyMesh R6 section 5.3.10.1: respond with an ACK within one second.
+    if (!m_cmdu_tx.create(mid, ieee1905_1::eMessageType::ACK_MESSAGE) ||
+        !m_btl_ctx.send_cmdu_to_controller({}, m_cmdu_tx)) {
+        LOG(ERROR) << "Failed sending ACK for BSS Configuration Extended Request";
+        return false;
+    }
+
+    auto requested_rsn      = cmdu_rx.getClass<wfa_map::tlvRsnParametersConfiguration>();
+    auto requested_advanced = cmdu_rx.getClass<wfa_map::tlvBssAdvancedConfiguration>();
+    if (!requested_rsn && !requested_advanced) {
+        LOG(WARNING) << "BSS Configuration Extended Request has no TLV to handle";
+        return true;
+    }
+
+    // Radios listed in the Request
+    std::vector<sMacAddr> ruids;
+    auto add_ruid = [&ruids](const sMacAddr &ruid) {
+        if (std::find(ruids.begin(), ruids.end(), ruid) == ruids.end()) {
+            ruids.push_back(ruid);
+        }
+    };
+    if (requested_rsn) {
+        for (uint8_t r = 0; r < requested_rsn->num_radio(); ++r) {
+            auto radio_tuple = requested_rsn->radios(r);
+            if (!std::get<0>(radio_tuple)) {
+                LOG(ERROR) << "Malformed RSN Parameters Configuration TLV";
+                return false;
+            }
+            add_ruid(std::get<1>(radio_tuple).ruid());
+        }
+    }
+    if (requested_advanced) {
+        for (uint8_t r = 0; r < requested_advanced->num_radio(); ++r) {
+            auto radio_tuple = requested_advanced->radios(r);
+            if (!std::get<0>(radio_tuple)) {
+                LOG(ERROR) << "Malformed BSS Advanced Configuration TLV";
+                return false;
+            }
+            add_ruid(std::get<1>(radio_tuple).ruid());
+        }
+    }
+
+    // Apply the Request on top of the configuration applied on each radio, through the same
+    // steps as an M2 (EasyMesh R6 sections 7.1.2 and 7.1.3).
+    for (const auto &ruid : ruids) {
+        std::string radio_iface;
+        beerocks::eFreqType freq_type = beerocks::eFreqType::FREQ_UNKNOWN;
+        {
+            auto db    = AgentDB::get();
+            auto radio = db->get_radio_by_mac(ruid, AgentDB::eMacType::RADIO);
+            if (!radio) {
+                LOG(WARNING) << "BSS Configuration Extended Request: unknown radio " << ruid;
+                continue;
+            }
+            radio_iface = radio->front.iface_name;
+            freq_type   = radio->wifi_channel.get_freq_type();
+        }
+
+        auto applied_it = m_applied_bss_configs.find(radio_iface);
+        if (applied_it == m_applied_bss_configs.end()) {
+            LOG(WARNING) << "BSS Configuration Extended Request: radio " << ruid
+                         << " has not been configured by an M2 yet";
+            continue;
+        }
+        auto bss_infos = applied_it->second;
+
+        if (!handle_rsn_parameters_configuration_tlv(cmdu_rx, bss_infos, ruid, freq_type)) {
+            LOG(ERROR) << "handle_rsn_parameters_configuration_tlv has failed!";
+            return false;
+        }
+
+        if (!handle_bss_advanced_configuration_tlv(cmdu_rx, bss_infos, ruid)) {
+            LOG(ERROR) << "handle_bss_advanced_configuration_tlv has failed!";
+            return false;
+        }
+
+        handle_bss_reconfiguration(radio_iface, bss_infos);
+        if (bss_infos.empty()) {
+            LOG(INFO) << "Reconfiguration is not needed";
+            continue;
+        }
+
+        if (!populate_mld_id_in_bss_infos(radio_iface, bss_infos) ||
+            !populate_mld_id_in_bss_infos(radio_iface, m_applied_bss_configs[radio_iface])) {
+            LOG(ERROR) << "populate_mld_id_in_bss_infos has failed!";
+            return false;
+        }
+
+        send_ap_bss_configuration_message(radio_iface, bss_infos);
+    }
+
+    // EasyMesh R6.1 §7.1.2 / §17.2.105: push the raw RSN Parameters (RSN Overriding) Security IEs
+    // to the live BSS(es) so pWHM applies them to hostapd. This is in addition to the ModeEnabled
+    // applied via the M2 reconfiguration path above. One UPDATE_RSN_OVERRIDE request is dispatched
+    // to the AP manager per (RUID, BSSID); an empty Security IEs blob is a valid CLEAR request.
+    if (requested_rsn) {
+        auto db = AgentDB::get();
+        for (uint8_t r = 0; r < requested_rsn->num_radio(); ++r) {
+            auto radio_tuple = requested_rsn->radios(r);
+            if (!std::get<0>(radio_tuple)) {
+                continue;
+            }
+            auto &rsn_radio     = std::get<1>(radio_tuple);
+            const sMacAddr ruid = rsn_radio.ruid();
+            auto radio          = db->get_radio_by_mac(ruid, AgentDB::eMacType::RADIO);
+            if (!radio) {
+                continue;
+            }
+            const std::string radio_iface = radio->front.iface_name;
+
+            for (uint8_t b = 0; b < rsn_radio.num_bss(); ++b) {
+                auto bss_tuple = rsn_radio.bsss(b);
+                if (!std::get<0>(bss_tuple)) {
+                    continue;
+                }
+                auto &rsn_bss = std::get<1>(bss_tuple);
+
+                // Resolve the target BSSID: prefer the explicit BSSID, fall back to the
+                // 1-based BSS_Index slot into the radio's VAP list.
+                sMacAddr target_bssid = rsn_bss.bssid();
+                if (target_bssid == net::network_utils::ZERO_MAC && rsn_bss.bss_index() != 0 &&
+                    static_cast<size_t>(rsn_bss.bss_index() - 1) < radio->front.bssids.size()) {
+                    target_bssid = radio->front.bssids[rsn_bss.bss_index() - 1].mac;
+                }
+                if (target_bssid == net::network_utils::ZERO_MAC) {
+                    continue;
+                }
+
+                auto req = message_com::create_vs_message<
+                    beerocks_message::cACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST>(m_cmdu_tx);
+                if (!req) {
+                    LOG(ERROR) << "Failed building cACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST";
+                    continue;
+                }
+                req->bssid()                = target_bssid;
+                const uint16_t ies_len      = rsn_bss.security_ies_length();
+                const uint8_t *ies_ptr      = rsn_bss.security_ies();
+                if (ies_ptr != nullptr && ies_len > 0) {
+                    if (!req->set_security_ies(ies_ptr, ies_len)) {
+                        LOG(ERROR) << "Failed setting security_ies for RSN Override request";
+                        continue;
+                    }
+                }
+                // else: empty security_ies == CLEAR request (handled downstream).
+
+                auto ap_manager_fd = m_btl_ctx.get_ap_manager_fd(radio_iface);
+                if (ap_manager_fd == beerocks::net::FileDescriptor::invalid_descriptor) {
+                    LOG(ERROR) << "No ap_manager fd for radio " << radio_iface
+                               << ", skipping RSN Override push";
+                    continue;
+                }
+                LOG(DEBUG) << "Dispatching UPDATE_RSN_OVERRIDE_REQUEST ruid=" << ruid
+                           << " bssid=" << target_bssid << " security_ies_len=" << ies_len
+                           << (ies_len == 0 ? " (CLEAR)" : "");
+                m_btl_ctx.send_cmdu(ap_manager_fd, m_cmdu_tx);
+            }
+        }
+    }
+
+    // EasyMesh R6 section 5.3.10.1: the Report includes the TLVs the Request included, with the
+    // settings applied on the listed BSSs.
+    if (!m_cmdu_tx.create(0, ieee1905_1::eMessageType::BSS_CONFIGURATION_EXTENDED_REPORT_MESSAGE)) {
+        LOG(ERROR) << "cmdu creation of type BSS_CONFIGURATION_EXTENDED_REPORT_MESSAGE, has "
+                      "failed";
+        return false;
+    }
+
+    if (requested_rsn && !add_rsn_parameters_configuration_report(*requested_rsn, m_cmdu_tx)) {
+        LOG(ERROR) << "Failed building RSN Parameters Configuration TLV of the report";
+        return false;
+    }
+
+    if (requested_advanced &&
+        !add_bss_advanced_configuration_report(*requested_advanced, m_cmdu_tx)) {
+        LOG(ERROR) << "Failed building BSS Advanced Configuration TLV of the report";
+        return false;
+    }
+
+    return m_btl_ctx.send_cmdu_to_controller({}, m_cmdu_tx);
 }
 
 bool ApAutoConfigurationTask::handle_ap_mld_configuration_request(
@@ -1687,8 +2063,10 @@ void ApAutoConfigurationTask::handle_ap_autoconfiguration_wsc(ieee1905_1::CmduMe
             send_enable_disable_endpoint(radio_iface_mac, false);
         }
 
-        // Populate mld_id in bss_infos
-        if (!populate_mld_id_in_bss_infos(radio_iface_name, bss_infos)) {
+        // Populate mld_id in bss_infos and in the configuration recorded for the radio
+        if (!populate_mld_id_in_bss_infos(radio_iface_name, bss_infos) ||
+            !populate_mld_id_in_bss_infos(radio_iface_name,
+                                          m_applied_bss_configs[radio_iface_name])) {
             LOG(ERROR) << "populate_mld_id_in_bss_infos has failed!";
             return;
         }
@@ -2857,10 +3235,35 @@ bool ApAutoConfigurationTask::handle_rsn_parameters_configuration_tlv(
     ieee1905_1::CmduMessageRx &cmdu_rx, std::vector<sBssConfig> &infos, const sMacAddr &ruid,
     beerocks::eFreqType freq_type)
 {
+    // The Agent may select another security mode (EasyMesh 6.1 5.3.10.1), the BSS Configuration
+    // Extended Report tells the Controller about it.
+    // Never leave RSN without override mode, as that results in an open BSS.
+    auto fall_back_from_rsn = [freq_type](sBssConfig &info, const char *reason) {
+        info.payload_config.auth_type =
+            freq_type == beerocks::eFreqType::FREQ_6G
+                ? WSC::eWscAuth::WSC_AUTH_SAE
+                : WSC::eWscAuth(WSC::eWscAuth::WSC_AUTH_SAE | WSC::eWscAuth::WSC_AUTH_WPA2PSK);
+        info.additional_auth = son::wireless_utils::eAdditionalAuth::NONE;
+        LOG(WARNING) << reason << " for BSS index " << info.m2_config.bss_index
+                     << ", falling back to auth type " << int(info.payload_config.auth_type);
+    };
+
+    // An M2 with Authentication Type RSN (0x0200) relies on the RSN Parameters Configuration TLV
+    // for the RSN mode. A BSS that TLV does not list has no mode to apply.
+    auto fall_back_unlisted_rsn_bss = [&]() {
+        for (auto &info : infos) {
+            if (info.payload_config.auth_type == WSC::eWscAuth::WSC_AUTH_RSN &&
+                info.additional_auth == son::wireless_utils::eAdditionalAuth::NONE) {
+                fall_back_from_rsn(info, "Authentication type RSN without RSN Parameters");
+            }
+        }
+    };
+
     LOG(DEBUG) << "Handling RSN parameters configuration";
     auto rsn_parameters_configuration(cmdu_rx.getClass<wfa_map::tlvRsnParametersConfiguration>());
     if (!rsn_parameters_configuration) {
         LOG(DEBUG) << "No tlvRsnParametersConfiguration TLV received";
+        fall_back_unlisted_rsn_bss();
         return true;
     }
 
@@ -2874,33 +3277,30 @@ bool ApAutoConfigurationTask::handle_rsn_parameters_configuration_tlv(
         for (auto bss_idx = 0; bss_idx < rsn_parameters_radio.num_bss(); ++bss_idx) {
             auto rsn_parameters_bss = std::get<1>(rsn_parameters_radio.bsss(bss_idx));
             for (auto &info : infos) {
-                if (info.m2_config.bss_index == rsn_parameters_bss.bss_index() &&
-                    info.m2_config.bss_index != 0) {
+                // Match BSS by BSSID or by BSS index (if BSSID is not set)
+                if ((rsn_parameters_bss.bssid() != beerocks::net::network_utils::ZERO_MAC &&
+                     rsn_parameters_bss.bssid() == info.payload_config.bssid) ||
+                    (info.m2_config.bss_index != 0 &&
+                     info.m2_config.bss_index == rsn_parameters_bss.bss_index())) {
                     LOG(DEBUG) << "Handling RSN for BSS with index " << info.m2_config.bss_index;
 
-                    // Only handle WPA3-PCM as EHT enabled for now
-                    if ((freq_type == beerocks::eFreqType::FREQ_24G ||
-                         freq_type == beerocks::eFreqType::FREQ_5G) &&
-                        rsn_parameters_bss.security_ies_length() == wpa3_pcm_2g_5g_eht.size() &&
-                        std::memcmp(rsn_parameters_bss.security_ies(), wpa3_pcm_2g_5g_eht.data(),
-                                    wpa3_pcm_2g_5g_eht.size()) == 0) {
-                        LOG(DEBUG) << "2G_5G WPA3_PERSONAL_COMPATIBILITY detected";
-                        info.payload_config.auth_type = WSC::eWscAuth::WSC_AUTH_RSN;
-                        info.additional_auth =
-                            son::wireless_utils::eAdditionalAuth::WPA3_PERSONAL_COMPATIBILITY;
-                    } else if (freq_type == beerocks::eFreqType::FREQ_6G &&
-                               rsn_parameters_bss.security_ies_length() == wpa3_pcm_6g_eht.size() &&
-                               std::memcmp(rsn_parameters_bss.security_ies(),
-                                           wpa3_pcm_6g_eht.data(), wpa3_pcm_6g_eht.size()) == 0) {
-                        LOG(DEBUG) << "6G WPA3_PERSONAL_COMPATIBILITY detected";
-                        info.payload_config.auth_type = WSC::eWscAuth::WSC_AUTH_RSN;
-                        info.additional_auth =
-                            son::wireless_utils::eAdditionalAuth::WPA3_PERSONAL_COMPATIBILITY;
+                    auto additional_auth = son::wireless_utils::parse_rsn_security_ies(
+                        rsn_parameters_bss.security_ies(),
+                        rsn_parameters_bss.security_ies_length(), freq_type);
+                    if (additional_auth == son::wireless_utils::eAdditionalAuth::NONE) {
+                        fall_back_from_rsn(info, "Unrecognized security IEs");
+                        continue;
                     }
+                    LOG(DEBUG) << "RSN mode " << int(additional_auth) << " detected on band "
+                               << freq_type;
+                    info.payload_config.auth_type = WSC::eWscAuth::WSC_AUTH_RSN;
+                    info.additional_auth          = additional_auth;
                 }
             }
         }
     }
+
+    fall_back_unlisted_rsn_bss();
 
     return true;
 }
@@ -3438,6 +3838,9 @@ bool ApAutoConfigurationTask::handle_bss_reconfiguration(
     std::vector<sBssConfig> reconfig_bss_list;
     reconfig_bss_list.reserve(local_bss_list.size());
 
+    // Matched BSS configs that do not need local reconfiguration
+    std::vector<sBssConfig> unchanged_bss_list;
+
     // Track which locals were matched (by index).
     std::vector<bool> local_matched(local_bss_list.size(), false);
 
@@ -3476,6 +3879,7 @@ bool ApAutoConfigurationTask::handle_bss_reconfiguration(
                 reconfig_bss_list.emplace_back(std::move(*it));
             } else {
                 LOG(DEBUG) << "BSS " << local_bss.mac << " does not need reconfiguration.";
+                unchanged_bss_list.emplace_back(std::move(*it));
             }
 
             unmatched_requested_bss.erase(it);
@@ -3550,6 +3954,7 @@ bool ApAutoConfigurationTask::handle_bss_reconfiguration(
                 iter->payload_config.network_key = remaining_bss.payload_config.network_key;
                 iter->payload_config.bss_type    = remaining_bss.payload_config.bss_type;
                 iter->m2_config.hidden_ssid      = remaining_bss.m2_config.hidden_ssid;
+                iter->m2_config.bss_index        = remaining_bss.m2_config.bss_index;
                 iter->additional_auth            = remaining_bss.additional_auth;
                 iter->mld_id                     = remaining_bss.mld_id;
 
@@ -3592,6 +3997,15 @@ bool ApAutoConfigurationTask::handle_bss_reconfiguration(
         LOG(DEBUG) << "new   " << dump_bssconfig_compact(cfg);
     }
     // ------------------ END LOGGING ------------------
+
+    // Record the configuration the radio is set up with, torn down BSSs excluded.
+    auto &applied_bss_list = m_applied_bss_configs[radio_iface];
+    applied_bss_list       = std::move(unchanged_bss_list);
+    std::copy_if(reconfig_bss_list.begin(), reconfig_bss_list.end(),
+                 std::back_inserter(applied_bss_list), [](const sBssConfig &cfg) {
+                     return (cfg.payload_config.bss_type &
+                             WSC::eWscVendorExtSubelementBssType::TEARDOWN) == 0;
+                 });
 
     requested_bss_list = std::move(reconfig_bss_list);
 

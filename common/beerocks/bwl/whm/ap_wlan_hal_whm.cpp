@@ -848,6 +848,58 @@ bool ap_wlan_hal_whm::update_vap_credentials(
     return teardown_success;
 }
 
+bool ap_wlan_hal_whm::update_bss_rsn_override(const sMacAddr &bssid,
+                                              const std::vector<uint8_t> &security_ies)
+{
+    LOG(DEBUG) << "update_bss_rsn_override: bssid=" << bssid
+               << " security_ies_len=" << security_ies.size();
+
+    // Resolve VAP by BSSID.
+    const int vap_id = get_vap_id_with_mac(tlvf::mac_to_string(bssid));
+    if (!check_vap_id(vap_id)) {
+        LOG(ERROR) << "update_bss_rsn_override: no VAP found for bssid=" << bssid;
+        return false;
+    }
+    const auto &vap_info = m_radio_info.available_vaps[vap_id];
+    auto vap_it          = m_vapsExtInfo.find(vap_info.bss);
+    if (vap_it == m_vapsExtInfo.end()) {
+        LOG(ERROR) << "update_bss_rsn_override: VAP ext info not found for " << vap_info.bss;
+        return false;
+    }
+
+    // Decode the RSNOE(0x29) -> override-1 and RSNO2E(0x2A) -> override-2 tokens from the blob,
+    // using the shared parser in son::rsn_ie_utils (<bcl/son/son_wireless_utils.h>) so the byte
+    // layout stays in sync with the Controller-side builders (EasyMesh R6.1 §17.2.105).
+    son::rsn_ie_utils::sRsnOverride override1, override2;
+    son::rsn_ie_utils::parse_security_ies_overrides(security_ies, override1, override2);
+
+    // Write the six RSN-override parameters into the pWHM Security object. Empty strings
+    // clear the corresponding override.
+    const std::string wifi_ap_sec_path = vap_it->second.path + "Security.";
+    AmbiorixVariant new_obj(AMXC_VAR_ID_HTABLE);
+    new_obj.add_child("RSNOverrideKeyMgmt", override1.present ? override1.key_mgmt : std::string());
+    new_obj.add_child("RSNOverridePairwise",
+                      override1.present ? override1.pairwise : std::string());
+    new_obj.add_child("RSNOverrideMFP", override1.present ? override1.mfp : std::string());
+    new_obj.add_child("RSNOverrideKeyMgmt2",
+                      override2.present ? override2.key_mgmt : std::string());
+    new_obj.add_child("RSNOverridePairwise2",
+                      override2.present ? override2.pairwise : std::string());
+    new_obj.add_child("RSNOverrideMFP2", override2.present ? override2.mfp : std::string());
+
+    if (!m_ambiorix_cl.update_object(wifi_ap_sec_path, new_obj)) {
+        LOG(ERROR) << "update_bss_rsn_override: failed to set RSN Override params for "
+                   << vap_info.bss << " at " << wifi_ap_sec_path;
+        return false;
+    }
+
+    LOG(INFO) << "update_bss_rsn_override: bssid=" << bssid << " vap=" << vap_info.bss
+              << " override1{km=" << override1.key_mgmt << " pw=" << override1.pairwise
+              << " mfp=" << override1.mfp << "} override2{km=" << override2.key_mgmt
+              << " pw=" << override2.pairwise << " mfp=" << override2.mfp << "}";
+    return true;
+}
+
 bool ap_wlan_hal_whm::sta_unassoc_rssi_measurement(const std::string &mac, int chan,
                                                    beerocks::eWiFiBandwidth bw,
                                                    int vht_center_frequency, int delay,

@@ -16,7 +16,9 @@
 #include <tlvf/WSC/EncryptedSettingsPayload.h>
 #include <tlvf/WSC/m2.h>
 #include <tlvf/WSC/m8.h>
+#include <tlvf/wfa_map/tlvBssAdvancedConfiguration.h>
 #include <tlvf/wfa_map/tlvProfile2ErrorCode.h>
+#include <tlvf/wfa_map/tlvRsnParametersConfiguration.h>
 
 #include <bcl/son/son_wireless_utils.h>
 #include <bpl/bpl_board.h>
@@ -160,6 +162,15 @@ private:
     std::unordered_map<std::string, std::unordered_map<std::string, std::tuple<int8_t, uint8_t>>>
         m_ap_mld_requests_infos;
 
+    /**
+     * @brief BSS configuration applied on each radio, keyed by radio iface name.
+     *
+     * Recorded by handle_bss_reconfiguration() (teardowns excluded), with the BSSID of the BSSs
+     * that matched an existing local BSS and the M2 BSS index of each BSS. It is the baseline
+     * a BSS Configuration Extended Request is applied on, and what its Report is built from.
+     */
+    std::unordered_map<std::string, std::vector<sBssConfig>> m_applied_bss_configs;
+
     /* Message handlers: */
 
     /**
@@ -302,6 +313,58 @@ private:
                                                const sMacAddr &ruid);
 
     /**
+     * @brief Handle a BSS Configuration Extended Request from the controller.
+     *
+     * Sends the ACK, applies the RSN Parameters Configuration TLV and/or BSS Advanced
+     * Configuration TLV on top of the configuration applied on each listed radio, then sends the
+     * BSS Configuration Extended Report (EasyMesh R6 sections 5.3.10.1, 7.1.2 and 7.1.3).
+     *
+     * @param[in] cmdu_rx Received BSS Configuration Extended Request.
+     * @return true on success, false otherwise.
+     */
+    bool handle_bss_configuration_extended_request(ieee1905_1::CmduMessageRx &cmdu_rx);
+
+    /**
+     * @brief Find the applied configuration of a BSS listed in an RSN Parameters Configuration
+     * TLV or a BSS Advanced Configuration TLV.
+     *
+     * The BSS is matched by BSSID if set, by BSS index otherwise.
+     *
+     * @param[in] configs Configuration applied on the radio.
+     * @param[in] bssid BSSID listed in the TLV, zero if not known by the Controller.
+     * @param[in] bss_index BSS index listed in the TLV.
+     * @return The matching configuration, nullptr if there is none.
+     */
+    static const sBssConfig *find_applied_bss_config(const std::vector<sBssConfig> &configs,
+                                                     const sMacAddr &bssid, uint8_t bss_index);
+
+    /**
+     * @brief Add the RSN Parameters Configuration TLV of a BSS Configuration Extended Report.
+     *
+     * Reports, for each BSS listed in the Request, the Security IEs of the RSN mode applied on it
+     * (EasyMesh R6 section 7.1.2).
+     *
+     * @param[in] requested RSN Parameters Configuration TLV received in the Request.
+     * @param[in,out] report_tx CMDU used to build the BSS Configuration Extended Report.
+     * @return true on success, false otherwise.
+     */
+    bool add_rsn_parameters_configuration_report(
+        wfa_map::tlvRsnParametersConfiguration &requested, ieee1905_1::CmduMessageTx &report_tx);
+
+    /**
+     * @brief Add the BSS Advanced Configuration TLV of a BSS Configuration Extended Report.
+     *
+     * Reports, for each BSS listed in the Request, the SSID advertisement setting applied on it
+     * (EasyMesh R6 section 7.1.3).
+     *
+     * @param[in] requested BSS Advanced Configuration TLV received in the Request.
+     * @param[in,out] report_tx CMDU used to build the BSS Configuration Extended Report.
+     * @return true on success, false otherwise.
+     */
+    bool add_bss_advanced_configuration_report(wfa_map::tlvBssAdvancedConfiguration &requested,
+                                               ieee1905_1::CmduMessageTx &report_tx);
+
+    /**
      * @brief Populate MLD ID in BSS infos based on SSID match.
      *
      * @param[in] radio_iface Radio interface name
@@ -372,6 +435,9 @@ private:
      * - For no match BSS, create teardown config copying current BSSID and setting TEARDOWN bss_type.
      * - If possible reuse TEARDOWN BSS for remaining BSSs that was requested to create.
      * - Replace remaining config BSSID with WILD_MAC_STRING as a trigger to create VAP.
+     *
+     * The resulting configuration of the radio (teardowns excluded) is recorded in
+     * m_applied_bss_configs.
      *
      * @param[in]  radio_iface Name of the radio interface to validate against.
      * @param[in,out] infos    Incoming BSS configuration; on success replaced

@@ -874,6 +874,156 @@ private:
 
     // clang-format on
 };
+
+// RSN Override (MRSNO, EasyMesh R6.1 §17.2.105) IE helpers. Kept here next to sBssInfoConf so
+// the byte layout stays in sync between the Controller (NBAPI/TLV builders) and the Agent HAL
+// (pWHM RSNOverride* params). Only the parser subset needed by the Agent is provided here.
+namespace rsn_ie_utils {
+
+// WFA OUI (50:6F:9A) used by the RSN Override vendor-specific elements.
+constexpr uint8_t kWfaOui0 = 0x50;
+constexpr uint8_t kWfaOui1 = 0x6F;
+constexpr uint8_t kWfaOui2 = 0x9A;
+
+// RSN Override vendor element OUI types.
+constexpr uint8_t kOuiTypeRsnoe  = 0x29; // RSN Override Element   (override 1, AKM8)
+constexpr uint8_t kOuiTypeRsno2e = 0x2A; // RSN Override 2 Element (override 2, AKM24)
+constexpr uint8_t kOuiTypeRsnxoe = 0x2B; // RSNX Override Element
+
+// 00-0F-AC suite selector OUI (IEEE 802.11).
+constexpr uint8_t kRsnSuiteOui0 = 0x00;
+constexpr uint8_t kRsnSuiteOui1 = 0x0F;
+constexpr uint8_t kRsnSuiteOui2 = 0xAC;
+
+// AKM suite selector last byte (00-0F-AC:<akm>).
+constexpr uint8_t kAkmPsk       = 0x02; // WPA-PSK
+constexpr uint8_t kAkmSae       = 0x08; // SAE          (AKM8)
+constexpr uint8_t kAkmSaeExtKey = 0x18; // SAE-EXT-KEY  (AKM24)
+
+// Pairwise cipher suite selector last byte (00-0F-AC:<cipher>).
+constexpr uint8_t kCipherCcmp    = 0x04; // CCMP-128
+constexpr uint8_t kCipherGcmp    = 0x08; // GCMP-128
+constexpr uint8_t kCipherGcmp256 = 0x09; // GCMP-256
+constexpr uint8_t kCipherCcmp256 = 0x0A; // CCMP-256
+
+// RSN Capabilities low byte bits.
+constexpr uint8_t kRsnCapMfpc = 0x80; // Management Frame Protection Capable
+constexpr uint8_t kRsnCapMfpr = 0x40; // Management Frame Protection Required
+
+// hostapd/pWHM "rsn_override_mfp" token: "2"=required, "1"=capable/optional, "0"=disabled.
+inline std::string rsn_caps_low_byte_to_mfp_token(uint8_t caps_low)
+{
+    if (caps_low & kRsnCapMfpr) {
+        return "2"; // MFP required
+    } else if (caps_low & kRsnCapMfpc) {
+        return "1"; // MFP capable/optional
+    }
+    return "0"; // MFP disabled
+}
+
+// Map a 4-byte 00-0F-AC:xx AKM suite selector to a hostapd/pWHM key_mgmt token.
+inline std::string rsn_akm_selector_to_token(const uint8_t *sel)
+{
+    if (sel[0] != kRsnSuiteOui0 || sel[1] != kRsnSuiteOui1 || sel[2] != kRsnSuiteOui2) {
+        return {};
+    }
+    switch (sel[3]) {
+    case kAkmPsk:
+        return "WPA-PSK";
+    case kAkmSae:
+        return "SAE";
+    case kAkmSaeExtKey:
+        return "SAE-EXT-KEY";
+    default:
+        return {};
+    }
+}
+
+// Map a 4-byte 00-0F-AC:xx cipher suite selector to a hostapd/pWHM pairwise token.
+inline std::string rsn_pairwise_selector_to_token(const uint8_t *sel)
+{
+    if (sel[0] != kRsnSuiteOui0 || sel[1] != kRsnSuiteOui1 || sel[2] != kRsnSuiteOui2) {
+        return {};
+    }
+    switch (sel[3]) {
+    case kCipherCcmp:
+        return "CCMP";
+    case kCipherGcmp256:
+        return "GCMP-256";
+    case kCipherGcmp:
+        return "GCMP";
+    case kCipherCcmp256:
+        return "CCMP-256";
+    default:
+        return {};
+    }
+}
+
+/**
+ * @brief Extract the AKM/pairwise/MFP tokens from one RSN Override vendor element body.
+ * @param body Points at the bytes AFTER the WFA OUI(3) + OUI type(1) (i.e. "Version" onward).
+ * @return true if both AKM and pairwise tokens were recognized.
+ */
+inline bool parse_rsn_override_body(const uint8_t *body, size_t len, std::string &akm_token,
+                                    std::string &pairwise_token, std::string &mfp_token)
+{
+    // Need at least up to the RSN Capabilities low byte (offset 20) — body of 26 bytes.
+    if (len < 26) {
+        return false;
+    }
+    // Pairwise Cipher Suite selector at offset 6..9, AKM Suite selector at offset 14..17.
+    pairwise_token         = rsn_pairwise_selector_to_token(body + 6);
+    akm_token              = rsn_akm_selector_to_token(body + 14);
+    const uint8_t caps_low = body[20]; // RSN Capabilities low byte (MFPC bit7 / MFPR bit6)
+    mfp_token              = rsn_caps_low_byte_to_mfp_token(caps_low);
+    return !akm_token.empty() && !pairwise_token.empty();
+}
+
+// Decoded RSN Override parameters for one override slot (RSNOE or RSNO2E).
+struct sRsnOverride {
+    bool present = false;
+    std::string key_mgmt; ///< e.g. "SAE" / "SAE-EXT-KEY"
+    std::string pairwise; ///< e.g. "CCMP" / "GCMP-256"
+    std::string mfp;      ///< "2" / "1" / "0"
+};
+
+/**
+ * @brief Scan a full SecurityIEs blob and decode override-1 (RSNOE 0x29) and override-2
+ *        (RSNO2E 0x2A) into hostapd/pWHM rsn_override_* tokens.
+ */
+inline void parse_security_ies_overrides(const std::vector<uint8_t> &security_ies,
+                                         sRsnOverride &override1, sRsnOverride &override2)
+{
+    override1 = sRsnOverride{};
+    override2 = sRsnOverride{};
+
+    size_t i = 0;
+    while (i + 2 <= security_ies.size()) {
+        const uint8_t eid = security_ies[i];
+        const uint8_t len = security_ies[i + 1];
+        if (i + 2 + static_cast<size_t>(len) > security_ies.size()) {
+            break; // malformed / truncated
+        }
+        const uint8_t *elem_body = &security_ies[i + 2];
+        if (eid == 0xDD && len >= 4 && elem_body[0] == kWfaOui0 && elem_body[1] == kWfaOui1 &&
+            elem_body[2] == kWfaOui2) {
+            const uint8_t oui_type = elem_body[3];
+            const uint8_t *ov      = elem_body + 4; // RSN body (after OUI + type)
+            const size_t ov_len    = static_cast<size_t>(len) - 4;
+            if (oui_type == kOuiTypeRsnoe) {
+                override1.present = parse_rsn_override_body(ov, ov_len, override1.key_mgmt,
+                                                            override1.pairwise, override1.mfp);
+            } else if (oui_type == kOuiTypeRsno2e) {
+                override2.present = parse_rsn_override_body(ov, ov_len, override2.key_mgmt,
+                                                            override2.pairwise, override2.mfp);
+            }
+        }
+        i += 2 + static_cast<size_t>(len);
+    }
+}
+
+} // namespace rsn_ie_utils
+
 } // namespace son
 
 #endif
