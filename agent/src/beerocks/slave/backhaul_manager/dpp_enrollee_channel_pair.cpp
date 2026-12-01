@@ -465,6 +465,30 @@ int chirp_cycle_passes(const std::vector<std::string> &members,
     return passes_per_target * std::max(target_members, 1);
 }
 
+std::vector<size_t> chirp_iteration_members(const std::vector<std::string> &members,
+                                            const std::vector<sChirpCycleTarget> &targets,
+                                            bool fallback_cycle, int passes,
+                                            int passes_per_target,
+                                            const std::set<std::string> &skipped)
+{
+    if (fallback_cycle || members.empty() || passes_per_target <= 0 ||
+        !chirp_cycle_target(targets, members.front())) {
+        std::vector<size_t> all(members.size());
+        for (size_t i = 0; i < all.size(); ++i) {
+            all[i] = i;
+        }
+        return all;
+    }
+    const size_t rank = std::min(static_cast<size_t>(std::max(passes, 0) / passes_per_target),
+                                 members.size() - 1);
+    for (size_t i = rank; i < members.size(); ++i) {
+        if (skipped.count(members[i]) == 0) {
+            return {i};
+        }
+    }
+    return {rank};
+}
+
 std::string chirp_answered_restart_iface(bool answered, const std::string &ended_iface,
                                          unsigned restarts, unsigned max_restarts)
 {

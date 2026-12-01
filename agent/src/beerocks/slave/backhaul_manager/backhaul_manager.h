@@ -332,7 +332,11 @@ private:
         int chirps = 0;                        // chirps sent (DPP-TX type=13) in the running pass
         // EC 6.2.3 iteration over the bSTAs: picks the bSTA, enforces the pause.
         dpp_enrollee::sChirpIteration iteration;
-        // Candidate bSTAs in chirp order at the last pass start; refused starts on one bSTA.
+        // bSTAs of the running cycle at the last pass start (its target bSTAs in rank order,
+        // or every candidate in a fallback cycle): the pass budget of the cycle.
+        std::vector<std::string> cycle_ifaces;
+        // bSTAs of the current iteration at the last pass start, chirp order: one target bSTA
+        // in a CCE target cycle (primary first), every candidate in a fallback cycle.
         std::vector<std::string> iteration_ifaces;
         int start_failures = 0;
         // Answered or stopped bSTA: chirps first once the iteration allows it.
@@ -827,7 +831,7 @@ public:
                                     std::string &chan_list);
     /**
      * Passes of the running cycle: DPP_CHIRP_PASSES_PER_CYCLE for each target bSTA of the
-     * current iteration; DPP_CHIRP_PASSES_PER_CYCLE for a fallback cycle.
+     * cycle; DPP_CHIRP_PASSES_PER_CYCLE for a fallback cycle.
      */
     int dpp_cycle_passes() const;
 #endif

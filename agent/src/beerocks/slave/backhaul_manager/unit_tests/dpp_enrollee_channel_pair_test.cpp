@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -771,26 +772,99 @@ TEST(DppEnrolleeChirpCycleMembers, FallbackCycleStillRotatesBands)
     EXPECT_EQ(kAB[pick.index], "wlB");
 }
 
-TEST(DppEnrolleeChirpCycleMembers, TwoTargetsSwitchBandThenPause)
+TEST(DppEnrolleeChirpIterationMembers, PrimaryFirstByCyclePasses)
 {
-    // Ranked wlB then wlA: wlB, a band switch, wlA, then the EC 6.2.3 pause.
-    const auto index = chirp_cycle_members(kAB, cycle_targets({"wlB", "wlA"}), false);
-    ASSERT_EQ(index, (Order{1, 0}));
-    const std::vector<std::string> members = {kAB[index[0]], kAB[index[1]]};
+    // Ranked wlB then wlA, 4 passes each: wlB for passes 0-3, then wlA.
+    const std::vector<std::string> cycle = {"wlB", "wlA"};
+    const auto targets                   = cycle_targets({"wlB", "wlA"});
+    for (int passes = 0; passes < 4; ++passes) {
+        EXPECT_EQ(chirp_iteration_members(cycle, targets, false, passes, 4, {}), (Order{0}));
+    }
+    for (int passes = 4; passes < 8; ++passes) {
+        EXPECT_EQ(chirp_iteration_members(cycle, targets, false, passes, 4, {}), (Order{1}));
+    }
+    // Past the budget (answered restart, bad count): stays on the last target.
+    EXPECT_EQ(chirp_iteration_members(cycle, targets, false, 9, 4, {}), (Order{1}));
+    EXPECT_EQ(chirp_iteration_members(cycle, targets, false, -1, 4, {}), (Order{0}));
+}
+
+TEST(DppEnrolleeChirpIterationMembers, FallbackOrNoTargetKeepsEveryMember)
+{
+    const auto targets = cycle_targets({"wlB"});
+    EXPECT_EQ(chirp_iteration_members(kAB, targets, true, 0, 4, {}), (Order{0, 1}));
+    // Members that are not targets: a target cycle without a target candidate.
+    EXPECT_EQ(chirp_iteration_members(kAB, {}, false, 0, 4, {}), (Order{0, 1}));
+    EXPECT_EQ(chirp_iteration_members(kAB, targets, false, 5, 0, {}), (Order{0, 1}));
+    EXPECT_EQ(chirp_iteration_members({}, targets, false, 0, 4, {}), (Order{}));
+}
+
+TEST(DppEnrolleeChirpIterationMembers, SkippedTargetGivesWayToTheNext)
+{
+    const std::vector<std::string> cycle = {"wlB", "wlA"};
+    const auto targets                   = cycle_targets({"wlB", "wlA"});
+    // wlB refused its starts: wlA chirps in this iteration.
+    EXPECT_EQ(chirp_iteration_members(cycle, targets, false, 0, 4, {"wlB"}), (Order{1}));
+    // Nothing ranked after it is open: retry the current target.
+    EXPECT_EQ(chirp_iteration_members(cycle, targets, false, 0, 4, {"wlB", "wlA"}), (Order{0}));
+    EXPECT_EQ(chirp_iteration_members(cycle, targets, false, 4, 4, {"wlA"}), (Order{1}));
+}
+
+TEST(DppEnrolleeChirpIterationMembers, PrimaryFirstCycleSchedule)
+{
+    // Ranked wlB then wlA, 4 passes each, 11 s passes: wlB four times, then wlA four
+    // times. Same steps as the BackhaulManager: pick, pass, pass end, then the gap of
+    // chirp_gap_after_pass(). Every pass ends its iteration, so every gap is the EC 6.2.3
+    // pause, also on the switch from wlB to wlA: the primary channel is chirped again 30 s
+    // after the pass end. Pass count (8) and pause (30 s) are unchanged.
+    const std::vector<std::string> cycle = {"wlB", "wlA"};
+    const auto targets                   = cycle_targets({"wlB", "wlA"});
+    const int budget                     = chirp_cycle_passes(cycle, targets, 4);
+    ASSERT_EQ(budget, 8);
+    const seconds pass_time(11);
     sChirpIteration it;
-    chirp_iteration_pass_end(it, "wlB", at(0));
-    EXPECT_FALSE(chirp_iteration_exhausted(it, members));
-    auto pick = chirp_iteration_pick(it, members, "", at(2), kPause);
+    std::vector<std::string> order;
+    std::vector<Clock::time_point> starts;
+    std::vector<seconds> gaps;
+    auto now = at(0);
+    for (int passes = 0; passes < budget; ++passes) {
+        const auto active = chirp_iteration_members(cycle, targets, false, passes, 4, it.skipped);
+        ASSERT_EQ(active.size(), 1u);
+        const std::vector<std::string> ifaces = {cycle[active[0]]};
+        const auto pick                       = chirp_iteration_pick(it, ifaces, "", now, kPause);
+        ASSERT_TRUE(pick.ready) << "pass " << passes;
+        order.push_back(ifaces[pick.index]);
+        starts.push_back(now);
+        now += pass_time;
+        chirp_iteration_pass_end(it, ifaces[pick.index], now);
+        const bool exhausted = chirp_iteration_exhausted(it, ifaces);
+        EXPECT_TRUE(exhausted);
+        if (passes + 1 < budget) { // the cycle end follows the last pass
+            gaps.push_back(
+                chirp_gap_after_pass(eChirpPassEnd::COMPLETED, exhausted, kBandSwitch, kPause));
+            now += gaps.back();
+        }
+    }
+    EXPECT_EQ(order, (std::vector<std::string>{"wlB", "wlB", "wlB", "wlB", "wlA", "wlA", "wlA",
+                                               "wlA"}));
+    EXPECT_EQ(gaps, std::vector<seconds>(static_cast<size_t>(budget - 1), kPause));
+    for (size_t k = 0; k < starts.size(); ++k) {
+        EXPECT_EQ(starts[k], at(static_cast<int>(k) * 41)) << "pass " << k;
+    }
+}
+
+TEST(DppEnrolleeChirpIterationMembers, RefusedPrimaryDoesNotStallTheCycle)
+{
+    // The primary bSTA refuses its starts and is skipped: the next target chirps instead.
+    const std::vector<std::string> cycle = {"wlB", "wlA"};
+    const auto targets                   = cycle_targets({"wlB", "wlA"});
+    sChirpIteration it;
+    chirp_iteration_skip(it, "wlB");
+    const auto active = chirp_iteration_members(cycle, targets, false, 0, 4, it.skipped);
+    ASSERT_EQ(active, (Order{1}));
+    const std::vector<std::string> ifaces = {cycle[active[0]]};
+    const auto pick = chirp_iteration_pick(it, ifaces, "", at(0), kPause);
     ASSERT_TRUE(pick.ready);
-    EXPECT_EQ(members[pick.index], "wlA");
-    chirp_iteration_pass_end(it, "wlA", at(5));
-    EXPECT_TRUE(chirp_iteration_exhausted(it, members));
-    pick = chirp_iteration_pick(it, members, "", at(10), kPause);
-    EXPECT_FALSE(pick.ready);
-    EXPECT_EQ(pick.not_before, at(35));
-    pick = chirp_iteration_pick(it, members, "", at(35), kPause);
-    ASSERT_TRUE(pick.ready);
-    EXPECT_EQ(members[pick.index], "wlB");
+    EXPECT_EQ(ifaces[pick.index], "wlA");
 }
 
 TEST(DppEnrolleeChirpCyclePasses, PassesPerTargetMember)

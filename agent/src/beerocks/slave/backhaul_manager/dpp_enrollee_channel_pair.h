@@ -98,9 +98,9 @@ struct sChirpCycleTarget {
 
 /**
  * bSTAs of the running cycle, as indices into ifaces (chirp order). A CCE target cycle
- * (not fallback_cycle) chirps on its targets that are in ifaces only, in target (rank) order:
- * each chirps once per iteration, a band switch between them, then the EC 6.2.3 pause. A
- * fallback cycle, or a target cycle without a target in ifaces, uses every bSTA.
+ * (not fallback_cycle) chirps on its targets that are in ifaces only, in target (rank) order;
+ * chirp_iteration_members() picks the one of the current iteration. A fallback cycle, or a
+ * target cycle without a target in ifaces, uses every bSTA.
  */
 std::vector<size_t> chirp_cycle_members(const std::vector<std::string> &ifaces,
                                         const std::vector<sChirpCycleTarget> &targets,
@@ -117,6 +117,23 @@ const sChirpCycleTarget *chirp_cycle_target(const std::vector<sChirpCycleTarget>
  */
 int chirp_cycle_passes(const std::vector<std::string> &members,
                        const std::vector<sChirpCycleTarget> &targets, int passes_per_target);
+
+/**
+ * bSTAs of the current iteration, as indices into members (the cycle bSTAs, rank order).
+ * A CCE target cycle chirps primary first: one target per iteration, the one at rank
+ * passes / passes_per_target, so each target chirps passes_per_target passes in a row with
+ * the EC 6.2.3 pause between them and its channel gets the next chirp one pause later. A
+ * Proxy Agent hands over the stored Auth Request on the next chirp (EasyMesh 5.3.4), which
+ * the Configurator retries for about 5 x 10 s only (EC 7.2.3). A target skipped after
+ * refused starts gives way to the next ranked target that is not skipped. passes counts the
+ * completed passes of the cycle. A fallback cycle, or members that are not targets, keeps
+ * every member.
+ */
+std::vector<size_t> chirp_iteration_members(const std::vector<std::string> &members,
+                                            const std::vector<sChirpCycleTarget> &targets,
+                                            bool fallback_cycle, int passes,
+                                            int passes_per_target,
+                                            const std::set<std::string> &skipped);
 
 /**
  * bSTA of a target cycle that starts right after a spent cycle, "" for none. Only when the
