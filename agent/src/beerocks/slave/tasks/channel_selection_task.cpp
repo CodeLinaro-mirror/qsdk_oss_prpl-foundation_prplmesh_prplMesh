@@ -1378,8 +1378,6 @@ bool ChannelSelectionTask::create_channel_preference_tlv(const sMacAddr &radio_m
         return false;
     }
 
-    std::stringstream ss;
-
     auto channel_preference_tlv = m_cmdu_tx.addClass<wfa_map::tlvChannelPreference>();
     if (!channel_preference_tlv) {
         LOG(ERROR) << "addClass ieee1905_1::tlvChannelPreference has failed";
@@ -1388,7 +1386,7 @@ bool ChannelSelectionTask::create_channel_preference_tlv(const sMacAddr &radio_m
 
     channel_preference_tlv->radio_uid() = radio_mac;
 
-    ss << "Preference for radio: " << channel_preference_tlv->radio_uid() << std::endl;
+    LOG(DEBUG) << "Preference for radio: " << channel_preference_tlv->radio_uid() << ":";
 
     for (const auto &preference : radio->channel_preferences) {
         auto &operating_class_info          = preference.first;
@@ -1422,9 +1420,10 @@ bool ChannelSelectionTask::create_channel_preference_tlv(const sMacAddr &radio_m
         }
 
         op_class_channels->operating_class() = operating_class_info.operating_class;
+        std::stringstream ss;
         ss << "operating class #" << int(op_class_channels->operating_class());
         ss << " preference: " << int(operating_class_info.flags.preference);
-        ss << " reason code: " << int(operating_class_info.flags.reason_code) << std::endl;
+        ss << " reason code: " << int(operating_class_info.flags.reason_code);
 
         if (!op_class_channels->alloc_channel_list(dynamic_non_oper_channels.size())) {
             LOG(ERROR) << "alloc_channel_list() has failed!";
@@ -1437,7 +1436,8 @@ bool ChannelSelectionTask::create_channel_preference_tlv(const sMacAddr &radio_m
             *op_class_channels->channel_list(idx) = channel;
             idx++;
         }
-        ss << "]." << std::endl;
+        ss << "].";
+        LOG(DEBUG) << ss.str();
 
         // Update channel list flags
         op_class_channels->flags() = operating_class_info.flags;
@@ -1448,8 +1448,7 @@ bool ChannelSelectionTask::create_channel_preference_tlv(const sMacAddr &radio_m
             return false;
         }
     }
-    ss << std::endl;
-    LOG(DEBUG) << ss.str();
+
     return true;
 }
 
@@ -1569,8 +1568,7 @@ bool ChannelSelectionTask::store_controller_preference(
     auto &controller_preferences = m_pending_selection.requests[radio_mac].controller_preferences;
     controller_preferences.clear();
 
-    std::stringstream ss;
-    ss << "Parsing Controller's Channel Preference TLV:" << std::endl;
+    LOG(DEBUG) << "Parsing Controller's Channel Preference TLV for radio " << radio_mac << ":";
 
     for (int oc_idx = 0; oc_idx < channel_preference_tlv->operating_classes_list_length();
          oc_idx++) {
@@ -1588,6 +1586,7 @@ bool ChannelSelectionTask::store_controller_preference(
             AgentDB::sChannelPreference(operating_class, op_class_channels.flags());
         auto &channels_set = controller_preferences[channel_preference];
 
+        std::stringstream ss;
         ss << "Operating class=" << +operating_class << ", preference=" << +preference
            << ", reason=" << +reason_code << ", channel_list={";
 
@@ -1606,14 +1605,13 @@ bool ChannelSelectionTask::store_controller_preference(
                 return false;
             }
 
-            ss << (int)channel << " ";
+            ss << (ch_idx ? " " : "") << (int)channel;
             channels_set.insert(channel);
         }
-        ss.seekp(-1, std::ios_base::end); // Remove last space in string-stream
-        ss << "}" << std::endl;
+        ss << "}";
+        LOG(DEBUG) << ss.str();
     }
 
-    LOG(DEBUG) << ss.str();
     return true;
 }
 
