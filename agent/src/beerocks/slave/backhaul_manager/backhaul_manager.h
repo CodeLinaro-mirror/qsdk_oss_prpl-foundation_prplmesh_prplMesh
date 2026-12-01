@@ -320,11 +320,11 @@ private:
         std::string iface; // bSTA of the running pass or exchange
         int passes = 0;    // completed passes in the current cycle
         // The running cycle (the existing chirp): a fallback on the URI channels
-        // (trigger=schedule) or a CCE target on the bSTA target_iface (trigger=cce).
+        // (trigger=schedule) or a CCE target cycle on the bSTAs of targets (trigger=cce).
         bool fallback_cycle = false;
-        std::string target_iface;
-        // CCE frequencies (MHz) of the target; the URI list of its passes. Empty: main list.
-        std::vector<uint32_t> target_freqs;
+        // Target bSTAs in rank order, each with its CCE frequencies (the URI list of its
+        // passes). Empty in a fallback cycle.
+        std::vector<dpp_enrollee::sChirpCycleTarget> targets;
         // Target cycles started after an answered last pass since the last WATCH start.
         unsigned answered_restarts = 0;
         dpp_enrollee::sWatchCadence cadence;   // fast watch rounds until fast_until
@@ -680,7 +680,8 @@ private:
     // plus one first scan read.
     const int DPP_CHIRP_WATCH_DECIDE_MAX_SECONDS =
         DPP_CHIRP_EP_SETTLE_SECONDS + DPP_CHIRP_WATCH_FIRST_READ_SECONDS;
-    // CCE frequencies of a target: logged, and the URI list of its target cycle passes.
+    // CCE frequencies of a target (each target of a cycle): logged, and the URI list of its
+    // target cycle passes.
     const size_t DPP_CHIRP_TARGET_MAX_FREQS = 8;
     // Target cycles started right after an answered last pass, per WATCH start.
     const unsigned DPP_CHIRP_ANSWERED_RESTARTS_MAX = 2;
@@ -824,6 +825,11 @@ public:
     uint32_t dpp_cycle_bootstrap_id(const sDppChirpCandidate &candidate,
                                     std::chrono::steady_clock::time_point now,
                                     std::string &chan_list);
+    /**
+     * Passes of the running cycle: DPP_CHIRP_PASSES_PER_CYCLE for each target bSTA of the
+     * current iteration; DPP_CHIRP_PASSES_PER_CYCLE for a fallback cycle.
+     */
+    int dpp_cycle_passes() const;
 #endif
 private:
     /**

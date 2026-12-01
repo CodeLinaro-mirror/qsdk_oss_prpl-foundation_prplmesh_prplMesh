@@ -422,19 +422,47 @@ sChannelListSelection select_cce_channel_list(eFreqType band, const ChannelDfsMa
 }
 
 std::vector<size_t> chirp_cycle_members(const std::vector<std::string> &ifaces,
-                                        const std::string &target_iface, bool fallback_cycle)
+                                        const std::vector<sChirpCycleTarget> &targets,
+                                        bool fallback_cycle)
 {
-    if (!fallback_cycle && !target_iface.empty()) {
-        const auto it = std::find(ifaces.begin(), ifaces.end(), target_iface);
+    std::vector<size_t> members;
+    for (size_t t = 0; !fallback_cycle && t < targets.size(); ++t) {
+        const auto it = std::find(ifaces.begin(), ifaces.end(), targets[t].iface);
         if (it != ifaces.end()) {
-            return {static_cast<size_t>(it - ifaces.begin())};
+            members.push_back(static_cast<size_t>(it - ifaces.begin()));
         }
+    }
+    if (!members.empty()) {
+        return members;
     }
     std::vector<size_t> all(ifaces.size());
     for (size_t i = 0; i < all.size(); ++i) {
         all[i] = i;
     }
     return all;
+}
+
+const sChirpCycleTarget *chirp_cycle_target(const std::vector<sChirpCycleTarget> &targets,
+                                            const std::string &iface)
+{
+    for (size_t i = 0; i < targets.size(); ++i) {
+        if (targets[i].iface == iface) {
+            return &targets[i];
+        }
+    }
+    return nullptr;
+}
+
+int chirp_cycle_passes(const std::vector<std::string> &members,
+                       const std::vector<sChirpCycleTarget> &targets, int passes_per_target)
+{
+    int target_members = 0;
+    for (size_t i = 0; i < members.size(); ++i) {
+        if (chirp_cycle_target(targets, members[i])) {
+            ++target_members;
+        }
+    }
+    return passes_per_target * std::max(target_members, 1);
 }
 
 std::string chirp_answered_restart_iface(bool answered, const std::string &ended_iface,

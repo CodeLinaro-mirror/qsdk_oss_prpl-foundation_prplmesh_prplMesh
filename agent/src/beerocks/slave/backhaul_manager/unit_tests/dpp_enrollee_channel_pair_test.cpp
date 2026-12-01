@@ -709,21 +709,46 @@ TEST(DppEnrolleeCceChannelList, DropsUnsafeAndForeignChannels)
               eListDecision::NO_LIST);
 }
 
+namespace {
+std::vector<sChirpCycleTarget> cycle_targets(const std::vector<std::string> &ifaces)
+{
+    std::vector<sChirpCycleTarget> targets;
+    for (const auto &iface : ifaces) {
+        sChirpCycleTarget target;
+        target.iface = iface;
+        targets.push_back(target);
+    }
+    return targets;
+}
+} // namespace
+
 TEST(DppEnrolleeChirpCycleMembers, TargetCycleKeepsOnlyTheTarget)
 {
     const std::vector<std::string> ifaces = {"wlan1", "wlan0", "wlan2"};
-    EXPECT_EQ(chirp_cycle_members(ifaces, "wlan0", false), (std::vector<size_t>{1}));
+    EXPECT_EQ(chirp_cycle_members(ifaces, cycle_targets({"wlan0"}), false), (Order{1}));
     // Fallback / schedule cycles, no target or a target that is not a candidate: all bands.
     const std::vector<size_t> all = {0, 1, 2};
-    EXPECT_EQ(chirp_cycle_members(ifaces, "wlan0", true), all);
-    EXPECT_EQ(chirp_cycle_members(ifaces, "", false), all);
-    EXPECT_EQ(chirp_cycle_members(ifaces, "wlan9", false), all);
+    EXPECT_EQ(chirp_cycle_members(ifaces, cycle_targets({"wlan0"}), true), all);
+    EXPECT_EQ(chirp_cycle_members(ifaces, {}, false), all);
+    EXPECT_EQ(chirp_cycle_members(ifaces, cycle_targets({"wlan9"}), false), all);
+}
+
+TEST(DppEnrolleeChirpCycleMembers, AllTargetsInRankOrder)
+{
+    const std::vector<std::string> ifaces = {"wlan1", "wlan0", "wlan2"};
+    // Ranked wlan2 then wlan0: the cycle chirps in rank order, not band order.
+    const auto ranked = cycle_targets({"wlan2", "wlan0"});
+    EXPECT_EQ(chirp_cycle_members(ifaces, ranked, false), (Order{2, 1}));
+    // A target that is not a candidate is skipped.
+    EXPECT_EQ(chirp_cycle_members(ifaces, cycle_targets({"wlan9", "wlan0"}), false), (Order{1}));
 }
 
 TEST(DppEnrolleeChirpCycleMembers, TargetCyclePausesBetweenEveryPass)
 {
     // CCE on wlB only: every pass ends the iteration, so the next one waits the pause.
-    const std::vector<std::string> members = {kAB[chirp_cycle_members(kAB, "wlB", false)[0]]};
+    const auto index = chirp_cycle_members(kAB, cycle_targets({"wlB"}), false);
+    ASSERT_EQ(index.size(), 1u);
+    const std::vector<std::string> members = {kAB[index[0]]};
     sChirpIteration it;
     chirp_iteration_pass_end(it, "wlB", at(0));
     EXPECT_TRUE(chirp_iteration_exhausted(it, members));
@@ -737,13 +762,57 @@ TEST(DppEnrolleeChirpCycleMembers, TargetCyclePausesBetweenEveryPass)
 
 TEST(DppEnrolleeChirpCycleMembers, FallbackCycleStillRotatesBands)
 {
-    ASSERT_EQ(chirp_cycle_members(kAB, "wlB", true).size(), 2u);
+    ASSERT_EQ(chirp_cycle_members(kAB, cycle_targets({"wlB"}), true).size(), 2u);
     sChirpIteration it;
     chirp_iteration_pass_end(it, "wlA", at(0));
     EXPECT_FALSE(chirp_iteration_exhausted(it, kAB));
     const auto pick = chirp_iteration_pick(it, kAB, "", at(2), kPause);
     ASSERT_TRUE(pick.ready);
     EXPECT_EQ(kAB[pick.index], "wlB");
+}
+
+TEST(DppEnrolleeChirpCycleMembers, TwoTargetsSwitchBandThenPause)
+{
+    // Ranked wlB then wlA: wlB, a band switch, wlA, then the EC 6.2.3 pause.
+    const auto index = chirp_cycle_members(kAB, cycle_targets({"wlB", "wlA"}), false);
+    ASSERT_EQ(index, (Order{1, 0}));
+    const std::vector<std::string> members = {kAB[index[0]], kAB[index[1]]};
+    sChirpIteration it;
+    chirp_iteration_pass_end(it, "wlB", at(0));
+    EXPECT_FALSE(chirp_iteration_exhausted(it, members));
+    auto pick = chirp_iteration_pick(it, members, "", at(2), kPause);
+    ASSERT_TRUE(pick.ready);
+    EXPECT_EQ(members[pick.index], "wlA");
+    chirp_iteration_pass_end(it, "wlA", at(5));
+    EXPECT_TRUE(chirp_iteration_exhausted(it, members));
+    pick = chirp_iteration_pick(it, members, "", at(10), kPause);
+    EXPECT_FALSE(pick.ready);
+    EXPECT_EQ(pick.not_before, at(35));
+    pick = chirp_iteration_pick(it, members, "", at(35), kPause);
+    ASSERT_TRUE(pick.ready);
+    EXPECT_EQ(members[pick.index], "wlB");
+}
+
+TEST(DppEnrolleeChirpCyclePasses, PassesPerTargetMember)
+{
+    // Fallback (no target): one budget for the band sweep, as before.
+    EXPECT_EQ(chirp_cycle_passes(kAB, {}, 4), 4);
+    EXPECT_EQ(chirp_cycle_passes({"wlB"}, cycle_targets({"wlB"}), 4), 4);
+    EXPECT_EQ(chirp_cycle_passes(kAB, cycle_targets({"wlB", "wlA"}), 4), 8);
+    // A target that is not a member adds no passes.
+    EXPECT_EQ(chirp_cycle_passes({"wlB"}, cycle_targets({"wlB", "wlA"}), 4), 4);
+}
+
+TEST(DppEnrolleeChirpCycleTarget, FindsTheTargetFreqs)
+{
+    auto targets     = cycle_targets({"wlA", "wlB"});
+    targets[1].freqs = {5180, 5745};
+
+    const auto *target = chirp_cycle_target(targets, "wlB");
+    ASSERT_TRUE(target != nullptr);
+    EXPECT_EQ(target->freqs, (std::vector<uint32_t>{5180, 5745}));
+    EXPECT_TRUE(chirp_cycle_target(targets, "wlC") == nullptr);
+    EXPECT_TRUE(chirp_cycle_target({}, "wlA") == nullptr);
 }
 
 TEST(DppEnrolleeChirpAnsweredRestart, AnsweredLastPassKeepsItsBand)

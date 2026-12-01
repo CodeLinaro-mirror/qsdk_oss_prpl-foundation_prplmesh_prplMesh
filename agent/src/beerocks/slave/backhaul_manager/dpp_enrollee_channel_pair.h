@@ -90,14 +90,33 @@ std::string chirp_safe_channels_string(const ChannelDfsMap &channels);
 sChannelListSelection select_cce_channel_list(eFreqType band, const ChannelDfsMap &channels,
                                               const std::vector<uint32_t> &freqs);
 
+/** One target bSTA of a CCE target cycle. */
+struct sChirpCycleTarget {
+    std::string iface;
+    std::vector<uint32_t> freqs; ///< CCE frequencies (MHz): the URI list of its passes.
+};
+
 /**
  * bSTAs of the running cycle, as indices into ifaces (chirp order). A CCE target cycle
- * (not fallback_cycle, target_iface set) whose target is in ifaces chirps on the target only:
- * the CCE was seen on that band, so each pass ends the iteration and the EC 6.2.3 pause
- * follows. A fallback cycle, or a target that is not a candidate now, uses every bSTA.
+ * (not fallback_cycle) chirps on its targets that are in ifaces only, in target (rank) order:
+ * each chirps once per iteration, a band switch between them, then the EC 6.2.3 pause. A
+ * fallback cycle, or a target cycle without a target in ifaces, uses every bSTA.
  */
 std::vector<size_t> chirp_cycle_members(const std::vector<std::string> &ifaces,
-                                        const std::string &target_iface, bool fallback_cycle);
+                                        const std::vector<sChirpCycleTarget> &targets,
+                                        bool fallback_cycle);
+
+/** The target of iface in targets; nullptr when iface is not a target. */
+const sChirpCycleTarget *chirp_cycle_target(const std::vector<sChirpCycleTarget> &targets,
+                                            const std::string &iface);
+
+/**
+ * Passes of the running cycle with these member bSTAs: passes_per_target for each member
+ * that is a target, so every target chirps passes_per_target times; passes_per_target when
+ * no member is a target (a fallback cycle sweeps the bands, as before).
+ */
+int chirp_cycle_passes(const std::vector<std::string> &members,
+                       const std::vector<sChirpCycleTarget> &targets, int passes_per_target);
 
 /**
  * bSTA of a target cycle that starts right after a spent cycle, "" for none. Only when the
@@ -116,6 +135,9 @@ struct sCceScanEntry {
     bool cce_known      = false;                   ///< pWHM reported the CCE state.
     bool cce_present    = false;                   ///< The AP advertises a CCE.
     int32_t seen_ms_ago = -1;                      ///< Age at the read; -1 when unknown.
+    /// Signal level (dBm) of the entry; only when rssi_known.
+    int8_t rssi     = 0;
+    bool rssi_known = false;
 };
 
 /**

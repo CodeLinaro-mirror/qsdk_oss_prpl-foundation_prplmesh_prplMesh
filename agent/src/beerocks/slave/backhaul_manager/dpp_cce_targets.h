@@ -145,6 +145,9 @@ struct sCceTarget {
     size_t bssids  = 0;              ///< Fresh CCE entries on safe channels.
     size_t unsafe  = 0;              ///< CCE entries on unsafe channels: never in freqs.
     std::chrono::steady_clock::time_point next_allowed{}; ///< Backoff end when not ready.
+    /// Strongest RSSI (dBm) of the counted (fresh safe) entries; only when rssi_known.
+    int8_t best_rssi = 0;
+    bool rssi_known  = false;
 };
 
 /**
@@ -165,6 +168,16 @@ sCceTarget cce_target_update(sCceTargetState &state, const std::vector<sCceScanE
  */
 void cce_target_failed(sCceTargetState &state, std::chrono::steady_clock::time_point now,
                        const std::vector<int> &steps);
+
+/** True when a bwl scan RSSI holds a level: negative dBm, not the UINT8_MAX "unknown" marker. */
+bool scan_rssi_known(int8_t rssi);
+
+/**
+ * The ready targets of a WATCH round, ranked, as indices into targets (candidate band order):
+ * more fresh CCE BSSIDs first; then a known RSSI before an unknown one, the stronger first;
+ * then the band order. Targets that are not ready are left out.
+ */
+std::vector<size_t> cce_target_order(const std::vector<sCceTarget> &targets);
 
 } // namespace dpp_enrollee
 } // namespace beerocks

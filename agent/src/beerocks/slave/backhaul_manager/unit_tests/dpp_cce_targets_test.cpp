@@ -224,6 +224,106 @@ TEST(DppCceWatchDecide, UnreadListInOrder)
     EXPECT_EQ(watch_unread(radios), "wlan1,wlan0");
 }
 
+namespace {
+
+using Order = std::vector<size_t>;
+
+sCceTarget ranked_target(bool ready, size_t bssids, bool rssi_known = false, int8_t rssi = 0)
+{
+    sCceTarget target;
+    target.ready      = ready;
+    target.bssids     = bssids;
+    target.rssi_known = rssi_known;
+    target.best_rssi  = rssi;
+    return target;
+}
+
+sCceScanEntry cce_rssi(uint8_t channel, int32_t seen_ms_ago, int8_t rssi)
+{
+    auto entry       = cce(channel, seen_ms_ago);
+    entry.rssi_known = true;
+    entry.rssi       = rssi;
+    return entry;
+}
+
+} // namespace
+
+TEST(DppCceTargetRssi, ScanRssiKnown)
+{
+    EXPECT_TRUE(scan_rssi_known(-60));
+    EXPECT_FALSE(scan_rssi_known(static_cast<int8_t>(UINT8_MAX))); // bwl "unknown" marker
+    EXPECT_FALSE(scan_rssi_known(0));
+    EXPECT_FALSE(scan_rssi_known(20));
+}
+
+TEST(DppCceTargetRssi, BestOfCountedEntries)
+{
+    sCceTargetState state;
+    auto target = update(state, {cce_rssi(36, 1000, -70), cce_rssi(40, 2000, -50)}, k_t0);
+    ASSERT_EQ(target.bssids, 2u);
+    EXPECT_TRUE(target.rssi_known);
+    EXPECT_EQ(target.best_rssi, -50);
+
+    // Stronger entries that are not counted (stale, unsafe DFS) do not set the RSSI.
+    std::vector<sCceScanEntry> entries;
+    entries.push_back(cce_rssi(36, 1000, -70));
+    entries.push_back(cce_rssi(44, 200000, -30)); // stale
+    entries.push_back(cce_rssi(52, 1000, -20));   // DFS: unsafe
+    sCceTargetState other;
+    target = update(other, entries, k_t0);
+    ASSERT_EQ(target.bssids, 1u);
+    EXPECT_TRUE(target.rssi_known);
+    EXPECT_EQ(target.best_rssi, -70);
+
+    // Entries without an RSSI: unknown.
+    sCceTargetState no_rssi;
+    target = update(no_rssi, {cce(36, 1000)}, k_t0);
+    ASSERT_EQ(target.bssids, 1u);
+    EXPECT_FALSE(target.rssi_known);
+}
+
+TEST(DppCceTargetOrder, NotReadyExcluded)
+{
+    const std::vector<sCceTarget> targets = {ranked_target(false, 5), ranked_target(true, 1)};
+    EXPECT_EQ(cce_target_order(targets), (Order{1}));
+    EXPECT_TRUE(cce_target_order({ranked_target(false, 1)}).empty());
+}
+
+TEST(DppCceTargetOrder, MoreBssidsFirst)
+{
+    std::vector<sCceTarget> targets;
+    targets.push_back(ranked_target(true, 1, true, -40));
+    targets.push_back(ranked_target(true, 3));
+    targets.push_back(ranked_target(true, 2));
+    EXPECT_EQ(cce_target_order(targets), (Order{1, 2, 0}));
+}
+
+TEST(DppCceTargetOrder, StrongerRssiFirst)
+{
+    std::vector<sCceTarget> targets;
+    targets.push_back(ranked_target(true, 2, true, -70));
+    targets.push_back(ranked_target(true, 2, true, -50));
+    EXPECT_EQ(cce_target_order(targets), (Order{1, 0}));
+}
+
+TEST(DppCceTargetOrder, KnownRssiBeforeUnknown)
+{
+    std::vector<sCceTarget> targets;
+    targets.push_back(ranked_target(true, 2));
+    targets.push_back(ranked_target(true, 2, true, -80));
+    EXPECT_EQ(cce_target_order(targets), (Order{1, 0}));
+}
+
+TEST(DppCceTargetOrder, TiesKeepBandOrder)
+{
+    std::vector<sCceTarget> targets;
+    targets.push_back(ranked_target(true, 2));
+    targets.push_back(ranked_target(true, 2));
+    targets.push_back(ranked_target(true, 2, true, -60));
+    targets.push_back(ranked_target(true, 2, true, -60));
+    EXPECT_EQ(cce_target_order(targets), (Order{2, 3, 0, 1}));
+}
+
 TEST(DppCceFallbackTimer, FirstAfterReadyThenCooldownSteps)
 {
     sFallbackTimer timer;
