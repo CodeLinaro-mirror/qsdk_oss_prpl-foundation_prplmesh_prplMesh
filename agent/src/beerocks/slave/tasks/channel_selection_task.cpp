@@ -1569,8 +1569,7 @@ bool ChannelSelectionTask::store_controller_preference(
     auto &controller_preferences = m_pending_selection.requests[radio_mac].controller_preferences;
     controller_preferences.clear();
 
-    std::stringstream ss;
-    ss << "Parsing Controller's Channel Preference TLV:" << std::endl;
+    LOG(DEBUG) << "Parsing Controller's Channel Preference TLV for radio " << radio_mac << ":";
 
     for (int oc_idx = 0; oc_idx < channel_preference_tlv->operating_classes_list_length();
          oc_idx++) {
@@ -1588,6 +1587,7 @@ bool ChannelSelectionTask::store_controller_preference(
             AgentDB::sChannelPreference(operating_class, op_class_channels.flags());
         auto &channels_set = controller_preferences[channel_preference];
 
+        std::stringstream ss;
         ss << "Operating class=" << +operating_class << ", preference=" << +preference
            << ", reason=" << +reason_code << ", channel_list={";
 
@@ -1606,14 +1606,13 @@ bool ChannelSelectionTask::store_controller_preference(
                 return false;
             }
 
-            ss << (int)channel << " ";
+            ss << (ch_idx ? " " : "") << (int)channel;
             channels_set.insert(channel);
         }
-        ss.seekp(-1, std::ios_base::end); // Remove last space in string-stream
-        ss << "}" << std::endl;
+        ss << "}";
+        LOG(DEBUG) << ss.str();
     }
 
-    LOG(DEBUG) << ss.str();
     return true;
 }
 
