@@ -2509,6 +2509,30 @@ void ApManager::handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx)
 
         break;
     }
+    case beerocks_message::ACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST: {
+        // EasyMesh R6.1 §7.1.2 / §17.2.105: apply the RSN Parameters (RSN Overriding) carried in
+        // the raw Security IEs blob to the live BSS via the HAL. Empty IEs clear the overrides.
+        auto request =
+            beerocks_header
+                ->addClass<beerocks_message::cACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST>();
+        if (!request) {
+            LOG(ERROR) << "addClass cACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST failed";
+            return;
+        }
+        if (!ap_wlan_hal) {
+            LOG(WARNING) << "ap_wlan_hal not ready, skipping update_bss_rsn_override";
+            return;
+        }
+        const auto security_ies_len = request->security_ies_length();
+        std::vector<uint8_t> security_ies(request->security_ies(),
+                                          request->security_ies() + security_ies_len);
+        LOG(INFO) << "ACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST: bssid=" << request->bssid()
+                  << " security_ies_len=" << security_ies_len;
+        if (!ap_wlan_hal->update_bss_rsn_override(request->bssid(), security_ies)) {
+            LOG(ERROR) << "update_bss_rsn_override failed for bssid=" << request->bssid();
+        }
+        break;
+    }
     case beerocks_message::ACTION_APMANAGER_MULTI_CHAN_BEACON_11K_REQUEST: {
         LOG(DEBUG) << "Received ACTION_APMANAGER_MULTI_CHAN_BEACON_11K_REQUEST";
 

@@ -426,3 +426,13 @@ cACTION_APMANAGER_BSS_SET_QOS_MANAGEMENT_REQUEST:
   bssid: sMacAddr
   mscs_enable: uint8_t
   scs_enable: uint8_t
+
+cACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST:
+  _type: class
+  bssid: sMacAddr
+  security_ies_length:
+    _type: uint16_t
+    _length_var: True
+  security_ies:
+    _type: uint8_t
+    _length: [security_ies_length]

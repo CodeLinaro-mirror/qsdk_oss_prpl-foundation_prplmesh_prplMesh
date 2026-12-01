@@ -1649,6 +1649,35 @@ class cACTION_APMANAGER_BSS_SET_QOS_MANAGEMENT_REQUEST : public BaseClass
         uint8_t* m_scs_enable = nullptr;
 };
 
+class cACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST : public BaseClass
+{
+    public:
+        cACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST(uint8_t* buff, size_t buff_len, bool parse = false);
+        explicit cACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST(std::shared_ptr<BaseClass> base, bool parse = false);
+        ~cACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST();
+
+        static eActionOp_APMANAGER get_action_op(){
+            return (eActionOp_APMANAGER)(ACTION_APMANAGER_UPDATE_RSN_OVERRIDE_REQUEST);
+        }
+        sMacAddr& bssid();
+        uint16_t& security_ies_length();
+        uint8_t* security_ies(size_t idx = 0);
+        bool set_security_ies(const void* buffer, size_t size);
+        bool alloc_security_ies(size_t count = 1);
+        void class_swap() override;
+        bool finalize() override;
+        static size_t get_initial_size();
+
+    private:
+        bool init();
+        eActionOp_APMANAGER* m_action_op = nullptr;
+        sMacAddr* m_bssid = nullptr;
+        uint16_t* m_security_ies_length = nullptr;
+        uint8_t* m_security_ies = nullptr;
+        size_t m_security_ies_idx__ = 0;
+        int m_lock_order_counter__ = 0;
+};
+
 }; // close namespace: beerocks_message
 
 #endif //_BEEROCKS/TLVF_BEEROCKS_MESSAGE_APMANAGER_H_

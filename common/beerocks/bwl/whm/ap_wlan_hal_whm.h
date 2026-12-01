@@ -195,6 +195,8 @@ public:
     virtual bool update_mld_mode(std::string ssid, uint8_t mld_mode) override;
     virtual bool update_mld_unit(std::string ssid_alias, int8_t mld_unit,
                                  bool reconfigure) override;
+    virtual bool update_bss_rsn_override(const sMacAddr &bssid,
+                                         const std::vector<uint8_t> &security_ies) override;
 
     virtual bool configure_service_priority(const uint8_t *data) override;
     virtual bool
