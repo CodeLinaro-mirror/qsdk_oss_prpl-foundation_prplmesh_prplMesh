@@ -208,6 +208,8 @@ private:
     WiFiSec m_active_secutiry = WiFiSec::Invalid;
     uint8_t m_active_channel  = 0;
     bool m_scan_active        = false;
+    // A DPP CCE watcher scan was started and its ScanComplete was not seen yet.
+    bool m_dpp_cce_scan_pending = false;
     // Internal EndPoint WPS connection status
     eWpsConnectionStatus m_current_connection_status;
 };

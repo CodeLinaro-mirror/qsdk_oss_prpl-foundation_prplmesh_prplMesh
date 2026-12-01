@@ -298,5 +298,19 @@ eCceScanRequest request_cce_scan(CceScanBus &bus, bool hal_scan_active)
     return eCceScanRequest::STARTED;
 }
 
+eCceScanComplete cce_scan_complete(bool cce_scan_pending, const std::string &result)
+{
+    if (!cce_scan_pending) {
+        return eCceScanComplete::NONE;
+    }
+    if (result == "done") {
+        return eCceScanComplete::DONE;
+    }
+    if (result == "error") {
+        return eCceScanComplete::FAILED;
+    }
+    return eCceScanComplete::NONE;
+}
+
 } // namespace sta_dpp
 } // namespace bwl

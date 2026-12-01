@@ -634,6 +634,26 @@ TEST(StaDppCceScanRequest, ReportsStartFailure)
     EXPECT_STREQ(cce_scan_request_name(eCceScanRequest::START_FAILED), "start-failed");
 }
 
+TEST(StaDppCceScanComplete, DoneWhenCceScanPending)
+{
+    EXPECT_EQ(cce_scan_complete(true, "done"), eCceScanComplete::DONE);
+}
+
+TEST(StaDppCceScanComplete, ErrorIsFailed)
+{
+    EXPECT_EQ(cce_scan_complete(true, "error"), eCceScanComplete::FAILED);
+}
+
+TEST(StaDppCceScanComplete, IgnoredWhenNoCceScanPending)
+{
+    // A regular scan of the HAL ends: the watcher reports nothing.
+    EXPECT_EQ(cce_scan_complete(false, "done"), eCceScanComplete::NONE);
+    EXPECT_EQ(cce_scan_complete(false, "error"), eCceScanComplete::NONE);
+    // Not a final result: the watcher scan stays pending.
+    EXPECT_EQ(cce_scan_complete(true, "started"), eCceScanComplete::NONE);
+    EXPECT_EQ(cce_scan_complete(true, ""), eCceScanComplete::NONE);
+}
+
 // ---- EndPoint Profile table (pWHM has no ProfileNumberOfEntries) ----
 
 namespace {

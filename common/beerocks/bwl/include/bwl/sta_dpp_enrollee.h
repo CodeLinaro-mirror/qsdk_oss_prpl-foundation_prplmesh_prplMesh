@@ -188,6 +188,24 @@ public:
  */
 eCceScanRequest request_cce_scan(CceScanBus &bus, bool hal_scan_active);
 
+/** End of a radio scan as seen by the watcher. */
+enum class eCceScanComplete {
+    NONE,  ///< No watcher scan pending, or not a final result: nothing to report.
+    DONE,  ///< The watcher scan finished; its results are readable.
+    FAILED ///< The watcher scan ended with an error.
+};
+
+/**
+ * Classify a radio ScanComplete Result ("done" or "error") while a watcher scan started by
+ * request_cce_scan() may be running. Any other result, or no pending watcher scan, is NONE.
+ */
+eCceScanComplete cce_scan_complete(bool cce_scan_pending, const std::string &result);
+
+/** Payload of sta_wlan_hal::Event::Dpp_Cce_Scan_Done. */
+struct sCceScanDone {
+    bool ok = false; ///< false: the scan ended with an error.
+};
+
 } // namespace sta_dpp
 } // namespace bwl
 

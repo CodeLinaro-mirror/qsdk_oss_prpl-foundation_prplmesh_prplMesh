@@ -249,6 +249,14 @@ void sta_wlan_hal_whm::subscribe_to_ep_dpp_events()
 
 bool sta_wlan_hal_whm::process_scan_complete_event(const std::string &result)
 {
+    // End of a DPP CCE watcher scan: report it. The regular scan state below is unchanged.
+    const auto cce_end = sta_dpp::cce_scan_complete(m_dpp_cce_scan_pending, result);
+    if (cce_end != sta_dpp::eCceScanComplete::NONE) {
+        m_dpp_cce_scan_pending = false;
+        auto done              = std::make_shared<sta_dpp::sCceScanDone>();
+        done->ok               = (cce_end == sta_dpp::eCceScanComplete::DONE);
+        event_queue_push(Event::Dpp_Cce_Scan_Done, std::move(done));
+    }
 
     if (result == "error") {
         LOG(DEBUG) << " received ScanComplete event with Error indication!";
@@ -1022,6 +1030,10 @@ bool sta_wlan_hal_whm::request_dpp_cce_scan()
     // m_scan_active is only read, never set: the regular scan flow keeps its own state.
     WhmCceScanBus bus(m_ambiorix_cl, m_radio_path);
     auto outcome = sta_dpp::request_cce_scan(bus, m_scan_active);
+    if (outcome == sta_dpp::eCceScanRequest::STARTED) {
+        // A refusal keeps the flag: an earlier watcher scan may still run.
+        m_dpp_cce_scan_pending = true;
+    }
     if (outcome == sta_dpp::eCceScanRequest::START_FAILED) {
         LOG(WARNING) << "DPP CCE scan request on " << m_radio_path << ": "
                      << sta_dpp::cce_scan_request_name(outcome);
