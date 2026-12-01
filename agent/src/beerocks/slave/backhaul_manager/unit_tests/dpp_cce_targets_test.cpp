@@ -116,6 +116,114 @@ TEST(DppCceWatchCadence, FirstScanReadAfterScanTime)
     // Never later than the interval.
     EXPECT_EQ(watch_next_read(false, true, seconds(5), seconds(10)), seconds(5));
 }
+
+TEST(DppCceWatchScanDone, ReadNowWhenAllRequestedDone)
+{
+    sWatchScanRound round;
+    round.requested = {"wlan0", "wlan1"};
+    EXPECT_FALSE(watch_scan_done(round, "wlan1"));
+    EXPECT_TRUE(watch_scan_done(round, "wlan0"));
+}
+
+TEST(DppCceWatchScanDone, PartialDoneWaits)
+{
+    sWatchScanRound round;
+    round.requested = {"wlan0", "wlan1", "wlan2"};
+    EXPECT_FALSE(watch_scan_done(round, "wlan0"));
+    EXPECT_FALSE(watch_scan_done(round, "wlan2"));
+}
+
+TEST(DppCceWatchScanDone, UnrequestedIfaceIgnored)
+{
+    sWatchScanRound round;
+    round.requested = {"wlan1"};
+    EXPECT_FALSE(watch_scan_done(round, "wlan2"));
+    EXPECT_TRUE(round.done.empty());
+    EXPECT_TRUE(watch_scan_done(round, "wlan1"));
+}
+
+TEST(DppCceWatchScanDone, RepeatedDoneReadsOnce)
+{
+    sWatchScanRound round;
+    round.requested = {"wlan1"};
+    EXPECT_TRUE(watch_scan_done(round, "wlan1"));
+    EXPECT_FALSE(watch_scan_done(round, "wlan1"));
+}
+
+TEST(DppCceWatchScanDone, EmptyRoundNeverReads)
+{
+    sWatchScanRound round;
+    EXPECT_FALSE(watch_scan_done(round, "wlan1"));
+}
+
+namespace {
+sWatchRadio make_radio(const std::string &iface, bool settling, bool scan_read)
+{
+    sWatchRadio radio;
+    radio.iface     = iface;
+    radio.settling  = settling;
+    radio.scan_read = scan_read;
+    return radio;
+}
+} // namespace
+
+TEST(DppCceWatchDecide, AllScannedDecides)
+{
+    const std::vector<sWatchRadio> radios{make_radio("wlan1", false, true),
+                                          make_radio("wlan2", false, true)};
+    EXPECT_EQ(watch_decide(radios, k_t0, k_t0 + seconds(30)), eWatchDecide::DECIDE);
+    EXPECT_EQ(watch_unread(radios), "");
+}
+
+TEST(DppCceWatchDecide, UnscannedEligibleWaits)
+{
+    const std::vector<sWatchRadio> radios{make_radio("wlan1", false, false),
+                                          make_radio("wlan2", false, true)};
+    EXPECT_EQ(watch_decide(radios, k_t0, k_t0 + seconds(30)), eWatchDecide::WAIT);
+    EXPECT_EQ(watch_unread(radios), "wlan1");
+}
+
+TEST(DppCceWatchDecide, SettlingRadioWaits)
+{
+    const std::vector<sWatchRadio> radios{make_radio("wlan2", false, true),
+                                          make_radio("wlan1", true, true)};
+    EXPECT_EQ(watch_decide(radios, k_t0, k_t0 + seconds(30)), eWatchDecide::WAIT);
+    EXPECT_EQ(watch_unread(radios), "wlan1");
+}
+
+TEST(DppCceWatchDecide, BoundExpiredDecides)
+{
+    const std::vector<sWatchRadio> radios{make_radio("wlan2", false, true),
+                                          make_radio("wlan1", true, false)};
+    EXPECT_EQ(watch_decide(radios, k_t0 + seconds(30), k_t0 + seconds(30)),
+              eWatchDecide::DECIDE);
+    EXPECT_EQ(watch_decide(radios, k_t0 + seconds(31), k_t0 + seconds(30)),
+              eWatchDecide::DECIDE);
+}
+
+TEST(DppCceWatchDecide, NoKnownRadiosDecides)
+{
+    const std::vector<sWatchRadio> radios;
+    EXPECT_EQ(watch_decide(radios, k_t0, k_t0 + seconds(30)), eWatchDecide::DECIDE);
+    EXPECT_EQ(watch_unread(radios), "");
+}
+
+TEST(DppCceWatchDecide, SingleRadioDecidesAfterItsRead)
+{
+    EXPECT_EQ(watch_decide({make_radio("wlan1", false, false)}, k_t0, k_t0 + seconds(30)),
+              eWatchDecide::WAIT);
+    EXPECT_EQ(watch_decide({make_radio("wlan1", false, true)}, k_t0, k_t0 + seconds(30)),
+              eWatchDecide::DECIDE);
+}
+
+TEST(DppCceWatchDecide, UnreadListInOrder)
+{
+    const std::vector<sWatchRadio> radios{make_radio("wlan2", false, true),
+                                          make_radio("wlan1", true, false),
+                                          make_radio("wlan0", false, false)};
+    EXPECT_EQ(watch_unread(radios), "wlan1,wlan0");
+}
+
 TEST(DppCceFallbackTimer, FirstAfterReadyThenCooldownSteps)
 {
     sFallbackTimer timer;

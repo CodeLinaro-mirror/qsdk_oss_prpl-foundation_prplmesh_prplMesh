@@ -76,6 +76,35 @@ std::chrono::seconds watch_next_read(bool scan_pending, bool scan_started,
     return (scan_started && !scan_pending) ? std::min(interval, first_read) : interval;
 }
 
+bool watch_scan_done(sWatchScanRound &round, const std::string &iface)
+{
+    if (round.requested.count(iface) == 0 || !round.done.insert(iface).second) {
+        return false;
+    }
+    return round.done.size() == round.requested.size();
+}
+
+std::string watch_unread(const std::vector<sWatchRadio> &radios)
+{
+    std::string out;
+    for (const auto &radio : radios) {
+        if (radio.settling || !radio.scan_read) {
+            out += (out.empty() ? "" : ",") + radio.iface;
+        }
+    }
+    return out;
+}
+
+eWatchDecide watch_decide(const std::vector<sWatchRadio> &radios,
+                          std::chrono::steady_clock::time_point now,
+                          std::chrono::steady_clock::time_point decide_by)
+{
+    if (now >= decide_by || watch_unread(radios).empty()) {
+        return eWatchDecide::DECIDE;
+    }
+    return eWatchDecide::WAIT;
+}
+
 void fallback_timer_arm(sFallbackTimer &timer, std::chrono::steady_clock::time_point ready,
                         std::chrono::seconds first)
 {
