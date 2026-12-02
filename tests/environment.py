@@ -6,6 +6,7 @@
 ###############################################################
 
 # Standard imports:
+import glob
 import json
 import os
 import platform
@@ -493,6 +494,20 @@ installdir = os.path.join(rootdir, 'build', 'install')
 on_wsl = "microsoft" in platform.uname()[3].lower()
 
 
+def _docker_log_checkpoint(logfilenames: List[str]) -> Dict[str, int]:
+    """Pin each checkpoint to its dated log file, rather than the rotating symlink."""
+    checkpoints = {}
+    for logfilename in logfilenames:
+        # WSL may expose an NTFS symlink as a file containing its target name.
+        if on_wsl and not os.path.islink(logfilename):
+            target = subprocess.check_output(["tail", "-2", logfilename]).decode('utf-8')
+            logfilename = os.path.join(os.path.dirname(logfilename), target.rstrip(' \t\r\n\0'))
+        logfilename = os.path.realpath(logfilename)
+        with open(logfilename, 'rb') as logfile:
+            checkpoints[logfilename] = sum(1 for line in logfile if line.endswith(b'\n'))
+    return checkpoints
+
+
 # Temporary workaround
 # Since we have multiple log files that correspond to a radio, multiple programs are passed
 # as argument. In the log messages, we only use the first one.
@@ -506,14 +521,26 @@ def _docker_wait_for_log(container: str, checkpoints: Dict[str, int], regex: str
         while True:
             for logfilename in checkpoints.keys():
                 start_line = checkpoints[logfilename]
-                with open(logfilename, 'rb') as logfile:
-                    for (i, v) in enumerate(logfile.readlines(), 1):
-                        if i <= start_line:
-                            continue
-                        search = re.search(regex.encode('utf-8'), v)
-                        if search:
-                            debug("Found '{}'\n\tin {} line {}".format(regex, logfilename, i))
-                            return (True, i, search.groups())
+                logfiles = [logfilename]
+                dated_log = re.fullmatch(r'(.*)\.\d{8}_\d{6}\.log', logfilename)
+                if dated_log:
+                    pattern = glob.escape(dated_log.group(1)) + '.????????_??????.log'
+                    logfiles += sorted(filename for filename in glob.glob(pattern)
+                                       if filename > logfilename)
+                # Keep line numbers continuous across rotations, so an explicit
+                # start_line still refers to the same checkpoint's log stream.
+                line = 0
+                for filename in logfiles:
+                    with open(filename, 'rb') as logfile:
+                        for v in logfile.readlines():
+                            line += 1
+                            if line <= start_line:
+                                continue
+                            search = re.search(regex.encode('utf-8'), v)
+                            if search:
+                                debug("Found '{}'\n\tin {} at stream line {}".format(
+                                    regex, filename, line))
+                                return (True, line, search.groups())
             if time.monotonic() < deadline:
                 time.sleep(.3)
             else:
@@ -676,15 +703,12 @@ class ALEntityDocker(ALEntity):
         self.refresh_vaps()
 
     def logfilename(self, program):
-        logfilename = os.path.join(rootdir, 'logs', self.name, 'beerocks_{}.log'.format(program))
+        return os.path.join(rootdir, 'logs', self.name, 'beerocks_{}.log'.format(program))
 
-        # WSL doesn't support symlinks on NTFS, so resolve the symlink manually
-        if on_wsl:
-            logfilename = os.path.join(
-                rootdir, 'logs', self.name,
-                subprocess.check_output(["tail", "-2", logfilename]).decode('utf-8').
-                rstrip(' \t\r\n\0'))
-        return logfilename
+    def checkpoint(self):
+        self.checkpoints = _docker_log_checkpoint(self.logfilenames)
+        for radio in self.radios:
+            radio.checkpoint()
 
     def iperf_throughput(self, to_dut: bool, duration: int = 5, protocol: str = 'tcp',
                          bitrate: int = 0, omit: int = 2, num_streams: int = 5,
@@ -790,6 +814,9 @@ class RadioDocker(Radio):
 
     def update_backhaul_sta_list(self, agent):
         self.backhaul_sta_list = []
+
+    def checkpoint(self):
+        self.checkpoints = _docker_log_checkpoint(self.logfilenames)
 
     def wait_for_log(self, regex: str, start_line: int, timeout: float,
                      fail_on_mismatch: bool = True) -> bool:

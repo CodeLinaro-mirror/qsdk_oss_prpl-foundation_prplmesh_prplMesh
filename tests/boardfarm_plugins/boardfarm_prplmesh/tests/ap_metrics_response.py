@@ -27,6 +27,45 @@ class ApMetricsResponse(PrplMeshBaseTest):
         GW - Controller
     '''
 
+    def wait_for_initial_metric_policy(self, controller, agent, timeout=10):
+        """Wait for the automatic policy following this agent's radio M1 messages."""
+        sniffer = self.dev.DUT.wired_sniffer
+        message_types = self.ieee1905['eMessageType']
+        basic_caps_type = self.ieee1905['eTlvTypeMap']['TLV_AP_RADIO_BASIC_CAPABILITIES']
+        metric_policy_type = self.ieee1905['eTlvTypeMap']['TLV_METRIC_REPORTING_POLICY']
+        radio_ids = {radio.mac for radio in agent.radios}
+        deadline = time.monotonic() + timeout
+        while True:
+            packets = sniffer.get_cmdu_capture(
+                lambda packet: (packet.eth_src, packet.eth_dst) in
+                ((agent.mac, controller.mac), (controller.mac, agent.mac)))
+            m1_frames = {
+                item.ap_radio_identifier: packet.frame_number
+                for packet in packets
+                if packet.eth_src == agent.mac and packet.ieee1905_message_type ==
+                message_types['AP_AUTOCONFIGURATION_WSC_MESSAGE']
+                for item in packet.ieee1905_tlvs if item.tlv_type == basic_caps_type
+            }
+            if radio_ids and radio_ids <= m1_frames.keys():
+                last_m1 = max(m1_frames[radio_id] for radio_id in radio_ids)
+                policies = [
+                    packet for packet in packets
+                    if packet.eth_src == controller.mac and packet.frame_number > last_m1 and
+                    packet.ieee1905_message_type ==
+                    message_types['MULTI_AP_POLICY_CONFIG_REQUEST_MESSAGE'] and
+                    any(item.tlv_type == metric_policy_type for item in packet.ieee1905_tlvs)
+                ]
+                if policies:
+                    policy = policies[-1]
+                    if any(packet.eth_src == agent.mac and
+                           packet.ieee1905_message_type == message_types['ACK_MESSAGE'] and
+                           packet.ieee1905_mid == policy.ieee1905_mid and
+                           packet.frame_number > policy.frame_number for packet in packets):
+                        return
+            if time.monotonic() >= deadline:
+                self.fail(f"Automatic metric reporting policy was not acknowledged by {agent.mac}")
+            time.sleep(.3)
+
     @env.process_faults_check
     def runTest(self):
         # Locate test participants
@@ -47,7 +86,12 @@ class ApMetricsResponse(PrplMeshBaseTest):
         self.dev.DUT.wired_sniffer.start(self.__class__.__name__ + "-" + self.dev.DUT.name)
 
         self.device_reset_then_set_config()
+        self.dev.DUT.wired_sniffer.checkpoint()
         self.configure_ssids(['ApMetricsResponse-1'])
+
+        # M1-triggered policies are deferred and can overwrite the test's custom policy.
+        self.wait_for_initial_metric_policy(controller, agent1)
+        self.wait_for_initial_metric_policy(controller, agent2)
 
         sta1.wifi_connect(vap1)
         sta2.wifi_connect(vap2)

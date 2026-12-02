@@ -61,6 +61,9 @@ struct Subscription {
 struct FakeBus {
     std::map<std::string, amxc_var_t *> objects;
     std::vector<Subscription> subscriptions;
+    amxc_var_t *last_update = nullptr;
+    std::string update_path;
+    bool update_success = true;
 
     static FakeBus &get()
     {
@@ -75,6 +78,9 @@ struct FakeBus {
         }
         objects.clear();
         subscriptions.clear();
+        amxc_var_delete(&last_update);
+        update_path.clear();
+        update_success = true;
     }
 
     void set_object(const std::string &path, amxc_var_t *object)
@@ -166,6 +172,15 @@ AmbiorixVariantSmartPtr AmbiorixConnection::get_object(const std::string &path, 
 AmbiorixVariantSmartPtr AmbiorixConnection::get_param(const std::string &, const std::string &)
 {
     return AmbiorixVariantSmartPtr{};
+}
+
+bool AmbiorixConnection::update_object(const std::string &path, AmbiorixVariant &data)
+{
+    auto &bus = FakeBus::get();
+    amxc_var_delete(&bus.last_update);
+    bus.last_update = copy_of(get_amxc_var_ptr(data));
+    bus.update_path = path;
+    return bus.update_success;
 }
 
 bool AmbiorixConnection::resolve_path(const std::string &search, std::vector<std::string> &out,
@@ -283,6 +298,57 @@ TEST(whm_vap_refresh, failed_refresh_in_ap_event_keeps_vap_info)
     EXPECT_EQ(1u, hal.m_vapsExtInfo.count("wlan0.1"));
     ASSERT_EQ(1u, hal.radio_info().available_vaps.size());
     EXPECT_EQ("wlan0.1", hal.radio_info().available_vaps.begin()->second.bss);
+}
+
+// cppcheck-suppress syntaxError
+TEST(whm_cac_cancellation, restores_original_bandwidth_along_with_primary_channel)
+{
+    BusCleanup cleanup;
+    auto &bus = FakeBus::get();
+    bus.populate();
+    TestApHal hal;
+    hal.radio_info().channel         = 64;
+    hal.radio_info().bandwidth       = BANDWIDTH_40;
+    hal.radio_info().vht_center_freq = 5310;
+
+    ASSERT_TRUE(hal.cancel_cac(36, BANDWIDTH_80, 5210, 1));
+    EXPECT_EQ(RADIO, bus.update_path);
+    ASSERT_NE(nullptr, bus.last_update);
+    AmbiorixVariant update(bus.last_update, false);
+    uint32_t channel = 0;
+    std::string bandwidth;
+    ASSERT_TRUE(update.read_child(channel, "Channel"));
+    ASSERT_TRUE(update.read_child(bandwidth, "OperatingChannelBandwidth"));
+    EXPECT_EQ(36u, channel);
+    EXPECT_EQ("80MHz", bandwidth);
+}
+
+// cppcheck-suppress syntaxError
+TEST(whm_cac_cancellation, restores_ht40_extension_direction)
+{
+    BusCleanup cleanup;
+    auto &bus = FakeBus::get();
+    bus.populate();
+    TestApHal hal;
+
+    ASSERT_TRUE(hal.cancel_cac(64, BANDWIDTH_40, 5310, -1));
+    AmbiorixVariant update(bus.last_update, false);
+    std::string bandwidth, extension;
+    ASSERT_TRUE(update.read_child(bandwidth, "OperatingChannelBandwidth"));
+    ASSERT_TRUE(update.read_child(extension, "ExtensionChannel"));
+    EXPECT_EQ("40MHz", bandwidth);
+    EXPECT_EQ("BelowControlChannel", extension);
+}
+
+// cppcheck-suppress syntaxError
+TEST(whm_cac_cancellation, propagates_restoration_update_failure)
+{
+    BusCleanup cleanup;
+    FakeBus::get().populate();
+    FakeBus::get().update_success = false;
+    TestApHal hal;
+
+    EXPECT_FALSE(hal.cancel_cac(36, BANDWIDTH_80, 5210, 1));
 }
 
 } // namespace
