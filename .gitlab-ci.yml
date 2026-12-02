@@ -238,6 +238,15 @@ build-in-docker-static:
 unit-tests:
   extends: .run-test-in-docker-with-coverage
 
+# DPP tests built only with the DUMMY BWL backend (skipped by unit-tests).
+unit-tests-dummy-bwl:
+  stage: test
+  extends: .in-prplmesh-builder
+  script:
+    - cmake -DBUILD_TESTS=ON -DUSE_PRPLMESH_WHM=OFF -H. -Bbuild -G Ninja
+    - ninja -C build ap_manager_dpp_test bwl_dummy_unit_tests
+    - cd build && ctest --output-on-failure -R '^(ap_manager_dpp_test|bwl_dummy_unit_tests)$'
+
 test-gw-repeater:
   stage: test
   script:
