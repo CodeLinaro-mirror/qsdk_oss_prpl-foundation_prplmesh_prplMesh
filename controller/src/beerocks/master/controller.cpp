@@ -1252,15 +1252,26 @@ bool Controller::autoconfig_wsc_add_m8(WSC::m1 &m1,
     return true;
 }
 
-static bool add_rsn_parameters_configuration_tlv(
-    db &database, ieee1905_1::CmduMessageTx &cmdu_tx, const sMacAddr &agt_mac, const sMacAddr ruid,
-    const std::list<son::wireless_utils::sBssInfoConf> &bss_info_confs, beerocks::eFreqType band)
+/**
+ * @brief Add a radio to an RSN Parameters Configuration TLV
+ *
+ * Lists the BSSs with Authentication Type RSN, with the Security IEs of their RSN mode.
+ *
+ * @param[in,out] rsn_parameters_configuration the TLV to add the radio to
+ * @param[in] ruid radio uid
+ * @param[in] bss_info_confs bss confs of the radio
+ * @param[in] band radio band, used to build the Security IEs
+ * @param[in] bssids BSSIDs of the BSSs already known, by BSS index. A BSS not in the map gets a
+ *            zero BSSID, which makes the Agent identify it by its BSS index.
+ *
+ * @return true on success, false on failure
+ */
+static bool add_rsn_parameters_configuration_radio(
+    wfa_map::tlvRsnParametersConfiguration &rsn_parameters_configuration, const sMacAddr &ruid,
+    const std::list<son::wireless_utils::sBssInfoConf> &bss_info_confs, beerocks::eFreqType band,
+    const std::unordered_map<uint8_t, sMacAddr> &bssids = {})
 {
-    // In easymesh 6.1, it will be the new way to configure security mode.
-    // For now just send RSN Parameters Configuration TLV for WPA3-PCM security mode.
-    // we implement for now only in ap wsc configuration so one is sent per radio, to rework if same function used for another message
-    auto rsn_parameters_configuration = cmdu_tx.addClass<wfa_map::tlvRsnParametersConfiguration>();
-    auto rsn_parameters_radio         = rsn_parameters_configuration->create_radios();
+    auto rsn_parameters_radio = rsn_parameters_configuration.create_radios();
     if (!rsn_parameters_radio) {
         LOG(ERROR) << "Failed creating rsn_parameters_radio";
         return false;
@@ -1274,7 +1285,10 @@ static bool add_rsn_parameters_configuration_tlv(
                 LOG(ERROR) << "Failed creating rsn_parameters_bss";
                 return false;
             }
-            rsn_parameters_bss->bssid()     = beerocks::net::network_utils::ZERO_MAC;
+            auto bssid_it               = bssids.find(bss_info_conf.bss_index);
+            rsn_parameters_bss->bssid() = (bssid_it != bssids.end())
+                                              ? bssid_it->second
+                                              : beerocks::net::network_utils::ZERO_MAC;
             rsn_parameters_bss->bss_index() = bss_info_conf.bss_index;
 
             // TODO: Add future modes (PPM-3450)
@@ -1301,8 +1315,84 @@ static bool add_rsn_parameters_configuration_tlv(
             }
         }
     }
-    if (!rsn_parameters_configuration->add_radios(rsn_parameters_radio)) {
+    if (!rsn_parameters_configuration.add_radios(rsn_parameters_radio)) {
         LOG(ERROR) << "add_radios for " << ruid << " failed";
+        return false;
+    }
+
+    return true;
+}
+
+static bool add_rsn_parameters_configuration_tlv(
+    db &database, ieee1905_1::CmduMessageTx &cmdu_tx, const sMacAddr &agt_mac, const sMacAddr ruid,
+    const std::list<son::wireless_utils::sBssInfoConf> &bss_info_confs, beerocks::eFreqType band)
+{
+    // In easymesh 6.1, it will be the new way to configure security mode.
+    // For now just send RSN Parameters Configuration TLV for WPA3-PCM security mode.
+    // we implement for now only in ap wsc configuration so one is sent per radio, to rework if same function used for another message
+    auto rsn_parameters_configuration = cmdu_tx.addClass<wfa_map::tlvRsnParametersConfiguration>();
+    if (!rsn_parameters_configuration) {
+        LOG(ERROR) << "addClass wfa_map::tlvRsnParametersConfiguration failed";
+        return false;
+    }
+    return add_rsn_parameters_configuration_radio(*rsn_parameters_configuration, ruid,
+                                                  bss_info_confs, band);
+}
+
+/**
+ * @brief Add a radio to a BSS Advanced Configuration TLV
+ *
+ * SSID advertisement will be set according to the hidden_ssid parameter in the bss confs.
+ *
+ * @param[in,out] bss_advanced_configuration the TLV to add the radio to
+ * @param[in] ruid radio uid
+ * @param[in] bss_info_confs bss confs of the radio
+ * @param[in] bssids BSSIDs of the BSSs already known, by BSS index. A BSS not in the map gets a
+ *            zero BSSID, which makes the Agent identify it by its BSS index.
+ *
+ * @return true on success, false on failure
+ */
+static bool add_bss_advanced_configuration_radio(
+    wfa_map::tlvBssAdvancedConfiguration &bss_advanced_configuration, const sMacAddr &ruid,
+    const std::list<son::wireless_utils::sBssInfoConf> &bss_info_confs,
+    const std::unordered_map<uint8_t, sMacAddr> &bssids = {})
+{
+    auto bss_advanced_configuration_radio = bss_advanced_configuration.create_radios();
+    if (!bss_advanced_configuration_radio) {
+        LOG(ERROR) << "Failed creating bss_advanced_configuration_radio";
+        return false;
+    }
+    LOG(DEBUG) << "Adding BSS Advanced configuration tlv for radio " << ruid;
+    bss_advanced_configuration_radio->ruid() = ruid;
+    for (auto &bss_info_conf : bss_info_confs) {
+        // Skip before create_bsss(), a created BSS must be added before creating the next one
+        if (bss_info_conf.hidden_ssid == WSC::eWscVendorExtHiddenSsid::UNSET) {
+            LOG(DEBUG) << "hidden_ssid is set to UNSET, skipping BSS, BSSID="
+                       << bss_info_conf.bssid;
+            continue;
+        }
+        auto bss_advanced_configuration_bss = bss_advanced_configuration_radio->create_bsss();
+        if (!bss_advanced_configuration_bss) {
+            LOG(ERROR) << "Failed creating bss_advanced_configuration_bss";
+            return false;
+        }
+
+        auto bssid_it                           = bssids.find(bss_info_conf.bss_index);
+        bss_advanced_configuration_bss->bssid() = (bssid_it != bssids.end())
+                                                      ? bssid_it->second
+                                                      : beerocks::net::network_utils::ZERO_MAC;
+        bss_advanced_configuration_bss->bss_index() = bss_info_conf.bss_index;
+        bss_advanced_configuration_bss->bss_infos().ssid_advertisement =
+            bss_info_conf.hidden_ssid == WSC::eWscVendorExtHiddenSsid::ENABLED ? 0 : 1;
+
+        if (!bss_advanced_configuration_radio->add_bsss(
+                std::move(bss_advanced_configuration_bss))) {
+            LOG(ERROR) << "add_bsss failed for bss index: " << bss_info_conf.bss_index;
+            return false;
+        }
+    }
+    if (!bss_advanced_configuration.add_radios(std::move(bss_advanced_configuration_radio))) {
+        LOG(ERROR) << "add_radios failed for ruid:" << ruid;
         return false;
     }
 
@@ -1314,58 +1404,27 @@ static bool add_rsn_parameters_configuration_tlv(
  *
  * Fill a tlvBssAdvancedConfiguration with the infos we stored in the bss confs
  * SSID advertisement will be set according to the hidden_ssid parameter in the bss confs
- * 
+ *
  * @param[in] database reference to the database
  * @param[out] cmdu_tx the message containing the tlv
  * @param[in] agent_mac mac of the agent that sent the autoconfiguration WSC message
  * @param[in] ruid radio uid to match the bss confs to the correct radio
  * @param[in] bss_info_confs list of bss confs to fill
  * @param[in] band radio band to match the bss confs to the correct radio
- * 
+ *
  * @return true on success,false on failure
- * 
+ *
  */
 static bool add_bss_advanced_configuration_tlv(
     db &database, ieee1905_1::CmduMessageTx &cmdu_tx, const sMacAddr &agt_mac, const sMacAddr ruid,
     const std::list<son::wireless_utils::sBssInfoConf> &bss_info_confs, beerocks::eFreqType band)
 {
     auto bss_advanced_configuration = cmdu_tx.addClass<wfa_map::tlvBssAdvancedConfiguration>();
-    auto bss_advanced_configuration_radio = bss_advanced_configuration->create_radios();
-    if (!bss_advanced_configuration_radio) {
-        LOG(ERROR) << "Failed creating bss_advanced_configuration_radio";
+    if (!bss_advanced_configuration) {
+        LOG(ERROR) << "addClass wfa_map::tlvBssAdvancedConfiguration failed";
         return false;
     }
-    LOG(DEBUG) << "Adding BSS Advanced configuration tlv for radio " << ruid;
-    bss_advanced_configuration_radio->ruid() = ruid;
-    for (auto &bss_info_conf : bss_info_confs) {
-        auto bss_advanced_configuration_bss = bss_advanced_configuration_radio->create_bsss();
-        if (!bss_advanced_configuration_bss) {
-            LOG(ERROR) << "Failed creating bss_advanced_configuration_bss";
-            return false;
-        }
-        if (bss_info_conf.hidden_ssid == WSC::eWscVendorExtHiddenSsid::UNSET) {
-            LOG(DEBUG) << "hidden_ssid is set to UNSET, skipping BSS, BSSID="
-                       << bss_info_conf.bssid;
-            continue;
-        }
-
-        bss_advanced_configuration_bss->bssid()     = beerocks::net::network_utils::ZERO_MAC;
-        bss_advanced_configuration_bss->bss_index() = bss_info_conf.bss_index;
-        bss_advanced_configuration_bss->bss_infos().ssid_advertisement =
-            bss_info_conf.hidden_ssid == WSC::eWscVendorExtHiddenSsid::ENABLED ? 0 : 1;
-
-        if (!bss_advanced_configuration_radio->add_bsss(
-                std::move(bss_advanced_configuration_bss))) {
-            LOG(ERROR) << "add_bsss failed for bss index: " << bss_info_conf.bss_index;
-            return false;
-        }
-    }
-    if (!bss_advanced_configuration->add_radios(std::move(bss_advanced_configuration_radio))) {
-        LOG(ERROR) << "add_radios failed for ruid:" << ruid;
-        return false;
-    }
-
-    return true;
+    return add_bss_advanced_configuration_radio(*bss_advanced_configuration, ruid, bss_info_confs);
 }
 
 /**
@@ -4909,6 +4968,80 @@ bool Controller::reconfig_apmld(const sMacAddr &al_mac, const sMacAddr &mld_mac,
     }
 
     // TODO: Add EHT Operations TLV
+
+    // EasyMesh R6.1 section 7.4: the Request may carry one RSN Parameters Configuration TLV and
+    // one BSS Advanced Configuration TLV, describing the Affiliated APs of the AP MLDs.
+    // The Agent only applies what changed from the configuration it already has.
+    struct sAffiliatedRadio {
+        std::list<wireless_utils::sBssInfoConf> bss_info_confs;
+        // Key: BSS index
+        std::unordered_map<uint8_t, sMacAddr> bssids;
+    };
+    // Key: RUID
+    std::unordered_map<sMacAddr, sAffiliatedRadio> affiliated_radios;
+    bool rsn_tlv_required = false;
+    for (const auto &apmld : ap_mlds) {
+        const auto &mld_ssid = apmld.second.mld_info.mld_ssid;
+        for (const auto &affl_ap : apmld.second.affiliated_aps) {
+            const auto &db_affiliated_ap = affl_ap.second;
+            // The Affiliated AP is the BSS of the radio which is part of an AP MLD and operates
+            // the SSID of this AP MLD
+            for (const auto &bss_info_conf :
+                 database.get_configured_bss_info(db_affiliated_ap.ruid)) {
+                if (bss_info_conf.ssid != mld_ssid || bss_info_conf.mld_id.empty() ||
+                    bss_info_conf.mld_id == std::to_string(beerocks::DISABLED_MLDUNIT)) {
+                    continue;
+                }
+                auto &affiliated_radio = affiliated_radios[db_affiliated_ap.ruid];
+                affiliated_radio.bss_info_confs.push_back(bss_info_conf);
+                if (db_affiliated_ap.bssid != beerocks::net::network_utils::ZERO_MAC) {
+                    affiliated_radio.bssids[bss_info_conf.bss_index] = db_affiliated_ap.bssid;
+                }
+                rsn_tlv_required |=
+                    bss_info_conf.authentication_type == WSC::eWscAuth::WSC_AUTH_RSN;
+            }
+        }
+    }
+
+    if (!affiliated_radios.empty()) {
+        // The RSN Parameters Configuration TLV is only included if the Agent indicated support
+        // for RSN Overriding in its latest AP Capability TLV, and RSN parameters are configured
+        std::shared_ptr<wfa_map::tlvRsnParametersConfiguration> rsn_parameters_configuration;
+        if (agent->rsn_overriding_supported && rsn_tlv_required) {
+            rsn_parameters_configuration =
+                cmdu_tx.addClass<wfa_map::tlvRsnParametersConfiguration>();
+            if (!rsn_parameters_configuration) {
+                LOG(ERROR) << "addClass wfa_map::tlvRsnParametersConfiguration failed";
+                return false;
+            }
+            for (const auto &affiliated_radio : affiliated_radios) {
+                auto radio = database.get_radio_by_uid(affiliated_radio.first);
+                if (!radio) {
+                    LOG(ERROR) << "Radio " << affiliated_radio.first << " not found";
+                    return false;
+                }
+                if (!add_rsn_parameters_configuration_radio(
+                        *rsn_parameters_configuration, affiliated_radio.first,
+                        affiliated_radio.second.bss_info_confs, radio->band,
+                        affiliated_radio.second.bssids)) {
+                    return false;
+                }
+            }
+        }
+
+        auto bss_advanced_configuration = cmdu_tx.addClass<wfa_map::tlvBssAdvancedConfiguration>();
+        if (!bss_advanced_configuration) {
+            LOG(ERROR) << "addClass wfa_map::tlvBssAdvancedConfiguration failed";
+            return false;
+        }
+        for (const auto &affiliated_radio : affiliated_radios) {
+            if (!add_bss_advanced_configuration_radio(
+                    *bss_advanced_configuration, affiliated_radio.first,
+                    affiliated_radio.second.bss_info_confs, affiliated_radio.second.bssids)) {
+                return false;
+            }
+        }
+    }
 
     LOG(DEBUG) << "Sending APMLD Reconfig request to " << (add_link ? "add" : "remove")
                << " Affiliated AP with RUID: " << tlvf::mac_to_string(ruid)

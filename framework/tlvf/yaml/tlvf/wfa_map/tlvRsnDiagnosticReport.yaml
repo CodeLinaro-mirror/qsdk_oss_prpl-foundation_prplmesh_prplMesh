@@ -1,0 +1,49 @@
+---
+_namespace: wfa_map
+_include:
+  {
+    tlvf/wfa_map/eTlvTypeMap.h
+  }
+
+# Wi-Fi EasyMesh R6.1 §17.2.106, Table 129 - RSN Diagnostic Report TLV. Sent by the Agent
+# inside a Failed Connection message (§17.1.44) to report the RSN context of a client
+# authentication/association failure: RSN Error(1) + Reserved(3) + FrameBody Length(2) +
+# FrameBody(variable, 0..2304).
+
+# RSN Error phase enumeration per Table 129: indicates the frame in which the RSN
+# procedure failed.
+eRsnErrorPhase:
+  _type: enum
+  _enum_storage: uint8_t
+  RESERVED_0: 0x00                 # 0: Reserved
+  AUTHENTICATION_FRAME: 0x01       # 1: Authentication frame
+  ASSOCIATION_FRAME: 0x02          # 2: Association frame
+  EAPOL_MESSAGE_2: 0x03            # 3: EAPOL Message 2
+  EAPOL_MESSAGE_4: 0x04            # 4: EAPOL Message 4
+  FILS: 0x05                       # 5: FILS
+  PASN: 0x06                       # 6: PASN
+  STA_INITIATED_DEAUTH: 0x07       # 7: STA Initiated De-Auth
+  # 8~255: Reserved
+
+tlvRsnDiagnosticReport:
+  _type: class
+  _is_tlv_class : True
+  type:
+    _type: eTlvTypeMap
+    _value_const: TLV_RSN_DIAGNOSTIC_REPORT
+  length: uint16_t
+  rsn_error:
+    _type: eRsnErrorPhase
+    _comment: RSN Error phase per Table 129 (see eRsnErrorPhase).
+  reserved:
+    _type: uint8_t
+    _length: [3]
+    _comment: 3 reserved octets (Table 129). Must be 0 on transmit, ignored on receive.
+  frame_body_length:
+    _type: uint16_t
+    _length_var: True
+    _comment: Length in octets of the ensuing FrameBody field. 0 when none included.
+  frame_body:
+    _type: uint8_t
+    _length: [frame_body_length]
+    _comment: Raw 802.11 frame body bytes (0..2304), length given by frame_body_length.
