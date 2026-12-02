@@ -470,7 +470,7 @@ void load_balancer_task::work()
         }
 
         if (!chosen_hostap.empty()) {
-            int chosen_hostap_bytes_per_second_gained = INT32_MIN;
+            const int chosen_hostap_bytes_per_second_gained = INT32_MIN;
             TASK_LOG(DEBUG) << "chosen hostap for sta " << chosen_client << " is " << chosen_hostap
                             << " providing a total gain of "
                             << chosen_hostap_bytes_per_second_gained << "Bps";
