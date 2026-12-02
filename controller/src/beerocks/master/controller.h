@@ -40,7 +40,10 @@
 
 #include <cstddef>
 #include <ctime>
+#include <map>
 #include <stdint.h>
+#include <unordered_map>
+#include <vector>
 
 namespace son {
 class Controller {
@@ -450,6 +453,64 @@ private:
     bool
     handle_cmdu_1905_bsta_mld_configuration_response_message(const sMacAddr &src_mac,
                                                              ieee1905_1::CmduMessageRx &cmdu_rx);
+
+    /**
+     * @brief Build and send a BSS Configuration Extended Request message to an Agent.
+     *
+     * EasyMesh R6 sections 5.3.10.1 / 7.1.2 / 7.1.3: the Controller reconfigures the RSN
+     * Parameters and/or BSS Advanced settings of operating BSS(s) by sending this message with an
+     * RSN Parameters Configuration TLV and/or a BSS Advanced Configuration TLV (at least one). A
+     * single Request may carry both TLVs, as allowed by the note in section 5.3.10.1.
+     *
+     * This is the Controller side entry point of the feature. The trigger that decides when to
+     * send the Request (e.g. an NBAPI action) is not part of this change.
+     *
+     * @param[in] agent_al_mac AL-MAC of the target Agent.
+     * @param[in] rsn_bss_info_confs BSS configs for the RSN Parameters Configuration TLV (may be
+     *            empty to omit the TLV).
+     * @param[in] advanced_bss_info_confs BSS configs for the BSS Advanced Configuration TLV (may
+     *            be empty to omit the TLV).
+     * @param[in] ruid Radio Unique Identifier the BSS configs belong to.
+     * @param[in] band Radio band used to build the RSN security IEs.
+     *
+     * @return true on success, false otherwise.
+     */
+    bool send_bss_configuration_extended_request(
+        const sMacAddr &agent_al_mac,
+        const std::list<son::wireless_utils::sBssInfoConf> &rsn_bss_info_confs,
+        const std::list<son::wireless_utils::sBssInfoConf> &advanced_bss_info_confs,
+        const sMacAddr &ruid, beerocks::eFreqType band);
+
+    /**
+     * @brief Settings sent in a BSS Configuration Extended Request for one radio, keyed by BSS
+     * index, until the BSS Configuration Extended Report is received.
+     */
+    struct sBssConfigurationExtendedExpected {
+        std::map<uint8_t, std::vector<uint8_t>> security_ies;
+        std::map<uint8_t, bool> ssid_advertisement;
+    };
+
+    /**
+     * @brief Expected settings of the BSS Configuration Extended Requests sent, keyed by Agent
+     * AL-MAC and RUID. Only the last Request sent for a radio is tracked.
+     */
+    std::unordered_map<sMacAddr, std::unordered_map<sMacAddr, sBssConfigurationExtendedExpected>>
+        m_bss_configuration_extended_expected;
+
+    /**
+     * @brief Handle a BSS Configuration Extended Report message from an Agent.
+     *
+     * Parses the RSN Parameters Configuration TLV and/or BSS Advanced Configuration TLV that the
+     * Agent reports for its operating BSS(s) (EasyMesh R6 sections 5.3.10.1, 7.1.2, 7.1.3), and
+     * warns about any setting that differs from the one sent in the Request, or that is missing.
+     *
+     * @param[in] src_mac AL-MAC of the reporting Agent.
+     * @param[in] cmdu_rx Received CMDU.
+     *
+     * @return true on success, false otherwise.
+     */
+    bool handle_cmdu_1905_bss_configuration_extended_report_message(
+        const sMacAddr &src_mac, ieee1905_1::CmduMessageRx &cmdu_rx);
 
     bool autoconfig_wsc_parse_radio_caps(
         const sMacAddr &radio_mac,
