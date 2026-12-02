@@ -103,7 +103,7 @@ if (BUILD_TESTS)
         PUBLIC
             $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     )
-    target_link_libraries(${TEST_PROJECT_NAME} btlvf tlvf mapfcommon bwl bpl nbapi)
+    target_link_libraries(${TEST_PROJECT_NAME} bcl btlvf tlvf mapfcommon bwl bpl nbapi)
     # Deterministic key-store I/O faults, including when tests run as root.
     # Keep wrappers in the test executable only; preserve coverage LINK_FLAGS.
     set_property(TARGET ${TEST_PROJECT_NAME} APPEND_STRING PROPERTY LINK_FLAGS
