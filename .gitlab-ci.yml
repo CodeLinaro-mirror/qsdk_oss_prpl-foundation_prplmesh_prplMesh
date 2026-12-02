@@ -301,6 +301,24 @@ ieee1905_task_test:
 ieee1905_transport_fragmentation_tests:
   extends: .run-test-in-docker
 
+beerocks_agent_unit_tests:
+  extends: .run-test-in-docker
+
+ap_manager_dpp_test:
+  extends: .run-test-in-docker
+  needs:
+    - job: build-in-docker-legacy
+      artifacts: true
+
+bwl_whm_unit_tests:
+  extends: .run-test-in-docker
+
+bwl_dummy_unit_tests:
+  extends: .run-test-in-docker
+  needs:
+    - job: build-in-docker-legacy
+      artifacts: true
+
 test-gw-repeater:
   stage: test
   script:

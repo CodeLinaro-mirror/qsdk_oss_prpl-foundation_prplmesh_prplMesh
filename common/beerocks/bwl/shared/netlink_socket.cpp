@@ -133,7 +133,7 @@ bool netlink_socket::send_receive_msg(std::function<bool(struct nl_msg *msg)> ms
     // Loop is required just in case more than one message is received. Handling callback must
     // process them all.
     while (error > 0) {
-        int rc = nl_recvmsgs(m_nl_socket.get(), nl_callback.get());
+        rc = nl_recvmsgs(m_nl_socket.get(), nl_callback.get());
         if (rc < 0) {
             LOG(ERROR) << "Failed to receive netlink messages! Error: " << rc;
             return false;

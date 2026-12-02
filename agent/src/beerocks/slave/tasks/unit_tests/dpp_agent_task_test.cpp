@@ -6,8 +6,8 @@
  * See LICENSE file for more details.
  */
 
-#include "../dpp_agent_task.h"
-#include "../dpp_relay_frames.h"
+#include <tasks/dpp_agent_task.h>
+#include <tasks/dpp_relay_frames.h>
 
 #include <bcl/network/network_utils.h>
 #include <tlvf/CmduMessageRx.h>
@@ -393,6 +393,71 @@ TEST_F(DppAgentTaskTest, other_messages_are_not_handled)
     EXPECT_FALSE(deliver(m_ctx.controller_mac));
     EXPECT_TRUE(m_ctx.hostapd_frames.empty());
     EXPECT_TRUE(m_ctx.controller_cmdus.empty());
+}
+
+TEST_F(DppAgentTaskTest, downlink_queue_evicts_oldest_and_survives_relay_restart)
+{
+    for (uint8_t i = 0; i < 5; ++i) {
+        ASSERT_TRUE(downlink(dpp_pa(DPP_PA_AUTHENTICATION_REQ, {i}),
+                             eFrameType::DPP_AUTHENTICATION_REQUEST, false));
+    }
+    m_task.on_relay_stopped();
+    m_task.on_relay_status(true);
+    ASSERT_EQ(m_ctx.hostapd_frames.size(), 4u);
+    for (uint8_t i = 1; i < 5; ++i) {
+        EXPECT_EQ(m_ctx.hostapd_frames[i - 1].body, dpp_pa(DPP_PA_AUTHENTICATION_REQ, {i}));
+    }
+}
+
+TEST_F(DppAgentTaskTest, downlink_gas_comeback_preserves_tcp_type)
+{
+    m_task.on_relay_status(true);
+    ASSERT_TRUE(downlink({WLAN_PA_GAS_COMEBACK_RESP, 0x12, 0x34}, eFrameType::DPP_GAS_FRAME, true));
+    ASSERT_EQ(m_ctx.hostapd_frames.size(), 1u);
+    EXPECT_EQ(m_ctx.hostapd_frames[0].tcp_type, WLAN_PA_GAS_COMEBACK_RESP);
+    EXPECT_EQ(m_ctx.hostapd_frames[0].body, Bytes({0x12, 0x34}));
+}
+
+TEST_F(DppAgentTaskTest, unknown_controller_mac_does_not_filter_source)
+{
+    m_ctx.controller_mac = net::network_utils::ZERO_MAC;
+    m_task.on_relay_status(true);
+    const auto source = tlvf::mac_from_string("02:00:00:00:00:99");
+    ASSERT_TRUE(downlink(dpp_pa(DPP_PA_AUTHENTICATION_REQ), eFrameType::DPP_AUTHENTICATION_REQUEST,
+                         false, nullptr, &source));
+    ASSERT_EQ(m_ctx.hostapd_frames.size(), 1u);
+}
+
+TEST_F(DppAgentTaskTest, reconnect_clears_uplink_deduplication_and_learned_mac)
+{
+    m_task.on_relay_status(true);
+    ASSERT_TRUE(downlink(dpp_pa(DPP_PA_AUTHENTICATION_REQ), eFrameType::DPP_AUTHENTICATION_REQUEST,
+                         false, &m_enrollee));
+    const auto response = dpp_pa(DPP_PA_AUTHENTICATION_RESP);
+    uplink(WLAN_PA_VENDOR_SPECIFIC, response);
+    uplink(WLAN_PA_VENDOR_SPECIFIC, response);
+    ASSERT_EQ(m_ctx.controller_cmdus.size(), 1u);
+    m_task.on_relay_status(false);
+    EXPECT_TRUE(m_task.is_relay_active());
+    m_task.on_relay_status(true);
+    uplink(WLAN_PA_VENDOR_SPECIFIC, response);
+    ASSERT_EQ(m_ctx.controller_cmdus.size(), 2u);
+    auto encap = sent_encap(1);
+    ASSERT_NE(encap, nullptr);
+    EXPECT_FALSE(bool(encap->frame_flags().enrollee_mac_address_present));
+}
+
+TEST_F(DppAgentTaskTest, relay_stop_clears_pending_chirp)
+{
+    uplink(WLAN_PA_VENDOR_SPECIFIC, presence_announcement(0x44));
+    ASSERT_TRUE(m_ctx.controller_cmdus.empty());
+    m_task.on_relay_stopped();
+    uint8_t hash[DPP_BOOTSTRAP_KEY_HASH_LEN];
+    std::memset(hash, 0x44, sizeof(hash));
+    m_task.on_chirp_received(m_enrollee, hash);
+    m_task.work();
+    EXPECT_TRUE(m_ctx.controller_cmdus.empty());
+    EXPECT_FALSE(m_task.is_relay_active());
 }
 
 } // namespace beerocks

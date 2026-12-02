@@ -45,10 +45,8 @@ bool nl80211_socket::connect()
         if (rc < 0) {
             LOG(ERROR) << "Failed to set buffer size! Error: " << rc;
         }
-    }
 
-    // Resolve the generic nl80211 family id
-    if (result) {
+        // Resolve the generic nl80211 family id
         const char *family_name = "nl80211";
 
         m_family_id = genl_ctrl_resolve(m_nl_socket.get(), family_name);
