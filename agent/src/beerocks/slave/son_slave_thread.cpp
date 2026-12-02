@@ -6827,34 +6827,38 @@ void slave_thread::fill_channel_list_to_agent_db(
                     bw_vec.begin());
     }
 
-    // Summarize all channels in one concise DEBUG log
+    // Summarize channels grouped by their supported bandwidths, one DEBUG log line per group
     {
-        std::ostringstream oss;
-        oss << "[";
-        bool first_chan = true;
+        // Key: supported bandwidths string, value: channels supporting exactly these bandwidths
+        std::map<std::string, std::vector<int>> bw_to_channels;
         for (const auto &entry : radio->channels_list) {
-            int ch              = entry.first;
             const auto &bw_list = entry.second.supported_bw_list;
             if (bw_list.empty())
                 continue;
 
-            if (!first_chan)
-                oss << ",";
-            first_chan = false;
-
-            oss << ch << "(";
+            std::ostringstream bw_oss;
             for (size_t i = 0; i < bw_list.size(); ++i) {
-                if (i)
-                    oss << ",";
-                oss << beerocks::utils::convert_bandwidth_to_string(
-                    beerocks::eWiFiBandwidth(bw_list[i].bandwidth));
+                bw_oss << (i ? "," : "")
+                       << beerocks::utils::convert_bandwidth_to_string(
+                              beerocks::eWiFiBandwidth(bw_list[i].bandwidth));
             }
-            oss << ")";
+            bw_to_channels[bw_oss.str()].push_back(entry.first);
         }
-        oss << "]";
 
-        //[36(20MHz,40MHz,80MHz,160MHz),40(20MHz,40MHz,80MHz,160MHz),…]
-        LOG(DEBUG) << "fronthaul_iface=" << fronthaul_iface << " channels_summary=" << oss.str();
+        LOG(DEBUG) << "fronthaul_iface=" << fronthaul_iface << " channels_summary:";
+        for (auto &group : bw_to_channels) {
+            auto &channels = group.second;
+            std::sort(channels.begin(), channels.end());
+
+            // bw=(20MHz,40MHz,80MHz,160MHz) channels=[36,40,44,48]
+            std::ostringstream oss;
+            oss << "bw=(" << group.first << ") channels=[";
+            for (size_t i = 0; i < channels.size(); ++i) {
+                oss << (i ? "," : "") << channels[i];
+            }
+            oss << "]";
+            LOG(DEBUG) << oss.str();
+        }
     }
 }
 
