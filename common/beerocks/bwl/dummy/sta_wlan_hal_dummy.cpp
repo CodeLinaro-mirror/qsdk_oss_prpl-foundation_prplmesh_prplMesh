@@ -109,8 +109,6 @@ bool sta_wlan_hal_dummy::update_status()
     return true;
 }
 
-bool sta_wlan_hal_dummy::clear_non_associated_devices() { return true; }
-
 bool sta_wlan_hal_dummy::update_mld_mode(uint8_t mld_mode) { return true; }
 
 bool sta_wlan_hal_dummy::update_mld_unit(int8_t mld_unit) { return true; }

@@ -4586,20 +4586,30 @@ void BackhaulManager::handle_dev_reset_default(
     }
 
     // Clear persistent radio state.
+    // The state is cleared in the platform directly, as there is no STA HAL on a wired backhaul.
+    // Existing STA HALs are discarded when the backhaul restarts after the reset, so the STA HALs
+    // created afterwards start from the cleared state.
     for (auto &radio_info : m_radios_info) {
-        if (!radio_info->sta_wlan_hal) {
-            continue;
+        if (!radio_info->sta_iface.empty()) {
+            LOG(INFO) << "Setting Invalid MLDUnit for EndPoint on Radio "
+                      << radio_info->hostap_iface;
+            if (!bpl::bpl_cfg_set_bsta_mld_unit(radio_info->sta_iface, DISABLED_MLDUNIT)) {
+                LOG(ERROR) << "Failed to reset the MLDUnit of " << radio_info->sta_iface;
+            }
+
+            // Clear the persistent profiles (e.g. credentials received during WPS)
+            if (!bpl::bpl_cfg_clear_bsta_profiles(radio_info->sta_iface)) {
+                LOG(ERROR) << "Failed to clear persistent profiles for " << radio_info->sta_iface;
+            }
         }
 
-        LOG(INFO) << "Setting Invalid MLDUnit for EndPoint on Radio " << radio_info->hostap_iface;
-        radio_info->sta_wlan_hal->update_mld_unit(DISABLED_MLDUNIT);
-
-        if (!radio_info->sta_wlan_hal->clear_persistent_profiles()) {
-            LOG(ERROR) << "Failed to clear persistent profiles for " << radio_info->hostap_iface;
+        if (!radio_info->hostap_iface.empty()) {
+            LOG(TRACE) << "Clearing non associated devices for radio " << radio_info->hostap_iface;
+            if (!bpl::bpl_cfg_clear_non_associated_devices(radio_info->hostap_iface)) {
+                LOG(ERROR) << "Failed to clear non associated devices for "
+                           << radio_info->hostap_iface;
+            }
         }
-
-        LOG(TRACE) << "Clearing non associated devices for radio " << radio_info->hostap_iface;
-        radio_info->sta_wlan_hal->clear_non_associated_devices();
     }
 
     std::string bridge, eth_iface;

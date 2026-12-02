@@ -971,6 +971,41 @@ bool bpl_cfg_get_mld_info_config(const std::string &ssid, int8_t mld_id,
                                  son::wireless_utils::sMldInfoConf &mld_info_config);
 
 /**
+ * @brief Set the MLD unit of a backhaul STA (endpoint) interface.
+ *
+ * Writes the platform configuration directly, so it can be used when no STA HAL exists for the
+ * interface (e.g. on wired backhaul).
+ *
+ * @param [in] sta_iface Name of the backhaul STA interface.
+ * @param [in] mld_unit MLD unit to set, or beerocks::DISABLED_MLDUNIT to disable bSTA MLD.
+ * @return true on success or if not supported by the platform, false otherwise.
+ */
+bool bpl_cfg_set_bsta_mld_unit(const std::string &sta_iface, int8_t mld_unit);
+
+/**
+ * @brief Clear the persistent profiles of a backhaul STA (endpoint) interface.
+ *
+ * Clears the endpoint's profile reference and removes all its profiles (e.g. credentials
+ * received during WPS) from the platform configuration directly, so it can be used when no STA
+ * HAL exists for the interface (e.g. on wired backhaul).
+ *
+ * @param [in] sta_iface Name of the backhaul STA interface.
+ * @return true on success or if not supported by the platform, false otherwise.
+ */
+bool bpl_cfg_clear_bsta_profiles(const std::string &sta_iface);
+
+/**
+ * @brief Clear the non-associated devices monitored on a radio.
+ *
+ * Clears them in the platform directly, so it can be used when no STA HAL exists for the radio
+ * (e.g. on wired backhaul).
+ *
+ * @param [in] radio_iface Name of the radio interface.
+ * @return true on success or if not supported by the platform, false otherwise.
+ */
+bool bpl_cfg_clear_non_associated_devices(const std::string &radio_iface);
+
+/**
  * @brief Fill MLD configuration with default values 
  *
  * @param [in] ssid SSID of an access point 

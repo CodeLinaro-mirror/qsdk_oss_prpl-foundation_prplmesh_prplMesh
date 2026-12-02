@@ -10,6 +10,7 @@
 #define _BPL_CFG_SERVICE_HELPER_H_
 
 #include <string>
+#include <vector>
 
 #include <mapf/common/logger.h>
 
@@ -54,6 +55,37 @@ get_object_multi_via_common_socket(const std::string &object_path)
     return client ? client->get_object_multi<wbapi::AmbiorixVariantMapSmartPtr>(
                         normalize_path(object_path))
                   : wbapi::AmbiorixVariantMapSmartPtr{};
+}
+
+inline bool update_object_via_common_socket(const std::string &object_path,
+                                            wbapi::AmbiorixVariant &object_data)
+{
+    auto *client = BplConfigService::instance().common_client();
+    LOG_IF(!client, ERROR) << "BPL common Ambiorix client is not initialized";
+    return client && client->update_object(normalize_path(object_path), object_data);
+}
+
+inline bool call_via_common_socket(const std::string &object_path, const char *method,
+                                   wbapi::AmbiorixVariant &args, wbapi::AmbiorixVariant &result)
+{
+    auto *client = BplConfigService::instance().common_client();
+    LOG_IF(!client, ERROR) << "BPL common Ambiorix client is not initialized";
+    return client && client->call(normalize_path(object_path), method, args, result);
+}
+
+inline bool remove_instance_via_common_socket(const std::string &object_path, int instance_id)
+{
+    auto *client = BplConfigService::instance().common_client();
+    LOG_IF(!client, ERROR) << "BPL common Ambiorix client is not initialized";
+    return client && client->remove_instance(normalize_path(object_path), instance_id);
+}
+
+inline bool resolve_path_multi_via_common_socket(const std::string &search_path,
+                                                 std::vector<std::string> &absolute_path_list)
+{
+    auto *client = BplConfigService::instance().common_client();
+    LOG_IF(!client, ERROR) << "BPL common Ambiorix client is not initialized";
+    return client && client->resolve_path_multi(normalize_path(search_path), absolute_path_list);
 }
 
 inline bool resolve_path_via_common_socket(const std::string &search_path,

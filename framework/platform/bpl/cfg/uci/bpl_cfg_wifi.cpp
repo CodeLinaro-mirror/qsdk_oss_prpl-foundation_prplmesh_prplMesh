@@ -373,6 +373,25 @@ bool bpl_cfg_get_mld_info_config(const std::string &ssid, int8_t mld_id,
     return false;
 }
 
+bool bpl_cfg_set_bsta_mld_unit(const std::string &sta_iface, int8_t mld_unit)
+{
+    LOG(DEBUG) << "bpl_cfg_set_bsta_mld_unit is not supported, nothing to do for " << sta_iface;
+    return true;
+}
+
+bool bpl_cfg_clear_bsta_profiles(const std::string &sta_iface)
+{
+    LOG(DEBUG) << "bpl_cfg_clear_bsta_profiles is not supported, nothing to do for " << sta_iface;
+    return true;
+}
+
+bool bpl_cfg_clear_non_associated_devices(const std::string &radio_iface)
+{
+    LOG(DEBUG) << "bpl_cfg_clear_non_associated_devices is not supported, nothing to do for "
+               << radio_iface;
+    return true;
+}
+
 bool bpl_cfg_get_mandatory_interfaces(std::string &mandatory_interfaces)
 {
     mandatory_interfaces.clear();

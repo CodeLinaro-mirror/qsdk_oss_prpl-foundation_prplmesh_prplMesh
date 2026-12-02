@@ -74,15 +74,6 @@ public:
 
     virtual bool disconnect() = 0;
 
-    /**
-     * @brief Clear station profiles stored persistently by the platform.
-     *
-     * Backends without persistent platform profiles have nothing to clear.
-     *
-     * @return true when all profiles were cleared, otherwise false.
-     */
-    virtual bool clear_persistent_profiles() { return true; }
-
     virtual bool roam(const sMacAddr &bssid, ChannelFreqPair channel) = 0;
 
     virtual bool get_4addr_mode()             = 0;
@@ -99,7 +90,6 @@ public:
 
     virtual std::string get_ssid()                 = 0;
     virtual std::string get_bssid()                = 0;
-    virtual bool clear_non_associated_devices()    = 0;
     virtual bool update_mld_mode(uint8_t mld_mode) = 0;
     virtual bool update_mld_unit(int8_t mld_unit)  = 0;
 

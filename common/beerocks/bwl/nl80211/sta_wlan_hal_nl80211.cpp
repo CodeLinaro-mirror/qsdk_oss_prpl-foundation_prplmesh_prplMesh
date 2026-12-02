@@ -533,8 +533,6 @@ void sta_wlan_hal_nl80211::update_status(const ConnectionStatus &connection_stat
                << ", active_ssid= " << m_active_ssid;
 }
 
-bool sta_wlan_hal_nl80211::clear_non_associated_devices() { return true; }
-
 bool sta_wlan_hal_nl80211::update_mld_mode(uint8_t mld_mode)
 {
     LOG(TRACE) << __func__ << " - NOT IMPLEMENTED";

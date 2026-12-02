@@ -442,6 +442,103 @@ bool bpl_cfg_get_mld_info_config(const std::string &ssid, int8_t mld_id,
     return true;
 }
 
+bool bpl_cfg_set_bsta_mld_unit(const std::string &sta_iface, int8_t mld_unit)
+{
+    std::string ep_path;
+    if (!resolve_path_via_common_socket(wbapi_utils::search_path_ep_by_iface(sta_iface), ep_path) ||
+        ep_path.empty()) {
+        return false;
+    }
+
+    // The MLDUnit is a parameter of the SSID the endpoint refers to
+    std::string ssid_ref, ssid_path;
+    if (!read_param_via_common_socket(ep_path, "SSIDReference", ssid_ref) || ssid_ref.empty()) {
+        LOG(ERROR) << "Failed to read SSIDReference of " << ep_path;
+        return false;
+    }
+    if (!resolve_path_via_common_socket(ssid_ref + ".", ssid_path) || ssid_path.empty()) {
+        return false;
+    }
+
+    AmbiorixVariant params(AMXC_VAR_ID_HTABLE);
+    if (!params.add_child("MLDUnit", mld_unit) ||
+        !update_object_via_common_socket(ssid_path, params)) {
+        LOG(ERROR) << "Failed to set MLDUnit=" << static_cast<int>(mld_unit) << " on " << ssid_path;
+        return false;
+    }
+
+    LOG(INFO) << "Set MLDUnit=" << static_cast<int>(mld_unit) << " on " << ssid_path
+              << " (endpoint " << sta_iface << ")";
+    return true;
+}
+
+bool bpl_cfg_clear_bsta_profiles(const std::string &sta_iface)
+{
+    std::string ep_path;
+    if (!resolve_path_via_common_socket(wbapi_utils::search_path_ep_by_iface(sta_iface), ep_path) ||
+        ep_path.empty()) {
+        return false;
+    }
+
+    bool success = true;
+
+    // Clear the reference first, so the endpoint never refers to a removed profile.
+    // On failure, still remove the profiles, as they hold the credentials to clear.
+    AmbiorixVariant params(AMXC_VAR_ID_HTABLE);
+    if (!params.add_child("ProfileReference", std::string()) ||
+        !update_object_via_common_socket(ep_path, params)) {
+        LOG(ERROR) << "Failed to clear ProfileReference of " << ep_path;
+        success = false;
+    }
+
+    // Fails when the endpoint has no profiles, in which case the list stays empty
+    std::vector<std::string> profile_paths;
+    resolve_path_multi_via_common_socket(ep_path + "Profile.*", profile_paths);
+
+    size_t removed = 0;
+    for (const auto &profile_path : profile_paths) {
+        const auto profile_id = wbapi_utils::get_object_id(profile_path);
+        if (profile_id <= 0) {
+            LOG(ERROR) << "Failed to get profile id from " << profile_path;
+            success = false;
+            continue;
+        }
+
+        LOG(DEBUG) << "Removing persistent profile " << profile_path;
+        if (!remove_instance_via_common_socket(ep_path + "Profile.", profile_id)) {
+            LOG(ERROR) << "Failed to remove profile " << profile_path;
+            success = false;
+            continue;
+        }
+        removed++;
+    }
+
+    LOG(INFO) << "Removed " << removed << " of " << profile_paths.size()
+              << " profile(s) of endpoint " << sta_iface
+              << (success ? "" : ", not all profile state could be cleared");
+    return success;
+}
+
+bool bpl_cfg_clear_non_associated_devices(const std::string &radio_iface)
+{
+    std::string radio_path;
+    if (!resolve_path_via_common_socket(wbapi_utils::search_path_radio_by_iface(radio_iface),
+                                        radio_path) ||
+        radio_path.empty()) {
+        return false;
+    }
+
+    const std::string nasta_monitor_path = radio_path + "NaStaMonitor";
+    AmbiorixVariant args(AMXC_VAR_ID_HTABLE);
+    AmbiorixVariant result;
+    if (!call_via_common_socket(nasta_monitor_path, "clearNonAssociatedDevices", args, result)) {
+        LOG(ERROR) << "Failed to call clearNonAssociatedDevices on " << nasta_monitor_path;
+        return false;
+    }
+
+    return true;
+}
+
 int cfg_get_sta_iface(const std::string &iface, std::string &sta_iface)
 {
     // Get the current radio reference for the given iface
