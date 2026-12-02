@@ -513,6 +513,10 @@ void ApAutoConfigurationTask::handle_event(uint8_t event_enum_value, const void 
         db->statuses.controller_connected           = false;
         db->statuses.first_m2_received              = false;
 
+        // A new controller discovery starts a new onboarding round, which needs its own
+        // Early AP Capability Report before the first M1.
+        db->controller_info.early_ap_capability_report_sent = false;
+
         // Reset the discovery statuses.
         for (auto &discovery_status : m_discovery_status) {
             discovery_status.second = {};
@@ -1772,6 +1776,14 @@ void ApAutoConfigurationTask::handle_ap_autoconfiguration_wsc_renew(
     if (!tlvSupportedFreqBand) {
         LOG(ERROR) << "tlvSupportedFreqBand missing - ignoring autoconfig renew message";
         return;
+    }
+
+    // A Renew starts a new onboarding round without a new AP-Autoconfiguration Response, so
+    // send the Early AP Capability Report here, once, before the radios send their M1.
+    if (db->controller_info.early_ap_capability) {
+        LOG(DEBUG) << "Sending early AP capability report before Renew M1";
+        db->controller_info.early_ap_capability_report_sent = true;
+        m_btl_ctx.send_event(slave_thread::eEvent::CONTROLLER_EARLY_AP_CAPABILITY);
     }
 
     for (const auto radio : db->get_radios_list()) {
