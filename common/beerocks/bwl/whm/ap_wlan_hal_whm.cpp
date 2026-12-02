@@ -34,6 +34,8 @@ namespace whm {
 
 // Status & Reason codes used in Failed Connection message
 constexpr char CODE_OK[]                     = "0";
+// Maximum length of the RSN Diagnostic Report frame body (EasyMesh R6.1, Table 129)
+constexpr size_t RSN_DIAG_FRAME_BODY_MAX_LEN = 2304;
 constexpr char CODE_UNSPECIFIED[]            = "1";
 constexpr char CODE_INSUFFICIENT_BANDWIDTH[] = "33";
 //////////////////////////////////////////////////////////////////////////////
@@ -64,6 +66,8 @@ static ap_wlan_hal::Event wpaCtrl_to_bwl_event(const std::string &opcode)
         return ap_wlan_hal::Event::AP_Sta_Possible_Psk_Mismatch;
     } else if (opcode == "ACL-DENY") {
         return ap_wlan_hal::Event::ACL_DENY;
+    } else if (opcode == "CTRL-EVENT-CONNECTION-FAIL") {
+        return ap_wlan_hal::Event::STA_Connection_Fail;
     }
 
     return ap_wlan_hal::Event::Invalid;
@@ -2164,6 +2168,7 @@ bool ap_wlan_hal_whm::process_wpa_ctrl_event(const beerocks::wbapi::AmbiorixVari
             object = "WiFi.AccessPoint.vap5g0priv.",
             path = "WiFi.AccessPoint.1."
         */
+    case Event::STA_Connection_Fail:
     case Event::ACL_DENY: {
         // eventData = "<3>ACL-DENY AA:BB:CC:DD:EE:FF"
         auto vap_id    = get_vap_id_with_bss(interface);
@@ -2181,11 +2186,16 @@ bool ap_wlan_hal_whm::process_wpa_ctrl_event(const beerocks::wbapi::AmbiorixVari
         memset(msg_buff.get(), 0, sizeof(sStaConnectionFail));
 
         // STA Mac Address
-        msg->sta_mac = tlvf::mac_from_string(parsed_obj[bwl::EVENT_KEYLESS_PARAM_MAC]);
+        // CTRL-EVENT-CONNECTION-FAIL carries the STA address in the "addr" key
+        const auto &sta_addr = parsed_obj["addr"];
+        msg->sta_mac         = tlvf::mac_from_string(
+            sta_addr.empty() ? parsed_obj[bwl::EVENT_KEYLESS_PARAM_MAC] : sta_addr);
         LOG(DEBUG) << "STA connection failure: offending Sta MAC: " << msg->sta_mac;
 
         // BSSID
-        msg->bssid = tlvf::mac_from_string(m_radio_info.available_vaps[vap_id].mac);
+        const auto &bssid_str = parsed_obj["bssid"];
+        msg->bssid            = tlvf::mac_from_string(
+            bssid_str.empty() ? m_radio_info.available_vaps[vap_id].mac : bssid_str);
         LOG(DEBUG) << "STA connection failure: interface BSSID: " << msg->bssid;
 
         std::string status_str;
@@ -2197,8 +2207,12 @@ bool ap_wlan_hal_whm::process_wpa_ctrl_event(const beerocks::wbapi::AmbiorixVari
             status_str = CODE_INSUFFICIENT_BANDWIDTH;
             reason_str = CODE_OK;
         } else {
-            status_str = parsed_obj["status"];
-            reason_str = parsed_obj["reason"];
+            // CTRL-EVENT-CONNECTION-FAIL uses status_code/reason_code,
+            // the other events use status/reason
+            status_str = event == Event::STA_Connection_Fail ? parsed_obj["status_code"]
+                                                             : parsed_obj["status"];
+            reason_str = event == Event::STA_Connection_Fail ? parsed_obj["reason_code"]
+                                                             : parsed_obj["reason"];
             if (status_str.empty()) {
                 status_str = reason_str.empty() ? CODE_UNSPECIFIED : CODE_OK;
             }
@@ -2210,6 +2224,39 @@ bool ap_wlan_hal_whm::process_wpa_ctrl_event(const beerocks::wbapi::AmbiorixVari
         msg->status = beerocks::string_utils::stoi(status_str);
         msg->reason = beerocks::string_utils::stoi(reason_str);
         LOG(DEBUG) << "STA connection failure: status=" << msg->status << " reason=" << msg->reason;
+
+        if (event == Event::STA_Connection_Fail) {
+            // frame_type is Authentication_frame or Association_frame
+            const auto &frame_type = parsed_obj["frame_type"];
+            if (frame_type.find("Authentication") != std::string::npos) {
+                msg->rsn_error = eRsnError::AUTH_FAILURE;
+            } else if (frame_type.find("Association") != std::string::npos) {
+                msg->rsn_error = eRsnError::ASSOC_FAILURE;
+            }
+
+            // The RSN Diagnostic Report is only applicable to RSNA BSSes
+            std::string mode_enabled;
+            auto vap_ext_it = vap_id >= 0
+                                  ? m_vapsExtInfo.find(m_radio_info.available_vaps[vap_id].bss)
+                                  : m_vapsExtInfo.end();
+            if (vap_ext_it != m_vapsExtInfo.end() &&
+                m_ambiorix_cl.get_param(mode_enabled, vap_ext_it->second.path + "Security.",
+                                        "ModeEnabled")) {
+                msg->bss_uses_rsna = mode_enabled.find("WPA2") != std::string::npos ||
+                                     mode_enabled.find("WPA3") != std::string::npos ||
+                                     mode_enabled.find("SAE") != std::string::npos;
+            }
+
+            const auto &frame_body_hex = parsed_obj["frame_body"];
+            if (msg->bss_uses_rsna && !frame_body_hex.empty()) {
+                msg->frame_body =
+                    beerocks::string_utils::hex_to_bytes<std::vector<uint8_t>>(frame_body_hex);
+                if (msg->frame_body.size() > RSN_DIAG_FRAME_BODY_MAX_LEN) {
+                    LOG(WARNING) << "STA connection failure: frame_body too long, dropping it";
+                    msg->frame_body.clear();
+                }
+            }
+        }
 
         // Add the message to the queue
         event_queue_push(event, msg_buff);

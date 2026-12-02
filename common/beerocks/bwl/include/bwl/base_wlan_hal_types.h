@@ -541,6 +541,17 @@ struct sMGMT_FRAME_NOTIFICATION {
 };
 
 /**
+ * @brief Phase of a client connection failure, for the RSN Diagnostic Report TLV.
+ *
+ * Only failures that can be attributed to a specific frame exchange are classified.
+ */
+enum class eRsnError : uint8_t {
+    NONE          = 0, /**< Not classified, no RSN Diagnostic Report is sent */
+    AUTH_FAILURE  = 1, /**< Failure in the Authentication frame exchange */
+    ASSOC_FAILURE = 2, /**< Failure in the (Re)Association frame exchange */
+};
+
+/**
  * @brief station connection failure related parameters.
  * 
  * This structure contains the parameters of the station connection failure
@@ -551,6 +562,9 @@ struct sStaConnectionFail {
     sMacAddr sta_mac; /**< The MAC address of the station */
     uint16_t status;  /**< Status code */
     uint16_t reason;  /**< Reason code */
+    eRsnError rsn_error = eRsnError::NONE; /**< Failed frame exchange */
+    bool bss_uses_rsna  = false;           /**< True if the BSS is an RSNA BSS */
+    std::vector<uint8_t> frame_body; /**< Frame body of the failed frame, if available */
 };
 
 /**

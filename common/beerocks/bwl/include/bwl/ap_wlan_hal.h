@@ -46,6 +46,7 @@ public:
         WPS_Event_Cancel,
         AP_Sta_Possible_Psk_Mismatch,
         ACL_DENY,
+        STA_Connection_Fail,
 
         STA_Connected,
         STA_WDS_Iface_Ready,

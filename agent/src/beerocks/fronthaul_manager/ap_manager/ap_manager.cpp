@@ -38,6 +38,7 @@
 #include <tlvf/wfa_map/tlvProfile2StatusCode.h>
 #include <tlvf/wfa_map/tlvQoSManagementDescriptor.h>
 #include <tlvf/wfa_map/tlvQoSManagementPolicy.h>
+#include <tlvf/wfa_map/tlvRsnDiagnosticReport.h>
 #include <tlvf/wfa_map/tlvStaMacAddressType.h>
 #include <tlvf/wfa_map/tlvTriggerChannelSwitchAnnouncement.h>
 #include <tlvf/wfa_map/tlvTunnelledData.h>
@@ -3762,6 +3763,7 @@ bool ApManager::hal_event_handler(bwl::base_wlan_hal::hal_event_ptr_t event_ptr)
     case Event::WPA_Event_SAE_Unknown_Password_Identifier:
     case Event::WPS_Event_Cancel:
     case Event::AP_Sta_Possible_Psk_Mismatch:
+    case Event::STA_Connection_Fail:
     case Event::ACL_DENY: {
         LOG(DEBUG) << "STA Connection failure";
         auto sta_conn_fail = static_cast<bwl::sStaConnectionFail *>(data);
@@ -3802,6 +3804,27 @@ bool ApManager::hal_event_handler(bwl::base_wlan_hal::hal_event_ptr_t event_ptr)
         }
         profile2_reason_code_tlv->reason_code() =
             static_cast<wfa_map::tlvProfile2ReasonCode::eReasonCode>(sta_conn_fail->reason);
+
+        // EasyMesh R6.1, section 17.2.106: the RSN Diagnostic Report TLV is only sent for
+        // RSNA BSSes, and only if the radio supports RSN Overriding.
+        if (sta_conn_fail->bss_uses_rsna && sta_conn_fail->rsn_error != bwl::eRsnError::NONE &&
+            ap_wlan_hal->get_radio_info().rsn_override_support) {
+            auto rsn_diag_tlv = cmdu_tx.addClass<wfa_map::tlvRsnDiagnosticReport>();
+            if (!rsn_diag_tlv) {
+                LOG(ERROR) << "addClass wfa_map::tlvRsnDiagnosticReport!";
+                return false;
+            }
+            rsn_diag_tlv->rsn_error() =
+                sta_conn_fail->rsn_error == bwl::eRsnError::AUTH_FAILURE
+                    ? wfa_map::eRsnErrorPhase::AUTHENTICATION_FRAME
+                    : wfa_map::eRsnErrorPhase::ASSOCIATION_FRAME;
+            if (!sta_conn_fail->frame_body.empty() &&
+                !rsn_diag_tlv->set_frame_body(sta_conn_fail->frame_body.data(),
+                                              sta_conn_fail->frame_body.size())) {
+                LOG(ERROR) << "Failed to set the RSN Diagnostic Report frame body";
+                return false;
+            }
+        }
         // Send the mismatched message
         send_cmdu(cmdu_tx);
     } break;
