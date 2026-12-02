@@ -1056,46 +1056,34 @@ bool TopologyTask::add_supported_service_tlv()
     bool is_local_prpl_controller =
         db->device_conf.local_controller && !db->device_conf.local_non_prplmesh_controller;
 
-    // only for prplMesh Controller with local agent
-    size_t number_of_supported_services = 2;
+    using eSupportedService = wfa_map::tlvSupportedService::eSupportedService;
+    std::vector<eSupportedService> services;
     if (is_local_prpl_controller) {
-        number_of_supported_services += 2;
+        services.push_back(eSupportedService::MULTI_AP_CONTROLLER);
+    }
+    services.push_back(eSupportedService::MULTI_AP_AGENT);
+
+    // The EM_AP_* values are reserved in the spec, do not advertise in cert
+    // They fails the WFA testbed devices, i.e. Mediatek Agent fails to parse
+    if (!db->device_conf.certification_mode) {
+        if (is_local_prpl_controller) {
+            services.push_back(eSupportedService::EM_AP_CONTROLLER);
+        }
+        services.push_back(eSupportedService::EM_AP_AGENT);
     }
 
-    if (!tlvSupportedService->alloc_supported_service_list(number_of_supported_services)) {
+    if (!tlvSupportedService->alloc_supported_service_list(services.size())) {
         LOG(ERROR) << "alloc_supported_service_list failed";
         return false;
     }
 
-    for (int i = 0; i < tlvSupportedService->supported_service_list_length(); i++) {
+    for (size_t i = 0; i < services.size(); i++) {
         auto supportedServiceTuple = tlvSupportedService->supported_service_list(i);
         if (!std::get<0>(supportedServiceTuple)) {
             LOG(ERROR) << "Invalid tlvSupportedService";
             return false;
         }
-        if (is_local_prpl_controller) {
-            if (i == 0) {
-                std::get<1>(supportedServiceTuple) =
-                    wfa_map::tlvSupportedService::eSupportedService::MULTI_AP_CONTROLLER;
-            } else if (i == 1) {
-                std::get<1>(supportedServiceTuple) =
-                    wfa_map::tlvSupportedService::eSupportedService::MULTI_AP_AGENT;
-            } else if (i == 2) {
-                std::get<1>(supportedServiceTuple) =
-                    wfa_map::tlvSupportedService::eSupportedService::EM_AP_CONTROLLER;
-            } else if (i == 3) {
-                std::get<1>(supportedServiceTuple) =
-                    wfa_map::tlvSupportedService::eSupportedService::EM_AP_AGENT;
-            }
-        } else {
-            if (i == 0) {
-                std::get<1>(supportedServiceTuple) =
-                    wfa_map::tlvSupportedService::eSupportedService::MULTI_AP_AGENT;
-            } else if (i == 1) {
-                std::get<1>(supportedServiceTuple) =
-                    wfa_map::tlvSupportedService::eSupportedService::EM_AP_AGENT;
-            }
-        }
+        std::get<1>(supportedServiceTuple) = services[i];
     }
 
     return true;
