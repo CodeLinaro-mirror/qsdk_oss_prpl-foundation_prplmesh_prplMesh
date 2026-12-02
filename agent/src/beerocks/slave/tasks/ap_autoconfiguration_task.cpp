@@ -1001,6 +1001,13 @@ bool ApAutoConfigurationTask::send_ap_autoconfiguration_search_message(
 bool ApAutoConfigurationTask::send_ap_autoconfiguration_wsc_m1_message(
     const std::string &radio_iface)
 {
+    auto db    = AgentDB::get();
+    // Send Early AP Capability
+    if (db->controller_info.early_ap_capability) {
+        LOG(INFO) << "Sending EARLY_AP_CAPABILITY Before M1 for " << radio_iface;
+        m_btl_ctx.send_event(slave_thread::eEvent::CONTROLLER_EARLY_AP_CAPABILITY);
+    }
+
     LOG(DEBUG) << "Sending AP_AUTOCONFIGURATION_WSC_MESSAGE with M1 " << radio_iface;
     if (!m_cmdu_tx.create(0, ieee1905_1::eMessageType::AP_AUTOCONFIGURATION_WSC_MESSAGE)) {
         LOG(ERROR) << "Failed creating AP_AUTOCONFIGURATION_WSC_MESSAGE";
@@ -1013,7 +1020,6 @@ bool ApAutoConfigurationTask::send_ap_autoconfiguration_wsc_m1_message(
 
     bool prplmesh_controller;
     {
-        auto db    = AgentDB::get();
         auto radio = db->radio(radio_iface);
         if (!radio) {
             return false;
@@ -1489,13 +1495,6 @@ void ApAutoConfigurationTask::handle_ap_autoconfiguration_response(
     LOG(DEBUG) << "controller_discovered on " << band_name
                << " band, controller bridge_mac=" << src_mac
                << ", prplmesh_controller=" << prplmesh_controller;
-
-    // Send Early AP Capability
-    if (db->controller_info.early_ap_capability &&
-        !db->controller_info.early_ap_capability_report_sent) {
-        db->controller_info.early_ap_capability_report_sent = true;
-        m_btl_ctx.send_event(slave_thread::eEvent::CONTROLLER_EARLY_AP_CAPABILITY);
-    }
 
     // Update the AP Manager with the Multi-AP Controller Profile
     m_btl_ctx.m_radio_managers.do_on_each_radio_manager(
