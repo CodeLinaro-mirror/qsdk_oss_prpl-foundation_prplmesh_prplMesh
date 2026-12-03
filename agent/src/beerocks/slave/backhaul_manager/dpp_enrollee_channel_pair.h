@@ -242,7 +242,7 @@ struct sChirpPick {
 sChirpPick chirp_iteration_pick(sChirpIteration &iteration, const std::vector<std::string> &ifaces,
                                 const std::string &preferred,
                                 std::chrono::steady_clock::time_point now,
-                                std::chrono::seconds pause);
+                                std::chrono::milliseconds pause);
 
 /** Records the end of a pass on iface (stop, watchdog, failure, exchange end). */
 void chirp_iteration_pass_end(sChirpIteration &iteration, const std::string &iface,
@@ -270,9 +270,33 @@ const char *to_string(eChirpPassEnd end);
  * iteration the next band starts after band_switch. The full pause follows the last band of an
  * iteration (EC 6.2.3: pause once all channels are exhausted) and a failed or timed out exchange.
  */
-std::chrono::seconds chirp_gap_after_pass(eChirpPassEnd end, bool iteration_complete,
-                                          std::chrono::seconds band_switch,
-                                          std::chrono::seconds pause);
+std::chrono::milliseconds chirp_gap_after_pass(eChirpPassEnd end, bool iteration_complete,
+                                               std::chrono::milliseconds band_switch,
+                                               std::chrono::milliseconds pause);
+
+/** Scan lead per bSTA name, see chirp_scan_lead_update(). */
+using ChirpScanLeads = std::map<std::string, std::chrono::milliseconds>;
+
+/**
+ * Records the first chirp of a pass on iface, first_chirp after the pass start, and returns the
+ * new scan lead of iface. pWHM starts one chirp iteration per call, so wpa_supplicant scans
+ * before the first chirp of every pass. The lead is first_chirp - margin, clamped to
+ * [0, max_lead]; a new sample only lowers it, so the lead follows the shortest scan seen.
+ */
+std::chrono::milliseconds chirp_scan_lead_update(ChirpScanLeads &leads, const std::string &iface,
+                                                 std::chrono::milliseconds first_chirp,
+                                                 std::chrono::milliseconds margin,
+                                                 std::chrono::milliseconds max_lead);
+
+/**
+ * EC 6.2.3 pause before the next iteration on ifaces, less the smallest scan lead of ifaces:
+ * the supplicant scan of the next pass runs inside the pause and its first chirp still comes
+ * at least pause after the last pass end. A bSTA without a lead counts as 0, an empty ifaces
+ * gives the full pause; never below 0.
+ */
+std::chrono::milliseconds chirp_effective_pause(const ChirpScanLeads &leads,
+                                                const std::vector<std::string> &ifaces,
+                                                std::chrono::seconds pause);
 
 /**
  * bSTA whose supplicant chirp the Agent owns, "" when none. A running pass owns the chirp on its

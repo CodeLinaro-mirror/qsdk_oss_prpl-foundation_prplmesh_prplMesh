@@ -199,7 +199,7 @@ std::vector<size_t> chirp_band_order(const std::vector<eFreqType> &bands, eFreqT
 sChirpPick chirp_iteration_pick(sChirpIteration &iteration, const std::vector<std::string> &ifaces,
                                 const std::string &preferred,
                                 std::chrono::steady_clock::time_point now,
-                                std::chrono::seconds pause)
+                                std::chrono::milliseconds pause)
 {
     sChirpPick pick;
     if (!iteration.passed.empty() && now >= iteration.last_pass_end + pause) {
@@ -280,12 +280,39 @@ const char *to_string(eChirpPassEnd end)
     return "unknown";
 }
 
-std::chrono::seconds chirp_gap_after_pass(eChirpPassEnd end, bool iteration_complete,
-                                          std::chrono::seconds band_switch,
-                                          std::chrono::seconds pause)
+std::chrono::milliseconds chirp_gap_after_pass(eChirpPassEnd end, bool iteration_complete,
+                                               std::chrono::milliseconds band_switch,
+                                               std::chrono::milliseconds pause)
 {
     const bool clean_end = end == eChirpPassEnd::COMPLETED || end == eChirpPassEnd::WATCHDOG;
     return (clean_end && !iteration_complete) ? band_switch : pause;
+}
+
+std::chrono::milliseconds chirp_scan_lead_update(ChirpScanLeads &leads, const std::string &iface,
+                                                 std::chrono::milliseconds first_chirp,
+                                                 std::chrono::milliseconds margin,
+                                                 std::chrono::milliseconds max_lead)
+{
+    auto lead = std::min(std::max(first_chirp - margin, std::chrono::milliseconds(0)), max_lead);
+    const auto it = leads.find(iface);
+    if (it != leads.end()) {
+        lead = std::min(lead, it->second);
+    }
+    leads[iface] = lead;
+    return lead;
+}
+
+std::chrono::milliseconds chirp_effective_pause(const ChirpScanLeads &leads,
+                                                const std::vector<std::string> &ifaces,
+                                                std::chrono::seconds pause)
+{
+    auto lead = std::chrono::milliseconds(0);
+    for (size_t i = 0; i < ifaces.size(); ++i) {
+        const auto it  = leads.find(ifaces[i]);
+        const auto own = it == leads.end() ? std::chrono::milliseconds(0) : it->second;
+        lead           = i == 0 ? own : std::min(lead, own);
+    }
+    return std::max(std::chrono::milliseconds(pause) - lead, std::chrono::milliseconds(0));
 }
 
 std::string owned_chirp_iface(bool in_pass, const std::string &pass_iface,

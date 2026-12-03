@@ -2033,9 +2033,10 @@ void BackhaulManager::run_dpp_auto_chirp()
     for (const auto index : active) {
         ifaces.push_back(cycle_ifaces[index]);
     }
-    const auto pick =
-        dpp_enrollee::chirp_iteration_pick(campaign.iteration, ifaces, campaign.retry_iface, now,
-                                           std::chrono::seconds(DPP_CHIRP_PAUSE_SECONDS));
+    // The pause ends early by the scan lead: the supplicant scan of the next pass runs inside
+    // it, its first chirp still comes a full pause after the last pass end.
+    const auto pick = dpp_enrollee::chirp_iteration_pick(
+        campaign.iteration, ifaces, campaign.retry_iface, now, dpp_chirp_pause(ifaces));
     if (!pick.ready) {
         campaign.deadline = pick.not_before;
         // Keep the WAIT_WPS hold of a pause inside a cycle up to the deferred start.
@@ -2072,6 +2073,12 @@ void BackhaulManager::run_dpp_auto_chirp()
     campaign.pass_start     = now;
     campaign.deadline       = now + std::chrono::seconds(DPP_CHIRP_PASS_WATCHDOG_SECONDS +
                                                    DPP_CHIRP_SECS_PER_URI_CHANNEL * uri_channels);
+    // A pass that opens an iteration keeps the EC 6.2.3 pause after the last pass end; its
+    // first chirp checks it, see handle_dpp_enrollee_event().
+    campaign.pause_from = campaign.iteration.passed.empty()
+                              ? campaign.iteration.last_pass_end
+                              : std::chrono::steady_clock::time_point{};
+    const auto lead     = campaign.scan_leads.find(iface);
     const std::string trigger =
         campaign.fallback_cycle
             ? "schedule fallback=" + std::to_string(campaign.fallback.failed + 1)
@@ -2080,7 +2087,8 @@ void BackhaulManager::run_dpp_auto_chirp()
               << " uri_channels=" << uri_channels
               << " chan=" << (chan_list.empty() ? "none" : chan_list)
               << " pass=" << campaign.passes + 1 << "/" << dpp_cycle_passes()
-              << " trigger=" << trigger;
+              << " trigger=" << trigger
+              << " lead_ms=" << (lead == campaign.scan_leads.end() ? 0 : lead->second.count());
 #endif // USE_PRPLMESH_WHM
 }
 
@@ -2208,6 +2216,13 @@ uint32_t BackhaulManager::dpp_cycle_bootstrap_id(const sDppChirpCandidate &candi
     return pick.id;
 }
 
+std::chrono::milliseconds
+BackhaulManager::dpp_chirp_pause(const std::vector<std::string> &ifaces) const
+{
+    return dpp_enrollee::chirp_effective_pause(m_dpp_chirp.scan_leads, ifaces,
+                                               std::chrono::seconds(DPP_CHIRP_PAUSE_SECONDS));
+}
+
 void BackhaulManager::end_dpp_chirp_pass(dpp_enrollee::eChirpPassEnd end,
                                          bool stop_supplicant_chirp)
 {
@@ -2245,7 +2260,7 @@ void BackhaulManager::end_dpp_chirp_pass(dpp_enrollee::eChirpPassEnd end,
             end,
             dpp_enrollee::chirp_iteration_exhausted(campaign.iteration, campaign.iteration_ifaces),
             std::chrono::seconds(DPP_CHIRP_BAND_SWITCH_SECONDS),
-            std::chrono::seconds(DPP_CHIRP_PAUSE_SECONDS));
+            dpp_chirp_pause(campaign.iteration_ifaces));
         if (answered) {
             campaign.retry_iface = std::move(ended_iface); // the next iteration starts on this band
         }
@@ -2356,6 +2371,31 @@ void BackhaulManager::handle_dpp_enrollee_event(const std::string &iface,
         if (campaign.state != eDppChirpState::PASS) {
             LOG(DEBUG) << "DPP auto-chirp chirp during the exchange iface=" << iface;
             break;
+        }
+        if (campaign.chirps == 0) {
+            // The supplicant scans before the first chirp of a pass: that delay sets the scan
+            // lead of the bSTA. A first chirp inside the EC 6.2.3 pause drops its lead.
+            const auto first_chirp =
+                std::chrono::duration_cast<std::chrono::milliseconds>(now - campaign.pass_start);
+            const auto lead = dpp_enrollee::chirp_scan_lead_update(
+                campaign.scan_leads, iface, first_chirp,
+                std::chrono::milliseconds(DPP_CHIRP_SCAN_LEAD_MARGIN_MS),
+                std::chrono::seconds(DPP_CHIRP_SCAN_LEAD_MAX_SECONDS));
+            if (campaign.pause_from != std::chrono::steady_clock::time_point{}) {
+                const auto gap = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    now - campaign.pause_from);
+                if (gap >= std::chrono::seconds(DPP_CHIRP_PAUSE_SECONDS)) {
+                    LOG(INFO) << "DPP auto-chirp pause check iface=" << iface
+                              << " gap_ms=" << gap.count() << " result=ok"
+                              << " first_chirp_ms=" << first_chirp.count()
+                              << " lead_ms=" << lead.count();
+                } else {
+                    campaign.scan_leads[iface] = std::chrono::milliseconds(0);
+                    LOG(WARNING) << "DPP auto-chirp pause check iface=" << iface
+                                 << " gap_ms=" << gap.count() << " result=short"
+                                 << " first_chirp_ms=" << first_chirp.count() << " lead_ms=0";
+                }
+            }
         }
         ++campaign.chirps;
         campaign.deadline = dpp_enrollee::extend_chirp_pass_deadline(

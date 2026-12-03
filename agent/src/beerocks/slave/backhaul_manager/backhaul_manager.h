@@ -343,6 +343,12 @@ private:
         std::string retry_iface;
         std::chrono::steady_clock::time_point deadline{};
         std::chrono::steady_clock::time_point pass_start{};
+        // Pass end the running pass must keep the EC 6.2.3 pause after, checked at its first
+        // chirp; {} for a pass after a band switch or the first pass (nothing to check).
+        std::chrono::steady_clock::time_point pause_from{};
+        // Per bSTA: how much before the pause end a pass may start (supplicant scan time before
+        // the first chirp, less a margin). Kept for the Agent lifetime, only lowered.
+        dpp_enrollee::ChirpScanLeads scan_leads;
         // End of the WAIT_WPS hold in PAUSE: set for the pause between two passes of a cycle,
         // cleared in WATCH.
         std::chrono::steady_clock::time_point hold_until{};
@@ -393,6 +399,8 @@ private:
     static const char *dpp_chirp_state_name(eDppChirpState state);
     /** Chirp-safe check of a chirp sent on freq (MHz) by sta_iface; unknown radio is unsafe. */
     bool dpp_chirp_freq_safe(const std::string &sta_iface, uint32_t freq);
+    /** EC 6.2.3 pause before the next iteration on ifaces, less their scan lead. */
+    std::chrono::milliseconds dpp_chirp_pause(const std::vector<std::string> &ifaces) const;
     // WATCH round counters for the round log; kept across RESTART.
     dpp_enrollee::sWatchRoundStats m_dpp_watch_stats;
     // Chirp-safe channels last logged per sta_iface; the log shows on target which channels
@@ -669,6 +677,10 @@ private:
     const int DPP_CHIRP_RECHECK_SECONDS       = 2;  // not eligible yet
     const int DPP_CHIRP_EP_SETTLE_SECONDS     = 20; // HAL attach -> first chirp
     const int DPP_CHIRP_HOLD_GRACE_SECONDS    = 12; // WAIT_WPS hold slack: RETRY + RECHECK
+    // A pass starts up to the scan lead of its bSTA before the pause ends: the supplicant scan
+    // delay before its first chirp, less the margin, at most the max. See dpp_chirp_pause().
+    const int DPP_CHIRP_SCAN_LEAD_MARGIN_MS   = 1500;
+    const int DPP_CHIRP_SCAN_LEAD_MAX_SECONDS = 10;
     // WAIT_WPS hold cap after the timeout expired; one cycle holds at most about 1340 s, WATCH
     // holds round after round until this cap.
     const int DPP_CHIRP_HOLD_MAX_SECONDS = 1800;
