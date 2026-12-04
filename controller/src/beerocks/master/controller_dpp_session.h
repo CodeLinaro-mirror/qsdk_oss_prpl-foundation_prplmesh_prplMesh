@@ -18,6 +18,12 @@
 namespace son {
 namespace controller_dpp {
 
+/**
+ * @brief Progress of the current Controller DPP session with one Enrollee.
+ *
+ * Tracks the Proxy Agent, chirp, Authentication/Configuration/Connection Status steps and
+ * the proxied Configuration Response replay cache. Reset when the session ends.
+ */
 struct SessionState {
     sMacAddr proxy_agent                = beerocks::net::network_utils::ZERO_MAC;
     sMacAddr last_chirp_enrollee        = beerocks::net::network_utils::ZERO_MAC;

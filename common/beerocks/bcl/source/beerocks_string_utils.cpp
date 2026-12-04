@@ -10,6 +10,8 @@
 
 #include <easylogging++.h>
 
+#include <algorithm>
+#include <cctype>
 #include <iomanip>
 
 using namespace beerocks;
@@ -149,6 +151,12 @@ std::string string_utils::bytes_to_hex_string(const uint8_t *data, size_t length
     }
 
     return hex_string;
+}
+
+bool string_utils::has_only_hex_digits(const std::string &str)
+{
+    return std::all_of(str.begin(), str.end(),
+                       [](unsigned char c) { return std::isxdigit(c) != 0; });
 }
 
 std::string string_utils::bytes_string_to_string(const std::string &bytes_string)

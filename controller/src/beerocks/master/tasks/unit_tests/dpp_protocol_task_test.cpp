@@ -773,5 +773,5 @@ TEST_F(DppProtocolTaskTest, UnsolicitedDirectEncapIsRejectedWithoutReply)
     dispatch(false);
     EXPECT_EQ(1U, transport.calls);
 }
- // namespace
+// namespace
 } // namespace

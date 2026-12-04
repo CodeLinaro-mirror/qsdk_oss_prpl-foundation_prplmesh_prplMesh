@@ -360,8 +360,18 @@ bool DppConfiguratorSession::handle_authentication_response(
         return false;
     }
 
+    // Final octet of the R-auth (0) and I-auth (1) hash inputs.
+    const uint8_t r_auth_tag = 0;
+    const uint8_t i_auth_tag = 1;
+
     std::vector<uint8_t> expected_r_auth;
-    if (!hash_vector(m_md, {m_i_nonce, m_r_nonce, pi_x, pr_x, br_x, std::vector<uint8_t>{0}},
+    if (!hash_vector(m_md,
+                     {{m_i_nonce.data(), m_i_nonce.size()},
+                      {m_r_nonce.data(), m_r_nonce.size()},
+                      {pi_x.data(), pi_x.size()},
+                      {pr_x.data(), pr_x.size()},
+                      {br_x.data(), br_x.size()},
+                      {&r_auth_tag, sizeof(r_auth_tag)}},
                      expected_r_auth) ||
         expected_r_auth.size() != r_auth.len ||
         !std::equal(expected_r_auth.begin(), expected_r_auth.end(), r_auth.data)) {
@@ -370,10 +380,13 @@ bool DppConfiguratorSession::handle_authentication_response(
     }
 
     std::vector<uint8_t> i_auth;
-    // Last use of pi_x/pr_x/br_x: move them into the hash input list.
     if (!hash_vector(m_md,
-                     {m_r_nonce, m_i_nonce, std::move(pr_x), std::move(pi_x), std::move(br_x),
-                      std::vector<uint8_t>{1}},
+                     {{m_r_nonce.data(), m_r_nonce.size()},
+                      {m_i_nonce.data(), m_i_nonce.size()},
+                      {pr_x.data(), pr_x.size()},
+                      {pi_x.data(), pi_x.size()},
+                      {br_x.data(), br_x.size()},
+                      {&i_auth_tag, sizeof(i_auth_tag)}},
                      i_auth)) {
         error = "Failed computing DPP initiator authentication tag";
         return false;

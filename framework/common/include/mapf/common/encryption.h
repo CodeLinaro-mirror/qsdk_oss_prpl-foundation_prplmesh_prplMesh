@@ -220,6 +220,18 @@ bool aes_decrypt(const uint8_t *key, const uint8_t *iv, uint8_t *ciphertext, int
 
 /**
  * @brief AES-SIV authenticated encryption (RFC 5297).
+ *
+ * The output is the 16-byte synthetic IV followed by the ciphertext.
+ *
+ * @param[in] key AES-SIV key; the first half keys S2V, the second half keys AES-CTR.
+ * @param[in] key_len Length of @a key in bytes; must be 32, 48 or 64.
+ * @param[in] plain Plaintext; may be nullptr when @a plain_len is 0.
+ * @param[in] plain_len Length of @a plain in bytes.
+ * @param[in] ad Associated-data components, in order; may be nullptr when @a ad_count is 0.
+ * @param[in] ad_len Length of each component of @a ad in bytes.
+ * @param[in] ad_count Number of associated-data components.
+ * @param[out] out Synthetic IV followed by the ciphertext; undefined on failure.
+ * @return true on success, false on an invalid key or input, or if a crypto step fails.
  */
 bool aes_siv_encrypt(const uint8_t *key, size_t key_len, const uint8_t *plain, size_t plain_len,
                      const uint8_t **ad, const size_t *ad_len, size_t ad_count,
@@ -227,6 +239,20 @@ bool aes_siv_encrypt(const uint8_t *key, size_t key_len, const uint8_t *plain, s
 
 /**
  * @brief AES-SIV authenticated decryption (RFC 5297).
+ *
+ * The input is the 16-byte synthetic IV followed by the ciphertext. The tag is checked
+ * after decryption; a valid tag-only input yields an empty plaintext.
+ *
+ * @param[in] key AES-SIV key; the first half keys S2V, the second half keys AES-CTR.
+ * @param[in] key_len Length of @a key in bytes; must be 32, 48 or 64.
+ * @param[in] wrapped Synthetic IV followed by the ciphertext.
+ * @param[in] wrapped_len Length of @a wrapped in bytes; must be at least 16.
+ * @param[in] ad Associated-data components, in the order used for encryption; may be nullptr
+ * when @a ad_count is 0.
+ * @param[in] ad_len Length of each component of @a ad in bytes.
+ * @param[in] ad_count Number of associated-data components.
+ * @param[out] plain Decrypted plaintext; cleared on failure.
+ * @return true only if the tag is valid, false on an invalid key or input or a tag mismatch.
  */
 bool aes_siv_decrypt(const uint8_t *key, size_t key_len, const uint8_t *wrapped, size_t wrapped_len,
                      const uint8_t **ad, const size_t *ad_len, size_t ad_count,

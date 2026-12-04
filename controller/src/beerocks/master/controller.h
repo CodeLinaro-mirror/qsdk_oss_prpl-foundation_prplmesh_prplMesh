@@ -128,23 +128,29 @@ public:
                           const std::string &sta_mac, const std::string &target_bssid);
 
     /**
-     * @brief Send DPP CCE Indication to agents that support DPP onboarding (Profile-2 AP Capability).
+     * @brief Queue a task that sends a DPP CCE Indication to every connected agent with DPP
+     * onboarding support (Profile-2 AP Capability).
      *
-     * @param advertise_cce true to enable CCE advertisement in beacons and probe responses, false to disable.
+     * @param[in] advertise_cce true to enable CCE advertisement in beacons and probe responses,
+     * false to disable it.
      */
     void send_dpp_cce_indication(bool advertise_cce);
 
     /**
-     * @brief Send DPP CCE Indication to a single agent ((re)join, restart, capability change).
+     * @brief Queue a task that sends a DPP CCE Indication to a single agent ((re)join, restart,
+     * capability change).
      *
-     * @param al_mac AL MAC of the target agent.
-     * @param advertise_cce true for ENABLE, false for DISABLE.
+     * @param[in] al_mac AL MAC of the target agent.
+     * @param[in] advertise_cce true for ENABLE, false for DISABLE.
      */
     void send_dpp_cce_indication_to_agent(const sMacAddr &al_mac, bool advertise_cce);
 
     /**
-     * @brief Notify dpp_onboarding_task that bootstrap URI store changed (add/update/remove).
-     * Used for mid-session URI replace reset and CLEARED cleanup.
+     * @brief Notify dpp_onboarding_task that the bootstrap URI store changed (add/update/remove).
+     * Used for mid-session URI replace reset and CLEARED cleanup. Does nothing when the task
+     * does not exist.
+     *
+     * @param[in] reason Text the task logs with the event; empty for its default message.
      */
     void notify_dpp_bootstrapping_trigger(const std::string &reason = {});
 
@@ -451,7 +457,12 @@ private:
     bool handle_cmdu_1905_ack_message(const sMacAddr &src_mac, ieee1905_1::CmduMessageRx &cmdu_rx);
     /**
      * @brief Log the Profile-2 Error Code TLVs of an Error Response from an Agent.
-     * Reason Code 0x0D (EasyMesh 5.3.4) is logged as a rejected DPP CCE Indication.
+     * Reason Code 0x0D (EasyMesh 5.3.4) is logged as a rejected DPP CCE Indication; the
+     * Controller does not retry or change its CCE state.
+     *
+     * @param[in] src_mac AL MAC of the agent that sent the Error Response.
+     * @param[in] cmdu_rx Received ERROR_RESPONSE_MESSAGE.
+     * @return Always true (also when the message has no Profile-2 Error Code TLV).
      */
     bool handle_cmdu_1905_error_response_message(const sMacAddr &src_mac,
                                                  ieee1905_1::CmduMessageRx &cmdu_rx);
@@ -910,6 +921,19 @@ private:
      */
     bool trigger_unassociated_sta_link_metrics_queries();
 
+    /**
+     * @brief Store the Enrollee DPP URI from a DPP Bootstrapping URI Notification.
+     *
+     * The Enrollee MAC is the backhaul STA address, else the BSSID, else the URI MAC. The entry
+     * gets the alias "auto-<mac>-<first 12 hex digits of the key hash>". dpp_onboarding_task is
+     * notified only when the stored URI set changes, so a retransmitted notification does not
+     * abort a running session.
+     *
+     * @param[in] src_mac AL MAC of the agent that sent the notification.
+     * @param[in] cmdu_rx Received DPP Bootstrapping URI Notification message.
+     * @return true if the URI was stored, false if the TLV or URI is missing or invalid, the
+     * Enrollee MAC is unknown or the store rejected the entry.
+     */
     bool handle_cmdu_1905_dpp_bootstrapping_uri_notification(const sMacAddr &src_mac,
                                                              ieee1905_1::CmduMessageRx &cmdu_rx);
 };
