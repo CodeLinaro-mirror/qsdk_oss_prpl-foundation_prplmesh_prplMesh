@@ -9,8 +9,14 @@
 #include <bcl/beerocks_string_utils.h>
 #include <bcl/beerocks_utils.h>
 #include <bcl/son/son_wireless_utils.h>
+
 #include <easylogging++.h>
+
+#include <cstdio>
+#include <ctime>
 #include <iomanip>
+#include <limits>
+#include <type_traits>
 
 using namespace beerocks;
 
@@ -367,30 +373,75 @@ void utils::hex_dump(const std::string &description, uint8_t *addr, int len,
                << print_stream.str();
 }
 
+namespace {
+
+template <typename EpochSeconds, typename TimeT = std::time_t,
+          typename std::enable_if<
+              std::is_signed<TimeT>::value && sizeof(TimeT) >= sizeof(EpochSeconds), int>::type = 0>
+bool epoch_seconds_to_utc_tm(EpochSeconds epoch_seconds, std::tm &out)
+{
+    const auto stamp_t = static_cast<TimeT>(epoch_seconds);
+    return gmtime_r(&stamp_t, &out) != nullptr;
+}
+
+template <typename EpochSeconds, typename TimeT = std::time_t,
+          typename std::enable_if<
+              std::is_signed<TimeT>::value && sizeof(TimeT) < sizeof(EpochSeconds), int>::type = 0>
+bool epoch_seconds_to_utc_tm(EpochSeconds epoch_seconds, std::tm &out)
+{
+    if (epoch_seconds < std::numeric_limits<TimeT>::min() ||
+        epoch_seconds > std::numeric_limits<TimeT>::max()) {
+        return false;
+    }
+    const auto stamp_t = static_cast<TimeT>(epoch_seconds);
+    return gmtime_r(&stamp_t, &out) != nullptr;
+}
+
+template <typename EpochSeconds, typename TimeT = std::time_t,
+          typename std::enable_if<!std::is_signed<TimeT>::value, int>::type = 0>
+bool epoch_seconds_to_utc_tm(EpochSeconds epoch_seconds, std::tm &out)
+{
+    if (epoch_seconds < 0 || static_cast<typename std::make_unsigned<EpochSeconds>::type>(
+                                 epoch_seconds) > std::numeric_limits<TimeT>::max()) {
+        return false;
+    }
+    const auto stamp_t = static_cast<TimeT>(epoch_seconds);
+    return gmtime_r(&stamp_t, &out) != nullptr;
+}
+
+} // namespace
+
 std::string utils::get_ISO_8601_timestamp_string(std::chrono::system_clock::time_point timestamp)
 {
-    auto seconds_since_epoch =
-        std::chrono::duration_cast<std::chrono::seconds>(timestamp.time_since_epoch());
-
-    // Construct time_t using 'seconds_since_epoch' rather than 'stamp' since it is
-    // implementation-defined whether the value is rounded or truncated.
-    std::time_t stamp_t = std::chrono::system_clock::to_time_t(
-        std::chrono::system_clock::time_point(seconds_since_epoch));
+    const auto elapsed       = timestamp.time_since_epoch();
+    auto seconds_since_epoch = std::chrono::duration_cast<std::chrono::seconds>(elapsed);
+    // The floored second can fall outside the range of system_clock's duration.
+    auto fraction =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed - seconds_since_epoch);
+    if (fraction < std::chrono::nanoseconds::zero()) {
+        seconds_since_epoch -= std::chrono::seconds(1);
+        fraction += std::chrono::seconds(1);
+    }
 
     // std::strftime() can convert the "now" timestamp into a string,
     // but it only supports up to a resolution of a second.
-    // generating the first part of the data-time string:
-    char buff[40];
-    if (!std::strftime(buff, 40, "%Y-%m-%dT%H:%M:%S.", std::localtime(&stamp_t))) {
+    // Generating the first part of the date-time string in UTC regardless of process time zone:
+    std::tm stamp_tm{};
+    char date_time_buff[32];
+    if (!epoch_seconds_to_utc_tm(seconds_since_epoch.count(), stamp_tm) ||
+        !std::strftime(date_time_buff, sizeof(date_time_buff), "%Y-%m-%dT%H:%M:%S", &stamp_tm)) {
         return "";
     }
 
-    // The subtraction bellow is used to get the fractional value of the second into the string.
-    // Note: the "Z" at the end means zolo time (UTC+0). This function assume locale to always be UTC.
-    // Unless we have a way to know our local, in which case, "Z" might be replaced with
-    // the time delta (+03:00 for Israel, as an example).
-    return std::string(buff) +
-           std::to_string((timestamp.time_since_epoch() - seconds_since_epoch).count()) + "Z";
+    // Format the sub-second fraction as zero-padded 9-digit nanoseconds followed by "Z" (UTC+0).
+    char buff[48];
+    const int written = std::snprintf(buff, sizeof(buff), "%s.%09lldZ", date_time_buff,
+                                      static_cast<long long>(fraction.count()));
+    if (written < 0 || static_cast<size_t>(written) >= sizeof(buff)) {
+        return "";
+    }
+
+    return std::string(buff, static_cast<size_t>(written));
 }
 
 bool utils::compare_zwdfs_flag(const int bitwise_flag, eZWDFS_flags flag)

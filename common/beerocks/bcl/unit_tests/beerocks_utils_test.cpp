@@ -10,7 +10,13 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <cstdlib>
+#include <ctime>
+#include <limits>
+#include <type_traits>
 #include <unordered_map>
+#include <vector>
 
 namespace {
 
@@ -123,6 +129,95 @@ TEST(BeerocksUtilsTest, bytes_to_hex_string_should_convert_bytes)
 TEST(BeerocksUtilsTest, bytes_to_hex_string_should_return_empty_for_empty_input)
 {
     EXPECT_TRUE(beerocks::string_utils::bytes_to_hex_string(nullptr, 0).empty());
+}
+
+class ScopedTimezone {
+public:
+    explicit ScopedTimezone(const char *tz)
+    {
+        const char *old_tz = std::getenv("TZ");
+        if (old_tz) {
+            m_had_tz = true;
+            m_old_tz = old_tz;
+        }
+        setenv("TZ", tz, 1);
+        tzset();
+    }
+
+    ~ScopedTimezone()
+    {
+        if (m_had_tz) {
+            setenv("TZ", m_old_tz.c_str(), 1);
+        } else {
+            unsetenv("TZ");
+        }
+        tzset();
+    }
+
+private:
+    bool m_had_tz = false;
+    std::string m_old_tz;
+};
+
+std::chrono::system_clock::time_point make_time_point(int64_t sec, int64_t nsec = 0)
+{
+    const auto total_ns = std::chrono::seconds(sec) + std::chrono::nanoseconds(nsec);
+    return std::chrono::system_clock::time_point(
+        std::chrono::duration_cast<std::chrono::system_clock::duration>(total_ns));
+}
+
+TEST(BeerocksUtilsTest, get_iso_8601_timestamp_string_formats_utc_across_timezones)
+{
+    const auto winter_instant = make_time_point(1795787431, 335934464);
+    const auto summer_instant = make_time_point(1782907200, 0);
+
+    const std::vector<const char *> timezones = {
+        "UTC0", "CST-8", "<+04>-4", "EST5EDT,M3.2.0,M11.1.0", "IST-2IDT,M3.4.4/26,M10.5.0",
+    };
+
+    for (const char *tz : timezones) {
+        ScopedTimezone scoped_tz(tz);
+        EXPECT_EQ("2026-11-27T13:50:31.335934464Z",
+                  beerocks::utils::get_ISO_8601_timestamp_string(winter_instant))
+            << "Failed winter UTC formatting under TZ=" << tz;
+        EXPECT_EQ("2026-07-01T12:00:00.000000000Z",
+                  beerocks::utils::get_ISO_8601_timestamp_string(summer_instant))
+            << "Failed summer UTC formatting under TZ=" << tz;
+    }
+}
+
+TEST(BeerocksUtilsTest, get_iso_8601_timestamp_string_zero_pads_fractional_seconds)
+{
+    ScopedTimezone scoped_tz("CST-8");
+
+    EXPECT_EQ("2026-11-27T13:50:31.000000000Z",
+              beerocks::utils::get_ISO_8601_timestamp_string(make_time_point(1795787431, 0)));
+    EXPECT_EQ("2026-11-27T13:50:31.000000005Z",
+              beerocks::utils::get_ISO_8601_timestamp_string(make_time_point(1795787431, 5)));
+    EXPECT_EQ("2026-11-27T13:50:31.000010000Z",
+              beerocks::utils::get_ISO_8601_timestamp_string(make_time_point(1795787431, 10000)));
+    EXPECT_EQ("2026-11-27T13:50:31.035934464Z", beerocks::utils::get_ISO_8601_timestamp_string(
+                                                    make_time_point(1795787431, 35934464)));
+    EXPECT_EQ("2026-11-27T13:50:31.987654321Z", beerocks::utils::get_ISO_8601_timestamp_string(
+                                                    make_time_point(1795787431, 987654321)));
+    EXPECT_EQ("1969-12-31T23:59:59.500000000Z",
+              beerocks::utils::get_ISO_8601_timestamp_string(make_time_point(0, -500000000)));
+}
+
+TEST(BeerocksUtilsTest, get_iso_8601_timestamp_string_handles_clock_minimum)
+{
+    using Clock = std::chrono::system_clock;
+    if (!std::is_same<Clock::duration, std::chrono::nanoseconds>::value ||
+        std::numeric_limits<Clock::duration::rep>::digits != 63) {
+        GTEST_SKIP() << "The expected minimum date is for a signed 64-bit nanosecond clock";
+    }
+
+    const auto stamp = beerocks::utils::get_ISO_8601_timestamp_string(Clock::time_point::min());
+    if (std::numeric_limits<std::time_t>::min() > -9223372037LL) {
+        EXPECT_TRUE(stamp.empty());
+    } else {
+        EXPECT_EQ("1677-09-21T00:12:43.145224192Z", stamp);
+    }
 }
 
 } // namespace
