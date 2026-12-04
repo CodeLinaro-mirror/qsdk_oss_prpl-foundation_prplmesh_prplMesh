@@ -135,15 +135,25 @@ bool parse_dpp_connector_payload(const std::string &payload_json, DppConnectorPa
 
 namespace {
 
-/** Signing state shared by both connector builders once the JWS header is ready. */
+/**
+ * @brief Signing state shared by both connector builders once the JWS header is ready.
+ */
 struct ConnectorSigner {
-    DppKey *key         = nullptr;
-    const EVP_MD *md    = nullptr;
-    size_t sig_part_len = 0;
-    std::string header_b64;
+    DppKey *key         = nullptr; ///< C-sign private key; not owned.
+    const EVP_MD *md    = nullptr; ///< Digest of the JWS algorithm.
+    size_t sig_part_len = 0;       ///< Length in bytes of r and of s in the raw signature.
+    std::string header_b64;        ///< base64url-encoded JWS protected header.
 };
 
-/** Set @a csign_pub_hex to the DER SubjectPublicKeyInfo of @a csign_key unless already set. */
+/**
+ * @brief Set the C-sign public key hex from a key unless it is already set.
+ *
+ * @param[in] csign_key C-sign key.
+ * @param[in,out] csign_pub_hex Public key as hex DER SubjectPublicKeyInfo; unchanged if not
+ * empty.
+ * @param[out] error Error text; set only on failure.
+ * @return true on success or if @a csign_pub_hex was already set, false if encoding fails.
+ */
 bool export_csign_pub_hex(DppKey *csign_key, std::string &csign_pub_hex, std::string &error)
 {
     if (!csign_pub_hex.empty()) {
@@ -165,7 +175,17 @@ bool export_csign_pub_hex(DppKey *csign_key, std::string &csign_pub_hex, std::st
     return true;
 }
 
-/** Resolve kid, JWS algorithm and the base64url header for a connector signed by @a csign_key. */
+/**
+ * @brief Prepare connector signing: resolve the kid, JWS algorithm and base64url header.
+ *
+ * @param[in] csign_key C-sign private key.
+ * @param[in,out] csign_pub_hex C-sign public key as hex DER; computed from @a csign_key if
+ * empty.
+ * @param[out] kid Connector kid.
+ * @param[out] signer Signing state for finish_connector().
+ * @param[out] error Error text; set only on failure.
+ * @return true on success, false otherwise.
+ */
 bool start_connector(DppKey *csign_key, std::string &csign_pub_hex, std::string &kid,
                      ConnectorSigner &signer, std::string &error)
 {
@@ -199,7 +219,16 @@ bool start_connector(DppKey *csign_key, std::string &csign_pub_hex, std::string 
     signer.key = csign_key;
     return true;
 }
-/** Sign @a payload_json and assemble the compact JWS "header.payload.signature". */
+
+/**
+ * @brief Sign a payload and assemble the compact JWS "header.payload.signature".
+ *
+ * @param[in] signer Signing state from start_connector().
+ * @param[in] payload_json Connector payload JSON; signed unchanged.
+ * @param[out] connector JWS Connector.
+ * @param[out] error Error text; set only on failure.
+ * @return true on success, false otherwise.
+ */
 bool finish_connector(const ConnectorSigner &signer, const std::string &payload_json,
                       std::string &connector, std::string &error)
 {

@@ -376,28 +376,90 @@ public:
         sMacAddr bssid{};
     };
 
+    /**
+     * @brief Parse a DPP bootstrapping URI ("DPP:...;;") into a bootstrap entry.
+     *
+     * Surrounding whitespace is trimmed. Supported fields are C (operating class/channel
+     * list), M (MAC), I (information), V (version), H (host) and K (public key). K is
+     * mandatory and unknown fields are ignored. For K, pkhash = SHA-256(DER) and
+     * chirp_hash = SHA-256("chirp" || DER) are computed.
+     *
+     * @param[in] dpp_uri Bootstrapping URI string.
+     * @param[out] info Parsed entry; reset first, so the caller must set alias.
+     * @param[out] error Reason for the failure; cleared on success.
+     * @return true if the URI is valid, false otherwise.
+     */
     bool parse_dpp_bootstrap_info(const std::string &dpp_uri, sDppBootstrappingInfo &info,
                                   std::string &error);
+
+    /**
+     * @brief Store a bootstrap entry under its alias, replacing any entry with that alias.
+     *
+     * @param[in] info Entry to store (moved from); alias must be non-empty and contain only
+     *         alphanumerics, '-', '_' or '.'.
+     * @param[out] error Reason for the failure; cleared on success.
+     * @return true if the entry was stored, false if the alias is empty or invalid.
+     */
     bool add_dpp_bootstrap_info(sDppBootstrappingInfo &&info, std::string &error);
+
+    /**
+     * @brief Remove the bootstrap entry stored under @a alias.
+     *
+     * @param[in] alias Alias of the entry to remove.
+     * @return true if an entry was removed, false if no entry has that alias.
+     */
     bool remove_dpp_bootstrap_info(const std::string &alias);
+
+    /** @brief Remove all stored bootstrap entries. */
     void clear_dpp_bootstrap_info_db();
+
+    /**
+     * @brief Find the bootstrap entry stored under @a alias.
+     *
+     * @param[in] alias Alias of the entry.
+     * @return Pointer to the stored entry (valid until the store changes), or nullptr if
+     *         not found.
+     */
     sDppBootstrappingInfo *get_dpp_bootstrap_info(const std::string &alias);
+
+    /**
+     * @brief Find a bootstrap entry whose pkhash (SHA-256 of the public key DER) equals
+     *        @a pkhash.
+     *
+     * @param[in] pkhash SHA-256 digest of the bootstrap public key.
+     * @return Pointer to the matching entry, or nullptr if none matches.
+     */
     const sDppBootstrappingInfo *
     get_dpp_bootstrap_info_by_pkhash(const std::array<uint8_t, 32> &pkhash) const;
+
+    /**
+     * @brief Find a bootstrap entry whose URI MAC (M field) equals @a mac.
+     *
+     * Entries without an M field have a zero MAC.
+     *
+     * @param[in] mac MAC address to look up.
+     * @return Pointer to the matching entry, or nullptr if none matches.
+     */
     const sDppBootstrappingInfo *get_dpp_bootstrap_info_by_mac(const sMacAddr &mac) const;
 
     /**
-     * @brief True when at least one ProvisionedDPP / bootstrap URI entry is stored.
+     * @brief Check whether at least one ProvisionedDPP / bootstrap URI entry is stored.
+     *
+     * @return true if the store is not empty.
      */
     bool has_dpp_bootstrap_info() const;
 
     /**
-     * @brief Number of ProvisionedDPP / bootstrap URI entries currently stored.
+     * @brief Get the number of ProvisionedDPP / bootstrap URI entries currently stored.
+     *
+     * @return Number of stored entries.
      */
     size_t get_dpp_bootstrap_info_count() const;
 
     /**
-     * @brief True when at least one stored bootstrap URI is not onboarded yet.
+     * @brief Check whether at least one stored bootstrap URI is not onboarded yet.
+     *
+     * @return true if any stored entry has onboarded == false.
      */
     bool has_pending_dpp_bootstrap_info() const;
 
@@ -405,13 +467,20 @@ public:
      * @brief Return the only bootstrap entry when the store has exactly one URI.
      *
      * Used for Direct Encap onboarding when Enrollee MAC is not available from chirp.
-     * Returns nullptr when the store is empty or has more than one entry.
+     *
+     * @return Pointer to the only stored entry, or nullptr when the store is empty or has
+     *         more than one entry.
      */
     const sDppBootstrappingInfo *get_sole_dpp_bootstrap_info() const;
+
     /**
-     * @brief Stable fingerprint of alias|public_key entries for URI sync in dpp_onboarding_task.
+     * @brief Build a stable fingerprint of the alias|public_key entries, used for URI sync
+     *        in dpp_onboarding_task.
      *
      * Aliases are sorted so the value does not depend on unordered_map iteration order.
+     *
+     * @return Concatenated "alias|public_key;" entries in ascending alias order, or an empty
+     *         string when the store is empty.
      */
     std::string calculate_dpp_bootstrap_map_fingerprint() const;
 
@@ -2978,18 +3047,32 @@ public:
     bool get_dpp_store_sections(DppStoreSections &sections) const;
 
     /**
-     * @brief Path of the DPP keystore file read by get_dpp_store_sections().
+     * @brief Get the path of the DPP keystore file read by get_dpp_store_sections().
+     *
+     * @return {install_path}/share/prplmesh_dpp_keystore, or /tmp/prplmesh_dpp_keystore
+     *         when the install path is unknown.
      */
     static std::string get_dpp_store_path();
 
     /**
-     * @brief Read the DPP keystore safely (no symlinks, regular file, mode 0600, <= 64 KiB).
-     * @return false if missing, unsafe or unreadable; @a content is then empty.
+     * @brief Read the DPP keystore file with the same safety rules as the Agent keystore.
+     *
+     * The file is opened with O_NOFOLLOW (symlinks are rejected) and must be a regular file
+     * of at most 64 KiB. If group or other permission bits are set, the mode is tightened
+     * to 0600; the read fails if that is not possible.
+     *
+     * @param[in] path Keystore file path.
+     * @param[out] content File contents on success; cleansed and cleared on failure.
+     * @return true if the file was read in full, false if it is missing, unsafe, too large
+     *         or unreadable.
      */
     static bool read_dpp_store_file(const std::string &path, std::string &content);
 
     /**
-     * @brief Whether @a path is the non-persistent /tmp fallback keystore path.
+     * @brief Check whether @a path is the non-persistent /tmp fallback keystore path.
+     *
+     * @param[in] path Keystore path, e.g. from get_dpp_store_path().
+     * @return true if @a path equals /tmp/prplmesh_dpp_keystore.
      */
     static bool is_dpp_store_fallback_path(const std::string &path);
 
@@ -3006,7 +3089,9 @@ public:
     bool load_dpp_configurator_csign_key_from_store();
 
     /**
-     * @brief Whether a DPP Configurator C-sign private key hex is currently cached.
+     * @brief Check whether a DPP Configurator C-sign private key hex is cached.
+     *
+     * @return true if load_dpp_configurator_csign_key_from_store() cached a non-empty key.
      */
     bool has_dpp_configurator_csign_key() const;
 
@@ -3022,8 +3107,8 @@ public:
      * @brief Compare a received Presence/Chirp hash against stored chirp hashes
      *        (SHA-256("chirp" || K DER); falls back to SHA-256(K) pkhash).
      *
-     * @param hash Pointer to hash bytes (raw 32-byte or hex-encoded ASCII).
-     * @param hash_len Length of the provided hash buffer.
+     * @param[in] hash Pointer to hash bytes (raw 32-byte or hex-encoded ASCII).
+     * @param[in] hash_len Length of the provided hash buffer.
      * @param[out] received_hex Decoded digest hex on match; otherwise hex of the
      * supplied buffer for mismatch logging (including ASCII or terminator bytes).
      * Cleared for null or zero-length input.

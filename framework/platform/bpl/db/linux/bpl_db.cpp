@@ -46,7 +46,7 @@ bool db_get_entry(const std::string &entry_type, const std::string &entry_name,
 
 bool db_get_entries_by_type(
     const std::string &entry_type,
-    std::unordered_map<std::string, std::unordered_map<std::string, std::string>> &nested_params)
+    std::unordered_map<std::string, std::unordered_map<std::string, std::string>> &)
 {
     LOG(TRACE) << " - NOT IMPLEMENTED!";
     return true;
