@@ -279,10 +279,6 @@ TEST(DppUtilities, Base64UrlAndHex)
     EXPECT_EQ(std::string(reinterpret_cast<const char *>(bytes.data()), bytes.size()), decoded);
     EXPECT_FALSE(beerocks::string_utils::base64_url_decode("!invalid", decoded));
     EXPECT_TRUE(decoded.empty());
-    EXPECT_TRUE(dpp::is_hex_string("aB00"));
-    EXPECT_FALSE(dpp::is_hex_string(""));
-    EXPECT_FALSE(dpp::is_hex_string("abc"));
-    EXPECT_FALSE(dpp::is_hex_string("gg"));
     EXPECT_EQ("fbff0080", beerocks::string_utils::bytes_to_hex_string(bytes.data(), bytes.size()));
 }
 
@@ -534,7 +530,11 @@ TEST(DppCrypto, HmacAndHkdfKnownAnswers)
     ASSERT_TRUE(dpp::hkdf_expand_one_block(EVP_sha256(), prk, info, 32, digest));
     EXPECT_EQ(hex_bytes("3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf"),
               digest);
-    ASSERT_TRUE(dpp::hash_vector(EVP_sha256(), {{}, {'a'}, {}, {'b', 'c'}}, digest));
+    // Empty parts are skipped: "" || "a" || "" || "bc" hashes like "abc".
+    const uint8_t a[]  = {'a'};
+    const uint8_t bc[] = {'b', 'c'};
+    ASSERT_TRUE(dpp::hash_vector(
+        EVP_sha256(), {{nullptr, 0}, {a, sizeof(a)}, {bc, 0}, {bc, sizeof(bc)}}, digest));
     EXPECT_EQ(hex_bytes("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"),
               digest);
     ASSERT_TRUE(dpp::hash_vector(EVP_sha256(), {}, digest));
@@ -585,7 +585,7 @@ TEST(DppCrypto, DigestAndDerivationParameterGuards)
         EXPECT_TRUE(ke.empty());
     }
     out = {0xff};
-    EXPECT_FALSE(dpp::hash_vector(nullptr, {bytes}, out));
+    EXPECT_FALSE(dpp::hash_vector(nullptr, {{bytes.data(), bytes.size()}}, out));
     EXPECT_TRUE(out.empty());
 }
 

@@ -19,6 +19,7 @@
 namespace son {
 namespace controller_dpp {
 
+/** @brief Backhaul BSS credentials for a netRole=mapBackhaulSta Configuration Object. */
 struct DppBackhaulStaConfiguration {
     std::string ssid;
     std::string akm;
@@ -29,6 +30,7 @@ struct DppBackhaulStaConfiguration {
     bool ssid_advertisement       = true;
 };
 
+/** @brief Fronthaul BSS credentials for a netRole=sta Configuration Object. */
 struct DppStaConfiguration {
     std::string ssid;
     std::string akm;
@@ -41,7 +43,22 @@ struct DppStaConfiguration {
 
 /**
  * @brief Select backhaul BSS credentials from Controller BSS policy
- * (get_configured_bss_info / get_bss_info_configuration).
+ *        (get_configured_bss_info / get_bss_info_configuration).
+ *
+ * Candidates are searched per radio, then per Agent, then globally. Backhaul BSSs with a
+ * different SSID than @a ssid_hex are skipped and SSID-bearing entries are preferred. If no
+ * backhaul BSS is configured, the requested SSID and AKM are used without credentials
+ * (this fails when both are empty).
+ *
+ * @param[in] database Controller database holding the BSS policy.
+ * @param[in] agent Agent whose radios are searched; null fails.
+ * @param[in] ssid_hex Requested SSID as hex; empty matches any SSID.
+ * @param[in] requested_backhaul_akm bSTAList AKM from the Configuration Request; empty is
+ *         not a constraint.
+ * @param[out] configuration Selected credentials; reset first.
+ * @param[out] error Reason for the failure; cleared first.
+ * @return true on success, false if @a agent is null, @a ssid_hex is invalid, no BSS is
+ *         available, or the AKM cannot be mapped or is not compatible with the request.
  */
 bool get_dpp_backhaul_sta_configuration(db &database, const std::shared_ptr<Agent> &agent,
                                         const std::string &ssid_hex,
@@ -51,6 +68,17 @@ bool get_dpp_backhaul_sta_configuration(db &database, const std::shared_ptr<Agen
 
 /**
  * @brief Select fronthaul BSS credentials for netRole=sta (no backhaul creds).
+ *
+ * Candidates are searched per radio, then per Agent, then globally. A fronthaul BSS whose
+ * SSID matches @a ssid_hex is preferred; otherwise the first fronthaul BSS is used.
+ *
+ * @param[in] database Controller database holding the BSS policy.
+ * @param[in] agent Agent whose radios are searched; null fails.
+ * @param[in] ssid_hex Requested SSID as hex; may be empty.
+ * @param[out] configuration Selected credentials; reset first.
+ * @param[out] error Reason for the failure; cleared first.
+ * @return true on success, false if @a agent is null, @a ssid_hex is invalid, no fronthaul
+ *         BSS is found, the SSID is empty, or the BSS is open or has an unmappable AKM.
  */
 bool get_dpp_sta_configuration(db &database, const std::shared_ptr<Agent> &agent,
                                const std::string &ssid_hex, DppStaConfiguration &configuration,
@@ -73,6 +101,16 @@ bool get_dpp_sta_configuration(db &database, const std::shared_ptr<Agent> &agent
  * the requested bSTA AKM the build fails; other candidates are not tried. bSTA_Maximum_Links and
  * RadioList are not applied: a single-link mapBackhaulSta object is always produced.
  * On failure config_objects is empty and send_conn_status is false.
+ *
+ * @param[in] database Controller database holding the BSS policy and DPP keystore.
+ * @param[in,out] session Configurator session that builds the Connector payloads.
+ * @param[in] agent_mac AL MAC of the Agent (Enrollee or Proxy) whose BSS policy is used.
+ * @param[in] configuration_request_json Configuration Request object (JSON).
+ * @param[out] config_objects Signed Configuration Object JSON strings; empty on failure.
+ * @param[out] send_conn_status true when a mapBackhaulSta object was built; false on
+ *         failure.
+ * @param[out] error Reason for the failure; cleared first.
+ * @return true if at least one Configuration Object was built, false otherwise.
  */
 bool build_dpp_configuration_objects_from_policy(db &database, DppConfiguratorSession &session,
                                                  const sMacAddr &agent_mac,
@@ -86,9 +124,18 @@ bool build_dpp_configuration_objects_from_policy(db &database, DppConfiguratorSe
  * Request parsing, role selection and BSS policy are identical; only key loading differs.
  * Used by unit tests to exercise the full policy outcome without a DPP keystore.
  *
- * @param csign_key Configurator C-sign private key (must not be null).
- * @param pp_key_hex Optional privacy protection key (empty when unused).
- * @param group_id Optional connector groupId (empty -> "*").
+ * @param[in] database Controller database holding the BSS policy.
+ * @param[in,out] session Configurator session that builds the Connector payloads.
+ * @param[in] agent_mac AL MAC of the Agent (Enrollee or Proxy) whose BSS policy is used.
+ * @param[in] configuration_request_json Configuration Request object (JSON).
+ * @param[in] csign_key Configurator C-sign private key (must not be null).
+ * @param[in] pp_key_hex Optional privacy protection key (empty when unused).
+ * @param[in] group_id Optional connector groupId (empty -> "*").
+ * @param[out] config_objects Signed Configuration Object JSON strings; empty on failure.
+ * @param[out] send_conn_status true when a mapBackhaulSta object was built; false on
+ *         failure.
+ * @param[out] error Reason for the failure; cleared first.
+ * @return true if at least one Configuration Object was built, false otherwise.
  */
 bool build_dpp_configuration_objects_from_policy(db &database, DppConfiguratorSession &session,
                                                  const sMacAddr &agent_mac,

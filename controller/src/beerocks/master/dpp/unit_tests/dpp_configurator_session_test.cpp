@@ -206,10 +206,15 @@ public:
             return AssertionFailure() << "ke derivation failed";
         }
         std::vector<uint8_t> pi_x, pr_x, br_x, r_auth;
-        if (!public_x(pi_x, pr_x, br_x) ||
-            !hash_vector(EVP_sha256(),
-                         {m_i_nonce, m_r_nonce, pi_x, pr_x, br_x, std::vector<uint8_t>{0}},
-                         r_auth)) {
+        const uint8_t r_auth_tag = 0;
+        if (!public_x(pi_x, pr_x, br_x) || !hash_vector(EVP_sha256(),
+                                                        {{m_i_nonce.data(), m_i_nonce.size()},
+                                                         {m_r_nonce.data(), m_r_nonce.size()},
+                                                         {pi_x.data(), pi_x.size()},
+                                                         {pr_x.data(), pr_x.size()},
+                                                         {br_x.data(), br_x.size()},
+                                                         {&r_auth_tag, sizeof(r_auth_tag)}},
+                                                        r_auth)) {
             return AssertionFailure() << "R-auth computation failed";
         }
         std::vector<uint8_t> secondary_clear;
@@ -268,11 +273,17 @@ public:
         }
         DppAttributeView i_auth;
         std::vector<uint8_t> pi_x, pr_x, br_x, expected;
+        const uint8_t i_auth_tag = 1;
         if (!parse_required_attr(clear.data(), clear.size(), k_dpp_attr_i_auth_tag, k_hash_len,
                                  i_auth) ||
             !public_x(pi_x, pr_x, br_x) ||
             !hash_vector(EVP_sha256(),
-                         {m_r_nonce, m_i_nonce, pr_x, pi_x, br_x, std::vector<uint8_t>{1}},
+                         {{m_r_nonce.data(), m_r_nonce.size()},
+                          {m_i_nonce.data(), m_i_nonce.size()},
+                          {pr_x.data(), pr_x.size()},
+                          {pi_x.data(), pi_x.size()},
+                          {br_x.data(), br_x.size()},
+                          {&i_auth_tag, sizeof(i_auth_tag)}},
                          expected) ||
             view_bytes(i_auth) != expected) {
             return AssertionFailure() << "I-auth mismatch";

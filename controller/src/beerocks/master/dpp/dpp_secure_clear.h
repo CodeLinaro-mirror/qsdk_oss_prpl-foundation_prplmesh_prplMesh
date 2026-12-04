@@ -28,6 +28,8 @@ namespace controller_dpp {
  *
  * Used for the DPP Authentication secrets that Wi-Fi Easy Connect v3.0
  * section 6.3.4 requires to be irretrievably deleted.
+ *
+ * @param[in,out] secret Vector to wipe; empty with no allocation on return.
  */
 template <class Allocator> void secure_clear(std::vector<uint8_t, Allocator> &secret)
 {
@@ -47,8 +49,17 @@ template <class Allocator> void secure_clear(std::vector<uint8_t, Allocator> &se
  */
 class SecureClearGuard {
 public:
+    /**
+     * @brief Bind the guard to @a secret.
+     *
+     * @param[in,out] secret Vector wiped by secure_clear() when the guard is destroyed;
+     *         it must outlive the guard.
+     */
     explicit SecureClearGuard(std::vector<uint8_t> &secret) : m_secret(secret) {}
+
+    /** @brief Wipe the bound secret with secure_clear(). */
     ~SecureClearGuard() { secure_clear(m_secret); }
+
     SecureClearGuard(const SecureClearGuard &) = delete;
     SecureClearGuard &operator=(const SecureClearGuard &) = delete;
 

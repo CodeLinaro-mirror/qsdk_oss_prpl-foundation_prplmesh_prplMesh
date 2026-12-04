@@ -24,6 +24,12 @@ constexpr int k_retry_delay_max_ms    = 60000;
 constexpr int k_retry_backoff_max_exp = 4;
 constexpr int k_event_timeout_ms      = 30000;
 
+/**
+ * @brief Take the reason string passed with a task event.
+ *
+ * @param[in] obj Heap-allocated std::string, or nullptr. Ownership is taken and it is deleted.
+ * @return The reason text, or an empty string when obj is nullptr.
+ */
 std::string take_reason(void *obj)
 {
     if (!obj) {
