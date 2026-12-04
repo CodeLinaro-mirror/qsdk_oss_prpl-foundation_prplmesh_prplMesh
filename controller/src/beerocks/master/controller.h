@@ -18,6 +18,7 @@
 #include "tasks/network_health_check_task.h"
 #include "tasks/statistics_polling_task.h"
 #include "tasks/task_pool.h"
+#include "tasks/unassociated_sta_link_metrics_task.h"
 
 #include "../../../common/beerocks/bwl/include/bwl/base_wlan_hal.h"
 #include <bcl/beerocks_cmdu_server.h>
@@ -752,6 +753,8 @@ private:
     // TODO It can be removed after cert_cmdu_tx usage is removed (PPM-1130).
     std::shared_ptr<LinkMetricsTask> m_link_metrics_task;
 
+    std::shared_ptr<UnassociatedStaLinkMetricsTask> m_unassociated_sta_link_metrics_task;
+
     /**
      * Task_id used to stop/start the channel_selection_task without restarting the controller
      */
@@ -861,15 +864,11 @@ private:
     std::shared_ptr<beerocks::btl::BrokerClient> m_broker_client;
 
     /**
-     * @brief sends a message of type UNASSOCIATED_STA_LINK_METRICS_QUERY_MESSAGE, it contains list/ddata of unassociated stations 
+     * @brief Ask UnassociatedStaLinkMetricsTask to send queries for the monitored unassoc STAs.
      *
-     * @param cmdu_tx CMDU message to send.
-     * @param database 
-     *
-     *  @return true on success and false otherwise.
-    */
-    bool send_unassociated_sta_link_metrics_query_message(ieee1905_1::CmduMessageTx &cmdu_tx,
-                                                          db &database);
+     * @return true on success and false otherwise.
+     */
+    bool trigger_unassociated_sta_link_metrics_queries();
 };
 
 } // namespace son
