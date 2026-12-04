@@ -1622,12 +1622,13 @@ void ApAutoConfigurationTask::handle_ap_autoconfiguration_wsc(ieee1905_1::CmduMe
         return;
     }
 
-    // Send bSTA MLD requests before sending BSS configuration
+    // Send bSTA MLD requests before sending BSS configuration.
+    // Keep them afterwards: they are the reference used to detect links that a
+    // later bSTA MLD configuration (M2 or BSTA_MLD_CONFIGURATION_REQUEST) removes.
     for (auto &bsta_mld_request : bsta_mld_requests_infos) {
         send_bsta_mld_configuration(bsta_mld_request.first, bsta_mld_request.second.first,
                                     bsta_mld_request.second.second);
     }
-    bsta_mld_requests_infos.clear();
 
     // Auto-configuration should start from clean state
     m_ap_mld_requests_infos.clear();
@@ -1813,8 +1814,15 @@ void ApAutoConfigurationTask::handle_bsta_mld_configuration_request(
         return;
     }
 
+    // Apply the requested bSTA MLD configuration to the remaining links.
+    // Removed links were already disabled by handle_bsta_mld_configuration_tlv().
+    for (auto &bsta_mld_request : bsta_mld_requests_infos) {
+        send_bsta_mld_configuration(bsta_mld_request.first, bsta_mld_request.second.first,
+                                    bsta_mld_request.second.second);
+    }
+
     // Send BSTA_MLD_CONFIGURATION_RESPONSE_MESSAGE
-    send_bsta_mld_configuration_response_message();
+    send_bsta_mld_configuration_response_message(cmdu_rx.getMessageId());
     return;
 }
 
@@ -2605,10 +2613,10 @@ bool ApAutoConfigurationTask::handle_agent_ap_mld_configuration_tlv(
     return true;
 }
 
-bool ApAutoConfigurationTask::send_bsta_mld_configuration_response_message()
+bool ApAutoConfigurationTask::send_bsta_mld_configuration_response_message(uint16_t mid)
 {
     auto cmdu_tx_header =
-        m_cmdu_tx.create(0, ieee1905_1::eMessageType::BSTA_MLD_CONFIGURATION_RESPONSE_MESSAGE);
+        m_cmdu_tx.create(mid, ieee1905_1::eMessageType::BSTA_MLD_CONFIGURATION_RESPONSE_MESSAGE);
 
     if (!cmdu_tx_header) {
         LOG(ERROR) << "cmdu creation of type BSTA_MLD_CONFIGURATION_RESPONSE_MESSAGE, has failed";
@@ -2717,6 +2725,13 @@ bool ApAutoConfigurationTask::handle_bsta_mld_configuration_tlv(ieee1905_1::Cmdu
     auto bsta_mld_configuration(cmdu_rx.getClass<wfa_map::tlvBackhaulStaMldConfiguration>());
     if (!bsta_mld_configuration) {
         db->bsta_mld_configuration.reset();
+        // Forget the disabled link(s), so a later dispatch of the stored requests
+        // does not re-enable them.
+        if (ruid == net::network_utils::ZERO_MAC) {
+            bsta_mld_requests_infos.clear();
+        } else {
+            bsta_mld_requests_infos.erase(ruid);
+        }
         LOG(DEBUG) << "No tlvBackhaulStaMldConfiguration TLV received, Setting MLDUNit to -1";
         send_bsta_mld_configuration(ruid, DISABLED_MLDUNIT,
                                     static_cast<uint8_t>(beerocks::MLO_MODE_NONE));
