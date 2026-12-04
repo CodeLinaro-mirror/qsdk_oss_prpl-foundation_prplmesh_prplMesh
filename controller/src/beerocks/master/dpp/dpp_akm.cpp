@@ -42,6 +42,12 @@ const AkmSelector k_akm_selectors[] = {
 
 const char k_easymesh_decimal_sae_ext_key[] = "000fac24";
 
+/**
+ * @brief Trim surrounding whitespace and convert to lower case.
+ *
+ * @param[in] value String to normalize.
+ * @return Trimmed, lower-cased copy of @a value; empty if it is only whitespace.
+ */
 std::string trim_lower(const std::string &value)
 {
     static const char k_whitespace[] = " \t\r\n";

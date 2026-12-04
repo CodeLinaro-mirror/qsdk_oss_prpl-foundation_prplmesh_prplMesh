@@ -301,8 +301,7 @@ void load_balancer_task::work()
         uint32_t chosen_client_bytes = chosen_client_tx_bytes + chosen_client_rx_bytes;
 
         std::string chosen_hostap;
-        int chosen_hostap_predicted_bitrate       = INT32_MIN;
-        int chosen_hostap_bytes_per_second_gained = INT32_MIN;
+        int chosen_hostap_predicted_bitrate = INT32_MIN;
         bool sta_is_5ghz = database.is_sta_5ghz(tlvf::mac_from_string(chosen_client));
         bool confine     = false;
 
@@ -471,6 +470,7 @@ void load_balancer_task::work()
         }
 
         if (!chosen_hostap.empty()) {
+            int chosen_hostap_bytes_per_second_gained = INT32_MIN;
             TASK_LOG(DEBUG) << "chosen hostap for sta " << chosen_client << " is " << chosen_hostap
                             << " providing a total gain of "
                             << chosen_hostap_bytes_per_second_gained << "Bps";

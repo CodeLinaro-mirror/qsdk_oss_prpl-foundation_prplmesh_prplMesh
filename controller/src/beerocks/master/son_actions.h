@@ -73,10 +73,16 @@ public:
                                       const std::string &event_source);
 
     /**
-    * @brief Enqueue a task that sends DPP CCE Indication to agents with DPP onboarding support.
-    *
-    * @param advertise_cce_enable true to enable CCE in beacons/probe responses, false to disable.
-    */
+     * @brief Add a dpp_cce_indication_task to the task pool.
+     *
+     * @param[in] database Controller database used by the task.
+     * @param[in] cmdu_tx Shared CMDU buffer the task builds the message in.
+     * @param[in] tasks Task pool the task is added to.
+     * @param[in] advertise_cce_enable true to enable CCE in beacons/probe responses, false to
+     * disable it.
+     * @param[in] target_al_mac AL MAC of the single agent to send to; ZERO_MAC (default) sends
+     * to every connected agent with DPP onboarding support.
+     */
     static void start_dpp_cce_indication_task(
         db &database, ieee1905_1::CmduMessageTx &cmdu_tx, task_pool &tasks,
         bool advertise_cce_enable,

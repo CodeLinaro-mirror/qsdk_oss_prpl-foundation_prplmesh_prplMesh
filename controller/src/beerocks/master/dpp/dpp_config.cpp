@@ -23,7 +23,8 @@ bool add_discovery_ssid(json_object *discovery_obj, const std::string &ssid_hex,
         error = "Missing discovery object";
         return false;
     }
-    if (!is_hex_string(ssid_hex)) {
+    if (ssid_hex.empty() || (ssid_hex.size() % 2) != 0 ||
+        !beerocks::string_utils::has_only_hex_digits(ssid_hex)) {
         error = "Invalid SSID hex";
         return false;
     }
