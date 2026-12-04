@@ -126,6 +126,17 @@ public:
     static std::string bytes_to_hex_string(const uint8_t *data, size_t length);
 
     /**
+     * @brief Check that a string contains only hexadecimal digits (0-9, a-f, A-F).
+     *
+     * An empty string passes; callers that need a non-empty or even-length value must
+     * check that separately.
+     *
+     * @param [in] str String to check.
+     * @return true if every character of @a str is a hexadecimal digit.
+     */
+    static bool has_only_hex_digits(const std::string &str);
+
+    /**
      * @brief Convert bytes string to a string, e.g. "7072706c4d657368" -> "prplMesh".
      * 
      * @param byte_string Bytes string.

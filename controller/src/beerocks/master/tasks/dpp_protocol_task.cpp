@@ -49,6 +49,13 @@ constexpr auto k_unmatched_chirp_forget = std::chrono::minutes(10);
 /** Unmatched hashes tracked for logging; the least recently seen one is dropped. */
 constexpr size_t k_unmatched_chirp_max = 16;
 
+/**
+ * @brief Hex of the first bytes of a buffer, for logging.
+ *
+ * @param[in] p Buffer; may be null.
+ * @param[in] len Buffer length in bytes.
+ * @return Hex of at most the first 12 bytes, or "<empty>" when @a p is null or @a len is 0.
+ */
 std::string dpp_prefix_hex(const uint8_t *p, size_t len)
 {
     if (!p || len == 0) {
@@ -62,10 +69,18 @@ std::string dpp_prefix_hex(const uint8_t *p, size_t len)
 constexpr uint8_t k_gas_initial_response  = 0x0B;
 constexpr uint8_t k_gas_comeback_response = 0x0D;
 
-// Controller+Agent on one device (shared AL MAC): the 1905 local bus delivers our own
-// downlink PROXIED_ENCAP back to us. A Proxy Agent never sends these uplink: Auth
-// Request/Confirm (Easy Connect Table 35 types 0/2) are Controller->Enrollee only, and a
-// GAS Initial/Comeback Response is the Configurator's own Configuration Response.
+/**
+ * @brief Check whether a 1905 Encap DPP TLV is our own downlink frame echoed back.
+ *
+ * Controller+Agent on one device (shared AL MAC): the 1905 local bus delivers our own
+ * downlink PROXIED_ENCAP back to us. A Proxy Agent never sends these uplink: Auth
+ * Request/Confirm (Easy Connect Table 35 types 0/2) are Controller->Enrollee only, and a
+ * GAS Initial/Comeback Response is the Configurator's own Configuration Response.
+ *
+ * @param[in] encap Received 1905 Encap DPP TLV.
+ * @return true for DPP Authentication Request/Confirm and for GAS Initial/Comeback
+ *         Response frames with the DPP frame indicator set, false otherwise.
+ */
 bool is_own_downlink_echo(wfa_map::tlv1905EncapDpp &encap)
 {
     using eFrameType      = wfa_map::tlv1905EncapDpp::eFrameType;

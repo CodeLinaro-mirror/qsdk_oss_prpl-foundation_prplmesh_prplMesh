@@ -58,6 +58,12 @@ constexpr char k_dpp_store_fallback_file[] = "/tmp/prplmesh_dpp_keystore";
 const std::string k_dpp_section_controller = "dpp_controller_keys";
 const std::string k_dpp_csign_key          = "csign_key";
 
+/**
+ * @brief Get the path of the DPP keystore file.
+ *
+ * @return share/prplmesh_dpp_keystore under the install path, or
+ *         /tmp/prplmesh_dpp_keystore when the install path is unknown.
+ */
 std::string dpp_store_path()
 {
     auto install_path = mapf::utils::get_install_path();
@@ -67,19 +73,16 @@ std::string dpp_store_path()
     return install_path + k_dpp_store_file;
 }
 
-bool is_dpp_keystore_hex_string(const std::string &value)
-{
-    if (value.empty() || (value.size() % 2) != 0) {
-        return false;
-    }
-    for (const auto ch : value) {
-        if (!std::isxdigit(static_cast<unsigned char>(ch))) {
-            return false;
-        }
-    }
-    return true;
-}
-
+/**
+ * @brief Parse the DPP keystore file into sections of key=value pairs.
+ *
+ * Empty lines and '#' comments are skipped, as are lines outside a [section] or without
+ * '='. Keys and values are trimmed; a later key overrides an earlier one.
+ *
+ * @param[in] path Keystore file path.
+ * @param[out] sections Parsed sections; entries are added to the existing contents.
+ * @return true if the file was read and @a sections is non-empty, false otherwise.
+ */
 bool parse_dpp_store_file(const std::string &path, db::DppStoreSections &sections)
 {
     std::string content;
@@ -8998,7 +9001,9 @@ bool db::load_dpp_configurator_csign_key_from_store()
         return false;
     }
 
-    if (!is_dpp_keystore_hex_string(key_it->second)) {
+    const std::string &csign_key_hex = key_it->second;
+    if (csign_key_hex.empty() || (csign_key_hex.size() % 2) != 0 ||
+        !beerocks::string_utils::has_only_hex_digits(csign_key_hex)) {
         LOG(ERROR) << "DPP keystore csign_key is not valid hex at " << store_path;
         return false;
     }
@@ -10948,8 +10953,7 @@ bool db::parse_dpp_bootstrap_info(const std::string &dpp_uri, sDppBootstrappingI
                 return false;
             }
 
-            if (!std::all_of(value.begin(), value.end(),
-                             [](unsigned char c) { return std::isxdigit(c); })) {
+            if (!beerocks::string_utils::has_only_hex_digits(value)) {
                 error = "invalid DPP MAC";
                 return false;
             }
@@ -11201,12 +11205,18 @@ void db::clear_dpp_bootstrap_info_db()
 }
 
 namespace {
-bool is_hex_string(const std::string &value)
-{
-    return !value.empty() && std::all_of(value.begin(), value.end(),
-                                         [](unsigned char ch) { return std::isxdigit(ch) != 0; });
-}
-
+/**
+ * @brief Compare a received bootstrapping key hash with a stored SHA-256 pkhash.
+ *
+ * The received hash may be 32 raw bytes or 64 hex characters, either optionally followed
+ * by a NUL terminator.
+ *
+ * @param[in] hash Received hash buffer; may be null.
+ * @param[in] hash_len Length of @a hash in bytes.
+ * @param[in] pkhash Stored bootstrapping key hash.
+ * @param[out] received_hex Received hash as hex when its format is valid; cleared first.
+ * @return true if the received hash equals @a pkhash, false otherwise.
+ */
 bool dpp_hash_buffer_matches_pkhash(const uint8_t *hash, size_t hash_len,
                                     const std::array<uint8_t, 32> &pkhash,
                                     std::string &received_hex)
@@ -11223,7 +11233,8 @@ bool dpp_hash_buffer_matches_pkhash(const uint8_t *hash, size_t hash_len,
         hex_candidate.pop_back();
     }
 
-    if (hex_candidate.size() == pkhash.size() * 2 && is_hex_string(hex_candidate)) {
+    if (!hex_candidate.empty() && hex_candidate.size() == pkhash.size() * 2 &&
+        beerocks::string_utils::has_only_hex_digits(hex_candidate)) {
         raw = beerocks::string_utils::hex_to_bytes<std::vector<uint8_t>>(hex_candidate);
     } else if (hash_len == pkhash.size() ||
                (hash_len == pkhash.size() + 1 && hash[hash_len - 1] == 0)) {

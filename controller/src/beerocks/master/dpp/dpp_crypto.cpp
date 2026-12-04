@@ -42,77 +42,18 @@ bool curve_info_from_key(EVP_PKEY *key, int &nid, const EVP_MD *&md, size_t &has
         return false;
     }
 
-    auto set_by_nid = [&](int key_nid) -> bool {
-        switch (key_nid) {
-        case NID_X9_62_prime256v1:
-            nid       = NID_X9_62_prime256v1;
-            md        = EVP_sha256();
-            hash_len  = 32;
-            nonce_len = 16;
-            coord_len = 32;
-            return true;
-        case NID_secp384r1:
-            nid       = NID_secp384r1;
-            md        = EVP_sha384();
-            hash_len  = 48;
-            nonce_len = 24;
-            coord_len = 48;
-            return true;
-        case NID_secp521r1:
-            nid       = NID_secp521r1;
-            md        = EVP_sha512();
-            hash_len  = 64;
-            nonce_len = 32;
-            coord_len = 66;
-            return true;
-        default:
-            return false;
-        }
-    };
-
-#if OPENSSL_VERSION_NUMBER < 0x30000000L
-    EC_KEY *ec_key = EVP_PKEY_get0_EC_KEY(key);
-    if (!ec_key) {
-        error = "DPP bootstrap public key is not EC";
+    DppCurveInfo info{};
+    if (!ec_curve_info(key, info)) {
+        error = EVP_PKEY_base_id(key) == EVP_PKEY_EC ? "Unsupported DPP bootstrap curve"
+                                                     : "DPP bootstrap public key is not EC";
         return false;
     }
-    const EC_GROUP *group = EC_KEY_get0_group(ec_key);
-    if (!group || !set_by_nid(EC_GROUP_get_curve_name(group))) {
-        error = "Unsupported DPP bootstrap curve";
-        return false;
-    }
-#else
-    char group_name[64] = {};
-    size_t group_len    = 0;
-    if (EVP_PKEY_get_utf8_string_param(key, OSSL_PKEY_PARAM_GROUP_NAME, group_name,
-                                       sizeof(group_name), &group_len) == 1 &&
-        group_len > 0) {
-        std::string group(group_name, group_len);
-        if (group == "prime256v1" || group == "secp256r1") {
-            return set_by_nid(NID_X9_62_prime256v1);
-        }
-        if (group == "secp384r1") {
-            return set_by_nid(NID_secp384r1);
-        }
-        if (group == "secp521r1") {
-            return set_by_nid(NID_secp521r1);
-        }
-    }
 
-    const int bits = EVP_PKEY_get_bits(key);
-    if (bits == 256) {
-        return set_by_nid(NID_X9_62_prime256v1);
-    }
-    if (bits == 384) {
-        return set_by_nid(NID_secp384r1);
-    }
-    if (bits == 521) {
-        return set_by_nid(NID_secp521r1);
-    }
-    error = "Unsupported DPP bootstrap curve";
-    return false;
-#endif
-
+    nid       = info.nid;
+    md        = info.md;
+    hash_len  = static_cast<size_t>(EVP_MD_size(info.md));
+    nonce_len = hash_len / 2;
+    coord_len = info.coord_len;
     return true;
 }
 
@@ -414,7 +355,7 @@ bool derive_bk_ke(const EVP_MD *md, const std::vector<uint8_t> &i_nonce,
     return hkdf_expand_one_block(md, bk, "DPP Key", hash_len, ke);
 }
 
-bool hash_vector(const EVP_MD *md, const std::vector<std::vector<uint8_t>> &parts,
+bool hash_vector(const EVP_MD *md, std::initializer_list<DppBufferView> parts,
                  std::vector<uint8_t> &out)
 {
     out.clear();
@@ -427,7 +368,7 @@ bool hash_vector(const EVP_MD *md, const std::vector<std::vector<uint8_t>> &part
         return false;
     }
     for (const auto &part : parts) {
-        if (!part.empty() && EVP_DigestUpdate(ctx.get(), part.data(), part.size()) != 1) {
+        if (part.size != 0 && EVP_DigestUpdate(ctx.get(), part.data, part.size) != 1) {
             return false;
         }
     }

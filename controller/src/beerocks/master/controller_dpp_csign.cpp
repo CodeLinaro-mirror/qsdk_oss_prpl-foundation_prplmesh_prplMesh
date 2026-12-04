@@ -30,7 +30,12 @@ namespace {
 const std::string k_dpp_controller_keys_section = "dpp_controller_keys";
 const std::string k_dpp_csign_key               = "csign_key";
 
-// Best-effort cleanup of the temp file; ENOENT means there is nothing to clean up.
+/**
+ * @brief Best-effort cleanup of the temp file; ENOENT means there is nothing to clean up.
+ *
+ * @param[in] tmp_path Temp file to remove.
+ * @param[in,out] error Error message; a note is appended when removal fails.
+ */
 void remove_tmp_file(const std::string &tmp_path, std::string &error)
 {
     if (std::remove(tmp_path.c_str()) != 0 && errno != ENOENT) {
@@ -38,8 +43,18 @@ void remove_tmp_file(const std::string &tmp_path, std::string &error)
     }
 }
 
-// Same pattern as base_wlan_hal_dummy.cpp: write "<path>.tmp", close, then rename over path.
-// The temp file is owner-only, never a followed symlink, and fsync'ed before the rename.
+/**
+ * @brief Atomically replace a store file.
+ *
+ * Same pattern as base_wlan_hal_dummy.cpp: write "<path>.tmp", close, then rename over
+ * path. The temp file is owner-only, never a followed symlink, and fsync'ed before the
+ * rename.
+ *
+ * @param[in] path Store file to replace.
+ * @param[in] content New file content.
+ * @param[out] error Reason for the failure; set only on failure.
+ * @return true if the file was replaced, false otherwise (the temp file is removed).
+ */
 bool write_store_file(const std::string &path, const std::string &content, std::string &error)
 {
     const std::string tmp_path = path + ".tmp";
@@ -75,8 +90,16 @@ bool write_store_file(const std::string &path, const std::string &content, std::
     return true;
 }
 
-// Fills empty "csign_key=" lines inside [dpp_controller_keys]; if there are none, adds the
-// section at the end. Header/key rules match db.cpp parse_dpp_store_file().
+/**
+ * @brief Fill empty "csign_key=" lines inside [dpp_controller_keys]; if there are none,
+ *        add the section at the end.
+ *
+ * Header/key rules match db.cpp parse_dpp_store_file().
+ *
+ * @param[in] content Current store file content.
+ * @param[in] key_hex C-sign private key as hex.
+ * @return Updated store file content.
+ */
 std::string with_csign_key(const std::string &content, const std::string &key_hex)
 {
     std::istringstream in(content);

@@ -17,7 +17,6 @@
 #include <easylogging++.h>
 
 #include <algorithm>
-#include <cctype>
 #include <sstream>
 
 namespace son {
@@ -29,27 +28,44 @@ const std::string k_dpp_controller_keys_section = "dpp_controller_keys";
 const std::string k_dpp_pp_key                  = "pp_key";
 const std::string k_dpp_group_id                = "group_id";
 
+/**
+ * @brief Decode a hex string into raw bytes.
+ *
+ * @param[in] hex Hex string; empty decodes to an empty string.
+ * @param[out] plain Decoded bytes; cleared first.
+ * @return true on success, false if @a hex has odd length or a non-hex character.
+ */
 bool hex_string_to_plain_string(const std::string &hex, std::string &plain)
 {
     plain.clear();
     if (hex.empty()) {
         return true;
     }
-    if ((hex.size() % 2) != 0 || !std::all_of(hex.begin(), hex.end(), [](unsigned char c) {
-            return std::isxdigit(c) != 0;
-        })) {
+    if ((hex.size() % 2) != 0 || !beerocks::string_utils::has_only_hex_digits(hex)) {
         return false;
     }
     plain = beerocks::string_utils::hex_to_bytes<std::string>(hex);
     return true;
 }
 
+/**
+ * @brief Encode raw bytes as a hex string.
+ *
+ * @param[in] plain Bytes to encode (e.g. an SSID).
+ * @return Hex string of @a plain.
+ */
 std::string plain_string_to_hex(const std::string &plain)
 {
     return beerocks::string_utils::bytes_to_hex_string(
         reinterpret_cast<const uint8_t *>(plain.data()), plain.size());
 }
 
+/**
+ * @brief Map the WSC authentication type of a configured BSS to a DPP AKM.
+ *
+ * @param[in] bss_info Configured BSS.
+ * @return "psk+sae", "sae", "psk" or "open"; empty for invalid, pure DPP or unknown types.
+ */
 std::string dpp_akm_from_bss_info(const wireless_utils::sBssInfoConf &bss_info)
 {
     // INVALID is 0xffff, not a supported combination of PSK and SAE bits.
@@ -88,20 +104,40 @@ std::string dpp_akm_from_bss_info(const wireless_utils::sBssInfoConf &bss_info)
     return {};
 }
 
-// bSTAList akm may be an AKM suite selector list (Wi-Fi Easy Connect v3.0
-// section 4.3.5). Publish the symbolic form that fill_psk_or_passphrase()
-// and protocol version 1 Enrollees understand.
+/**
+ * @brief Get the AKM to publish for a requested bSTAList AKM.
+ *
+ * bSTAList akm may be an AKM suite selector list (Wi-Fi Easy Connect v3.0 section 4.3.5).
+ * Publish the symbolic form that fill_psk_or_passphrase() and protocol version 1 Enrollees
+ * understand.
+ *
+ * @param[in] requested_akm AKM from the Configuration Request.
+ * @return Symbolic AKM, or @a requested_akm unchanged when it has no known AKM family.
+ */
 std::string config_object_akm_from_request(const std::string &requested_akm)
 {
     auto symbolic = son::controller_dpp::dpp_akm_to_symbolic(requested_akm);
     return symbolic.empty() ? requested_akm : symbolic;
 }
 
+/**
+ * @brief Check whether a configured BSS advertises its SSID.
+ *
+ * @param[in] bss_info Configured BSS.
+ * @return false if the SSID is hidden, true otherwise.
+ */
 bool ssid_is_advertised(const wireless_utils::sBssInfoConf &bss_info)
 {
     return bss_info.hidden_ssid != WSC::eWscVendorExtHiddenSsid::ENABLED;
 }
 
+/**
+ * @brief Remove a token from a '+'-separated AKM string.
+ *
+ * @param[in] akm AKM string, e.g. "psk+sae".
+ * @param[in] token Token to remove (exact match).
+ * @return @a akm without @a token and without empty tokens.
+ */
 std::string drop_akm_token(const std::string &akm, const std::string &token)
 {
     std::string out;
@@ -119,8 +155,21 @@ std::string drop_akm_token(const std::string &akm, const std::string &token)
     return out;
 }
 
-// Raw 64-hex PSK goes out only as psk_hex, but hostapd needs "pass" for SAE: PSK+SAE drops
-// "sae" from the AKM; SAE without PSK is rejected (the hex is not a known SAE password).
+/**
+ * @brief Fill the passphrase or raw PSK of a Configuration Object from a configured BSS.
+ *
+ * Raw 64-hex PSK goes out only as psk_hex, but hostapd needs "pass" for SAE: PSK+SAE
+ * drops "sae" from the AKM; SAE without PSK is rejected (the hex is not a known SAE
+ * password).
+ *
+ * @param[in] selected Configured BSS providing the network key.
+ * @param[in,out] akm AKM to publish; "sae" may be dropped as described above.
+ * @param[out] passphrase Set to the network key when it is used as a passphrase.
+ * @param[out] psk_hex Set to the network key when it is a raw 64-hex PSK.
+ * @param[out] error Reason for the failure; set only on failure.
+ * @return true on success (also when the BSS has no network key), false if a raw PSK is
+ *         configured for an SAE-only AKM.
+ */
 bool fill_psk_or_passphrase(const wireless_utils::sBssInfoConf &selected, std::string &akm,
                             std::string &passphrase, std::string &psk_hex, std::string &error)
 {
@@ -128,8 +177,7 @@ bool fill_psk_or_passphrase(const wireless_utils::sBssInfoConf &selected, std::s
         return true;
     }
     const bool is_hex_psk = (selected.network_key.size() == 64) &&
-                            std::all_of(selected.network_key.begin(), selected.network_key.end(),
-                                        [](unsigned char c) { return std::isxdigit(c) != 0; });
+                            beerocks::string_utils::has_only_hex_digits(selected.network_key);
     const bool has_psk = akm.find("psk") != std::string::npos;
     const bool has_sae = akm.find("sae") != std::string::npos;
     if (is_hex_psk && has_sae) {
@@ -151,6 +199,13 @@ bool fill_psk_or_passphrase(const wireless_utils::sBssInfoConf &selected, std::s
     return true;
 }
 
+/**
+ * @brief Load the optional pp_key and group_id from [dpp_controller_keys] in the DPP store.
+ *
+ * @param[in] database Controller database providing the DPP store.
+ * @param[out] pp_key_hex Privacy protection key as hex; empty when not stored.
+ * @param[out] group_id Connector groupId; empty when not stored.
+ */
 void load_optional_controller_key_params(const db &database, std::string &pp_key_hex,
                                          std::string &group_id)
 {
@@ -175,6 +230,13 @@ void load_optional_controller_key_params(const db &database, std::string &pp_key
     }
 }
 
+/**
+ * @brief Check whether a netRole is in the requested role list.
+ *
+ * @param[in] roles netRoles parsed from the Configuration Request.
+ * @param[in] role netRole to look for.
+ * @return true if @a role is in @a roles, false otherwise.
+ */
 bool role_requested(const std::vector<std::string> &roles, const std::string &role)
 {
     return std::find(roles.begin(), roles.end(), role) != roles.end();
@@ -385,8 +447,16 @@ bool get_dpp_sta_configuration(db &database, const std::shared_ptr<Agent> &agent
 namespace {
 
 /**
- * Parse the Enrollee Configuration Request into the requested netRoles and bSTAList AKM.
+ * @brief Parse the Enrollee Configuration Request into the requested netRoles and bSTAList
+ *        AKM.
+ *
  * Malformed or role-less requests fail here, before any keystore access.
+ *
+ * @param[in] configuration_request_json Configuration Request object (JSON).
+ * @param[out] requested_roles Requested netRoles.
+ * @param[out] requested_backhaul_akm bSTAList AKM; empty when not requested.
+ * @param[out] error Reason for the failure; set only on failure.
+ * @return true if the request parsed and has at least one netRole, false otherwise.
  */
 bool parse_policy_request(const std::string &configuration_request_json,
                           std::vector<std::string> &requested_roles,
@@ -431,7 +501,26 @@ struct DppPolicyResult {
     bool send_conn_status = false;
 };
 
-/** Build the Configuration Objects for the parsed roles with already-loaded signing keys. */
+/**
+ * @brief Build the Configuration Objects for the parsed roles with already-loaded signing
+ *        keys.
+ *
+ * A "sta"-only request gets a fronthaul sta object. Otherwise a mapAgent object is built
+ * when requested, and a mapBackhaulSta object when "mapBackhaulSta" or "sta" is requested.
+ *
+ * @param[in] database Controller database holding the BSS policy.
+ * @param[in,out] session Configurator session that builds the Connector payloads.
+ * @param[in] agent_mac AL MAC of the Agent (Enrollee or Proxy) whose BSS policy is used.
+ * @param[in] requested_roles netRoles from parse_policy_request().
+ * @param[in] requested_backhaul_akm bSTAList AKM from parse_policy_request().
+ * @param[in] csign_key Configurator C-sign private key.
+ * @param[in] pp_key_hex Optional privacy protection key (empty when unused).
+ * @param[in] group_id Optional connector groupId.
+ * @param[out] result Built objects; send_conn_status is true when a mapBackhaulSta object
+ *         was built. May be partly filled on failure.
+ * @param[out] error Reason for the failure; set only on failure.
+ * @return true if at least one Configuration Object was built, false otherwise.
+ */
 bool build_policy_objects(db &database, DppConfiguratorSession &session, const sMacAddr &agent_mac,
                           const std::vector<std::string> &requested_roles,
                           const std::string &requested_backhaul_akm, DppKey *csign_key,

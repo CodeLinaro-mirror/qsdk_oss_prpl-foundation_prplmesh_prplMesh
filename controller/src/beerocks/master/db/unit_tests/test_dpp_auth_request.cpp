@@ -83,7 +83,15 @@ protected:
                        bool echo_initiator_hash = false)
     {
         std::vector<uint8_t> r_auth, secondary, secondary_wrapped, clear, xy, wrapped;
-        ASSERT_TRUE(dpp::hash_vector(md, {i_nonce, r_nonce, pi_x, pr_x, br_x, {0}}, r_auth));
+        const uint8_t r_auth_tag = 0;
+        ASSERT_TRUE(dpp::hash_vector(md,
+                                     {{i_nonce.data(), i_nonce.size()},
+                                      {r_nonce.data(), r_nonce.size()},
+                                      {pi_x.data(), pi_x.size()},
+                                      {pr_x.data(), pr_x.size()},
+                                      {br_x.data(), br_x.size()},
+                                      {&r_auth_tag, sizeof(r_auth_tag)}},
+                                     r_auth));
         if (wrong_tag) {
             r_auth[0] ^= 1;
         }
@@ -142,7 +150,15 @@ protected:
             clear));
         ASSERT_TRUE(dpp::parse_required_attr(clear.data(), clear.size(), dpp::k_dpp_attr_i_auth_tag,
                                              hash_len, tag));
-        ASSERT_TRUE(dpp::hash_vector(md, {r_nonce, i_nonce, pr_x, pi_x, br_x, {1}}, expected));
+        const uint8_t i_auth_tag = 1;
+        ASSERT_TRUE(dpp::hash_vector(md,
+                                     {{r_nonce.data(), r_nonce.size()},
+                                      {i_nonce.data(), i_nonce.size()},
+                                      {pr_x.data(), pr_x.size()},
+                                      {pi_x.data(), pi_x.size()},
+                                      {br_x.data(), br_x.size()},
+                                      {&i_auth_tag, sizeof(i_auth_tag)}},
+                                     expected));
         EXPECT_TRUE(std::equal(expected.begin(), expected.end(), tag.data));
     }
 

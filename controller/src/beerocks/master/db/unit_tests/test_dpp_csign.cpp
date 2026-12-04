@@ -434,8 +434,8 @@ TEST_F(DppCsignTest, PolicyAssemblyRejectsUnauthenticatedSession)
     std::vector<std::string> objects{"stale"};
     bool send = true;
     EXPECT_FALSE(dpp::build_dpp_configuration_objects_from_policy(
-        *database, session, tlvf::mac_from_string("02:00:00:00:00:02"),
-        R"({"netRole":"mapAgent"})", objects, send, error));
+        *database, session, tlvf::mac_from_string("02:00:00:00:00:02"), R"({"netRole":"mapAgent"})",
+        objects, send, error));
     EXPECT_TRUE(objects.empty());
     EXPECT_FALSE(send);
     EXPECT_EQ("DPP connector payload requested before authentication success", error);

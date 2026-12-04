@@ -125,4 +125,21 @@ TEST(BeerocksUtilsTest, bytes_to_hex_string_should_return_empty_for_empty_input)
     EXPECT_TRUE(beerocks::string_utils::bytes_to_hex_string(nullptr, 0).empty());
 }
 
+TEST(BeerocksUtilsTest, has_only_hex_digits_should_accept_hex_digits)
+{
+    EXPECT_TRUE(beerocks::string_utils::has_only_hex_digits("0123456789abcdefABCDEF"));
+    EXPECT_TRUE(beerocks::string_utils::has_only_hex_digits("abc"));
+    EXPECT_TRUE(beerocks::string_utils::has_only_hex_digits(""));
+}
+
+TEST(BeerocksUtilsTest, has_only_hex_digits_should_reject_non_hex_characters)
+{
+    EXPECT_FALSE(beerocks::string_utils::has_only_hex_digits("gg"));
+    EXPECT_FALSE(beerocks::string_utils::has_only_hex_digits("12 34"));
+    EXPECT_FALSE(beerocks::string_utils::has_only_hex_digits("0x12"));
+    EXPECT_FALSE(beerocks::string_utils::has_only_hex_digits(std::string("12\0"
+                                                                         "34",
+                                                                         5)));
+}
+
 } // namespace

@@ -21,24 +21,10 @@
 #include <openssl/core_names.h>
 #endif
 
-#include <cctype>
 #include <ctime>
 
 namespace son {
 namespace controller_dpp {
-
-bool is_hex_string(const std::string &value)
-{
-    if (value.empty() || (value.size() % 2) != 0) {
-        return false;
-    }
-    for (const auto ch : value) {
-        if (!std::isxdigit(static_cast<unsigned char>(ch))) {
-            return false;
-        }
-    }
-    return true;
-}
 
 std::string base64url_encode(const uint8_t *data, size_t len)
 {
@@ -90,7 +76,7 @@ bool parse_rfc3339_utc(const std::string &value, std::time_t &epoch)
 
 bool parse_ec_pubkey_hex(const std::string &hex, DppKeyPtr &out)
 {
-    if (!is_hex_string(hex)) {
+    if (hex.empty() || (hex.size() % 2) != 0 || !beerocks::string_utils::has_only_hex_digits(hex)) {
         return false;
     }
 
@@ -108,7 +94,7 @@ bool parse_ec_pubkey_hex(const std::string &hex, DppKeyPtr &out)
 bool derive_pubkey_hex_from_private(const std::string &hex, std::string &out_hex)
 {
     out_hex.clear();
-    if (!is_hex_string(hex)) {
+    if (hex.empty() || (hex.size() % 2) != 0 || !beerocks::string_utils::has_only_hex_digits(hex)) {
         return false;
     }
 
@@ -174,97 +160,93 @@ bool derive_pubkey_hex_from_private(const std::string &hex, std::string &out_hex
     return !out_hex.empty();
 }
 
-bool ec_key_info(EVP_PKEY *key, std::string &alg, const EVP_MD *&md, size_t &sig_part_len)
+namespace {
+
+/** Fill @a info for a supported DPP curve; returns false for any other NID. */
+bool curve_info_by_nid(int nid, DppCurveInfo &info)
+{
+    switch (nid) {
+    case NID_X9_62_prime256v1:
+        info = {nid, EVP_sha256(), 32};
+        return true;
+    case NID_secp384r1:
+        info = {nid, EVP_sha384(), 48};
+        return true;
+    case NID_secp521r1:
+        info = {nid, EVP_sha512(), 66};
+        return true;
+    default:
+        return false;
+    }
+}
+
+} // namespace
+
+bool ec_curve_info(EVP_PKEY *key, DppCurveInfo &info)
 {
     if (!key) {
         return false;
     }
 
 #if OPENSSL_VERSION_NUMBER < 0x30000000L
-    EC_KEY *ec_key = EVP_PKEY_get0_EC_KEY(key);
-    if (!ec_key) {
-        return false;
-    }
-    const EC_GROUP *group = EC_KEY_get0_group(ec_key);
-    if (!group) {
-        return false;
-    }
-    const int nid = EC_GROUP_get_curve_name(group);
-    sig_part_len  = (EC_GROUP_get_degree(group) + 7) / 8;
-    switch (nid) {
-    case NID_X9_62_prime256v1:
-        alg = "ES256";
-        md  = EVP_sha256();
-        return true;
-    case NID_secp384r1:
-        alg = "ES384";
-        md  = EVP_sha384();
-        return true;
-    case NID_secp521r1:
-        alg = "ES512";
-        md  = EVP_sha512();
-        return true;
-    default:
-        return false;
-    }
+    EC_KEY *ec_key        = EVP_PKEY_get0_EC_KEY(key);
+    const EC_GROUP *group = ec_key ? EC_KEY_get0_group(ec_key) : nullptr;
+    return group && curve_info_by_nid(EC_GROUP_get_curve_name(group), info);
 #else
     char group_name[64] = {};
     size_t group_len    = 0;
     if (EVP_PKEY_get_utf8_string_param(key, OSSL_PKEY_PARAM_GROUP_NAME, group_name,
-                                       sizeof(group_name), &group_len) != 1 ||
-        group_len == 0) {
-        group_name[0] = '\0';
+                                       sizeof(group_name), &group_len) == 1 &&
+        group_len > 0) {
+        const std::string group(group_name, group_len);
+        if (group == "prime256v1" || group == "secp256r1") {
+            return curve_info_by_nid(NID_X9_62_prime256v1, info);
+        }
+        if (group == "secp384r1") {
+            return curve_info_by_nid(NID_secp384r1, info);
+        }
+        if (group == "secp521r1") {
+            return curve_info_by_nid(NID_secp521r1, info);
+        }
     }
 
-    std::string group;
-    if (group_len > 0) {
-        group.assign(group_name, group_len);
-    }
-
-    auto map_by_bits = [&](int bits) -> bool {
-        if (bits <= 0) {
-            return false;
-        }
-        sig_part_len = (bits + 7) / 8;
-        if (bits == 256) {
-            alg = "ES256";
-            md  = EVP_sha256();
-            return true;
-        }
-        if (bits == 384) {
-            alg = "ES384";
-            md  = EVP_sha384();
-            return true;
-        }
-        if (bits == 521) {
-            alg = "ES512";
-            md  = EVP_sha512();
-            return true;
-        }
+    // Fall back to the key size when the group name is missing or unknown.
+    switch (EVP_PKEY_get_bits(key)) {
+    case 256:
+        return curve_info_by_nid(NID_X9_62_prime256v1, info);
+    case 384:
+        return curve_info_by_nid(NID_secp384r1, info);
+    case 521:
+        return curve_info_by_nid(NID_secp521r1, info);
+    default:
         return false;
-    };
-
-    if (group == "prime256v1" || group == "secp256r1") {
-        sig_part_len = 32;
-        alg          = "ES256";
-        md           = EVP_sha256();
-        return true;
     }
-    if (group == "secp384r1") {
-        sig_part_len = 48;
-        alg          = "ES384";
-        md           = EVP_sha384();
-        return true;
-    }
-    if (group == "secp521r1") {
-        sig_part_len = 66;
-        alg          = "ES512";
-        md           = EVP_sha512();
-        return true;
-    }
-
-    return map_by_bits(EVP_PKEY_get_bits(key));
 #endif
+}
+
+bool ec_key_info(EVP_PKEY *key, std::string &alg, const EVP_MD *&md, size_t &sig_part_len)
+{
+    DppCurveInfo info{};
+    if (!ec_curve_info(key, info)) {
+        return false;
+    }
+
+    switch (info.nid) {
+    case NID_X9_62_prime256v1:
+        alg = "ES256";
+        break;
+    case NID_secp384r1:
+        alg = "ES384";
+        break;
+    case NID_secp521r1:
+        alg = "ES512";
+        break;
+    default:
+        return false;
+    }
+    md           = info.md;
+    sig_part_len = info.coord_len;
+    return true;
 }
 
 bool compute_csign_kid(const std::string &csign_pub_hex, std::string &kid)
@@ -328,7 +310,7 @@ bool compute_csign_kid(const std::string &csign_pub_hex, std::string &kid)
 
 bool parse_ec_private_key_hex(const std::string &hex, DppKeyPtr &out)
 {
-    if (!is_hex_string(hex)) {
+    if (hex.empty() || (hex.size() % 2) != 0 || !beerocks::string_utils::has_only_hex_digits(hex)) {
         return false;
     }
 
