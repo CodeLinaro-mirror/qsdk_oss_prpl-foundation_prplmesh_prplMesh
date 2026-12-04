@@ -1899,7 +1899,16 @@ static void event_ieee1905_network_enable_changed(const char *const sig_name,
     }
 }
 
-// Imports or replaces the URI stored for alias; an empty URI withdraws it.
+/**
+ * @brief Import or replace the DPP URI stored for a ProvisionedDPP alias; an empty URI
+ *        withdraws it.
+ *
+ * On a change the Controller is notified to reconcile onboarding and CCE policy.
+ *
+ * @param[in] alias ProvisionedDPP Alias; null or empty is rejected.
+ * @param[in] dpp_uri DPPURI value; null or empty removes the stored URI.
+ * @param[in] event_name Data model event ("added" or "changed") used in the trigger reason.
+ */
 static void sync_provisioned_dpp(const char *alias, const char *dpp_uri,
                                  const std::string &event_name)
 {
@@ -1956,6 +1965,15 @@ static void sync_provisioned_dpp(const char *alias, const char *dpp_uri,
                                                      " alias=" + alias);
 }
 
+/**
+ * @brief Handle dm:object-changed on a ProvisionedDPP instance.
+ *
+ * Reads the current Alias and DPPURI from the instance and calls sync_provisioned_dpp().
+ *
+ * @param[in] sig_name Signal name (unused).
+ * @param[in] data Signal data from the data model.
+ * @param[in] priv Private data (unused).
+ */
 static void event_provisioned_dpp_changed(const char *const sig_name, const amxc_var_t *const data,
                                           void *const priv)
 {
@@ -1974,7 +1992,16 @@ static void event_provisioned_dpp_changed(const char *const sig_name, const amxc
     free(dpp_uri);
 }
 
-// Values given at creation raise only dm:instance-added, never dm:object-changed.
+/**
+ * @brief Handle dm:instance-added on ProvisionedDPP.
+ *
+ * Values given at creation raise only dm:instance-added, never dm:object-changed, so a
+ * DPPURI set at creation is imported here. An instance without DPPURI is ignored.
+ *
+ * @param[in] sig_name Signal name (unused).
+ * @param[in] data Signal data from the data model.
+ * @param[in] priv Private data (unused).
+ */
 static void event_provisioned_dpp_added(const char *const sig_name, const amxc_var_t *const data,
                                         void *const priv)
 {
@@ -1987,6 +2014,15 @@ static void event_provisioned_dpp_added(const char *const sig_name, const amxc_v
     sync_provisioned_dpp(GETP_CHAR(data, "parameters.Alias"), dpp_uri, "added");
 }
 
+/**
+ * @brief Handle dm:instance-removed on ProvisionedDPP.
+ *
+ * Removes the stored URI for the instance Alias and notifies the Controller.
+ *
+ * @param[in] sig_name Signal name (unused).
+ * @param[in] data Signal data from the data model.
+ * @param[in] priv Private data (unused).
+ */
 static void event_provisioned_dpp_removed(const char *const sig_name, const amxc_var_t *const data,
                                           void *const priv)
 {

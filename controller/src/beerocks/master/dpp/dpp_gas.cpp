@@ -30,6 +30,19 @@ constexpr uint8_t k_gas_comeback_response = 0x0D;
 constexpr uint8_t k_dpp_attr_id_msb = 0x10;
 constexpr size_t k_dpp_attr_hdr_len = 4;
 
+/**
+ * @brief Locate the Query Request in a GAS Initial Request frame body.
+ *
+ * The leading Action byte (0x0A) is optional. The Advertisement Protocol element is
+ * skipped without checking its content.
+ *
+ * @param[in] encap GAS frame body.
+ * @param[out] dialog_token Dialog Token; may be set even when parsing fails.
+ * @param[out] query_offset Offset of the Query Request in @a encap.
+ * @param[out] query_len Query Request length; may be set even when parsing fails.
+ * @return true if the frame layout is valid and the Query Request fits in @a encap,
+ *         false otherwise.
+ */
 bool parse_gas_initial_request(const std::vector<uint8_t> &encap, uint8_t &dialog_token,
                                size_t &query_offset, size_t &query_len)
 {

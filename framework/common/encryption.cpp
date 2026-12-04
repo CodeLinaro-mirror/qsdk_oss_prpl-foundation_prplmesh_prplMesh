@@ -545,6 +545,12 @@ namespace {
 constexpr size_t k_aes_block_size = 16;
 
 #if OPENSSL_VERSION_NUMBER < 0x30000000L
+/**
+ * @brief Select the AES-CBC cipher used by CMAC for a key length.
+ *
+ * @param[in] key_len Key length in bytes (16, 24 or 32).
+ * @return The matching EVP cipher, or nullptr for an unsupported length.
+ */
 const EVP_CIPHER *aes_cmac_cipher_for_key_len(size_t key_len)
 {
     switch (key_len) {
@@ -560,6 +566,12 @@ const EVP_CIPHER *aes_cmac_cipher_for_key_len(size_t key_len)
 }
 #endif
 
+/**
+ * @brief Select the AES-CTR cipher for a key length.
+ *
+ * @param[in] key_len Key length in bytes (16, 24 or 32).
+ * @return The matching EVP cipher, or nullptr for an unsupported length.
+ */
 const EVP_CIPHER *aes_ctr_cipher_for_key_len(size_t key_len)
 {
     switch (key_len) {
@@ -575,6 +587,16 @@ const EVP_CIPHER *aes_ctr_cipher_for_key_len(size_t key_len)
 }
 
 #if OPENSSL_VERSION_NUMBER < 0x30000000L
+/**
+ * @brief Compute an AES-CMAC (RFC 4493) tag.
+ *
+ * @param[in] key AES key.
+ * @param[in] key_len Key length in bytes (16, 24 or 32).
+ * @param[in] data Input data; may be nullptr when @a data_len is 0.
+ * @param[in] data_len Length of @a data in bytes.
+ * @param[out] mac 16-byte tag.
+ * @return true on success, false on invalid input or a crypto failure.
+ */
 bool aes_cmac(const uint8_t *key, size_t key_len, const uint8_t *data, size_t data_len,
               uint8_t *mac)
 {
@@ -596,6 +618,16 @@ bool aes_cmac(const uint8_t *key, size_t key_len, const uint8_t *data, size_t da
     return ok;
 }
 #else
+/**
+ * @brief Compute an AES-CMAC (RFC 4493) tag.
+ *
+ * @param[in] key AES key.
+ * @param[in] key_len Key length in bytes (16, 24 or 32).
+ * @param[in] data Input data; may be nullptr when @a data_len is 0.
+ * @param[in] data_len Length of @a data in bytes.
+ * @param[out] mac 16-byte tag.
+ * @return true on success, false on invalid input or a crypto failure.
+ */
 bool aes_cmac(const uint8_t *key, size_t key_len, const uint8_t *data, size_t data_len,
               uint8_t *mac)
 {
@@ -636,6 +668,11 @@ bool aes_cmac(const uint8_t *key, size_t key_len, const uint8_t *data, size_t da
 }
 #endif
 
+/**
+ * @brief Double a 16-byte block in GF(2^128) (RFC 5297 dbl()), in place.
+ *
+ * @param[in,out] block 16-byte block.
+ */
 void aes_siv_dbl(uint8_t *block)
 {
     const uint8_t carry = block[0] & 0x80;
@@ -648,6 +685,12 @@ void aes_siv_dbl(uint8_t *block)
     }
 }
 
+/**
+ * @brief XOR a 16-byte block into another, in place.
+ *
+ * @param[in,out] dst 16-byte block that is modified.
+ * @param[in] src 16-byte block to XOR in.
+ */
 void aes_siv_xor_block(uint8_t *dst, const uint8_t *src)
 {
     for (size_t i = 0; i < k_aes_block_size; ++i) {
@@ -655,6 +698,16 @@ void aes_siv_xor_block(uint8_t *dst, const uint8_t *src)
     }
 }
 
+/**
+ * @brief XOR a buffer into the last bytes of another buffer (RFC 5297 xorend), in place.
+ *
+ * Does nothing if @a data_len is smaller than @a src_len.
+ *
+ * @param[in,out] data Buffer whose tail is modified.
+ * @param[in] data_len Length of @a data in bytes.
+ * @param[in] src Bytes to XOR in.
+ * @param[in] src_len Length of @a src in bytes.
+ */
 void aes_siv_xor_end(uint8_t *data, size_t data_len, const uint8_t *src, size_t src_len)
 {
     if (data_len < src_len) {
@@ -665,6 +718,13 @@ void aes_siv_xor_end(uint8_t *data, size_t data_len, const uint8_t *src, size_t 
     }
 }
 
+/**
+ * @brief Pad data to one 16-byte block (RFC 5297 pad()): the data, then 0x80, then zeros.
+ *
+ * @param[out] pad 16-byte output block.
+ * @param[in] data Data to pad; may be nullptr when @a data_len is 0.
+ * @param[in] data_len Length of @a data in bytes; at most 16.
+ */
 void aes_siv_pad_block(uint8_t *pad, const uint8_t *data, size_t data_len)
 {
     std::memset(pad, 0, k_aes_block_size);
@@ -676,12 +736,30 @@ void aes_siv_pad_block(uint8_t *pad, const uint8_t *data, size_t data_len)
     }
 }
 
+/**
+ * @brief Clear the two IV bits that RFC 5297 requires before AES-CTR.
+ *
+ * @param[in,out] iv 16-byte IV; the top bit of bytes 8 and 12 is cleared.
+ */
 void clear_siv_ctr_iv_bits(uint8_t iv[k_aes_block_size])
 {
     iv[8] &= 0x7f;
     iv[12] &= 0x7f;
 }
 
+/**
+ * @brief Compute the S2V synthetic IV (RFC 5297 section 2.4) over a list of elements.
+ *
+ * The last element is the plaintext; the others are associated data.
+ *
+ * @param[in] key S2V (CMAC) key.
+ * @param[in] key_len Length of @a key in bytes (16, 24 or 32).
+ * @param[in] num_elem Number of elements; 0 gives the S2V of the empty list.
+ * @param[in] addr Pointer to each element.
+ * @param[in] len Length of each element in bytes.
+ * @param[out] mac 16-byte synthetic IV.
+ * @return true on success, false on invalid input or a CMAC failure.
+ */
 bool aes_siv_s2v(const uint8_t *key, size_t key_len, size_t num_elem, const uint8_t *const *addr,
                  const size_t *len, uint8_t *mac)
 {
@@ -724,6 +802,16 @@ bool aes_siv_s2v(const uint8_t *key, size_t key_len, size_t num_elem, const uint
     return aes_cmac(key, key_len, tmp, k_aes_block_size, mac);
 }
 
+/**
+ * @brief Encrypt or decrypt a buffer in place with AES-CTR (the same operation for both).
+ *
+ * @param[in] key AES-CTR key.
+ * @param[in] key_len Length of @a key in bytes (16, 24 or 32).
+ * @param[in] iv 16-byte initial counter block.
+ * @param[in,out] data Buffer to transform; may be nullptr when @a data_len is 0.
+ * @param[in] data_len Length of @a data in bytes.
+ * @return true on success, false on invalid input or a crypto failure.
+ */
 bool aes_siv_ctr_crypt(const uint8_t *key, size_t key_len, uint8_t iv[k_aes_block_size],
                        uint8_t *data, size_t data_len)
 {
@@ -810,11 +898,6 @@ bool aes_siv_encrypt(const uint8_t *key, size_t key_len, const uint8_t *plain, s
     return true;
 }
 
-/**
- * Authenticate and decrypt SIV-tag-prefixed ciphertext using a 32-, 48-, or 64-byte key
- * and the supplied associated-data elements. Return true only after tag verification;
- * a valid tag-only input produces empty plaintext.
- */
 bool aes_siv_decrypt(const uint8_t *key, size_t key_len, const uint8_t *wrapped, size_t wrapped_len,
                      const uint8_t **ad, const size_t *ad_len, size_t ad_count,
                      std::vector<uint8_t> &plain)

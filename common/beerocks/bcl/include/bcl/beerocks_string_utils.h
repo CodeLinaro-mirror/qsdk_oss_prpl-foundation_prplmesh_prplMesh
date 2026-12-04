@@ -146,6 +146,12 @@ public:
 
     /**
      * @brief Decode a base64url string (RFC 4648 with URL-safe alphabet).
+     *
+     * Padding is optional.
+     *
+     * @param [in] input base64url string.
+     * @param [out] output Decoded bytes; cleared on failure.
+     * @return true on success, false if @a input has a character outside the alphabet.
      */
     static bool base64_url_decode(const std::string &input, std::string &output);
 
