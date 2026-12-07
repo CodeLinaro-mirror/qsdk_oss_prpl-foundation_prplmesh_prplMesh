@@ -413,6 +413,8 @@ private:
                                                ieee1905_1::CmduMessageRx &cmdu_rx);
     bool handle_cmdu_1905_channel_selection_response(const sMacAddr &src_mac,
                                                      ieee1905_1::CmduMessageRx &cmdu_rx);
+    bool handle_cmdu_1905_channel_preference_report(const sMacAddr &src_mac,
+                                                    ieee1905_1::CmduMessageRx &cmdu_rx);
     bool handle_cmdu_1905_channel_scan_report(const sMacAddr &src_mac,
                                               ieee1905_1::CmduMessageRx &cmdu_rx);
     bool handle_cmdu_1905_operating_channel_report(const sMacAddr &src_mac,
