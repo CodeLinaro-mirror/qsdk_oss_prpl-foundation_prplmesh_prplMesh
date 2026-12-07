@@ -186,7 +186,7 @@ void CacFsm::config_fsm()
         // nothing to terminate
         .on(fsm_event::CAC_TERMINATION_REQUEST, fsm_state::IDLE)
 
-        // send preference report when SWITCH_CHANNEL_REPORT event is received in IDLE state
+        // Report unsolicited switches with a radar/coexistence preference-change reason.
         .on(fsm_event::SWITCH_CHANNEL_REPORT, {fsm_state::IDLE},
             [&](TTransition &transition, const void *args) -> bool {
                 auto switch_channel_report =
@@ -199,11 +199,16 @@ void CacFsm::config_fsm()
                     !switch_channel_report->switch_channel_notification) {
                     return false;
                 }
-                m_ifname = switch_channel_report->switch_channel_notification->ifname;
-
                 const auto &notification = *switch_channel_report->switch_channel_notification;
-                auto db                  = AgentDB::get();
-                auto radio               = db->radio(m_ifname);
+                // Normal channel selection and duplicate CSAs do not imply a preference change.
+                // Coordinated CAC completion is reported from the active states.
+                if (notification.ap_channel_switch.switch_reason == CH_SWITCH_REASON_UNKNOWN) {
+                    return false;
+                }
+                m_ifname = notification.ifname;
+
+                auto db    = AgentDB::get();
+                auto radio = db->radio(m_ifname);
                 if (radio && radio->cac_termination.is_active(m_now()) &&
                     notification.ap_channel_switch.switch_reason != CH_SWITCH_REASON_RADAR &&
                     (notification.ap_channel_switch.channel ==
