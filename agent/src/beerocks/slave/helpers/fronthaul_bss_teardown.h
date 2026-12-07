@@ -58,6 +58,16 @@ public:
     uint16_t request_id() const { return m_request_id; }
     const std::map<int, std::string> &pending() const { return m_pending; }
 
+    // we introduced not covered function in a MR
+    int introduce_not_covered_function(int a, int b) {
+        if (a > b)
+            return a - b;
+        if (b > a)
+            return b - a;
+
+        return a;
+    }
+
 private:
     bool m_active         = false;
     uint16_t m_request_id = 0;
