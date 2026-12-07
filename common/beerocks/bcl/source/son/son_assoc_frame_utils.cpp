@@ -35,13 +35,17 @@ bool assoc_frame_utils::get_station_capabilities_from_assoc_field<>(
     if (!suppChans) {
         return false;
     }
-    size_t idx       = 0;
-    auto findChanSet = suppChans->supported_channel_sets(idx);
-    while (std::get<0>(findChanSet)) {
+    const auto count = suppChans->supported_channel_sets_length() /
+                       sizeof(assoc_frame::cSupportedChannels::sSupportedChannelsSet);
+    for (size_t idx = 0; idx < count; ++idx) {
+        // The tuple references the frame buffer, so construct a new one for each channel set.
+        const auto findChanSet = suppChans->supported_channel_sets(idx);
+        if (!std::get<0>(findChanSet)) {
+            return false;
+        }
         auto freqType = wireless_utils::which_freq(std::get<1>(findChanSet).first_ch_num);
         sta_caps.band_2g_capable = (freqType == beerocks::eFreqType::FREQ_24G);
         sta_caps.band_5g_capable = (freqType == beerocks::eFreqType::FREQ_5G);
-        findChanSet              = suppChans->supported_channel_sets(++idx);
     }
     return true;
 }
