@@ -666,10 +666,24 @@ bool Controller::handle_cmdu_1905_1_message(uint32_t iface_index, const sMacAddr
     case ieee1905_1::eMessageType::LINK_METRIC_RESPONSE_MESSAGE:
     case ieee1905_1::eMessageType::UNASSOCIATED_STA_LINK_METRICS_RESPONSE_MESSAGE:
     case ieee1905_1::eMessageType::CLIENT_CAPABILITY_REPORT_MESSAGE:
-    case ieee1905_1::eMessageType::CHANNEL_PREFERENCE_REPORT_MESSAGE:
     case ieee1905_1::eMessageType::CHANNEL_SELECTION_RESPONSE_MESSAGE:
 
         return true;
+    case ieee1905_1::eMessageType::CHANNEL_PREFERENCE_REPORT_MESSAGE: {
+        // Processed and acknowledged by dynamic_channel_selection_r2_task. The report must be
+        // acknowledged even when that task is disabled (EasyMesh section 8.2.3).
+        if (database.get_dynamic_channel_selection_r2_task_id() > 0) {
+            return true;
+        }
+        auto mid = cmdu_rx.getMessageId();
+        if (!cmdu_tx.create(mid, ieee1905_1::eMessageType::ACK_MESSAGE)) {
+            LOG(ERROR) << "cmdu creation of type ACK_MESSAGE, has failed";
+            return false;
+        }
+        LOG(DEBUG) << "DCS R2 task not running, sending ACK for CHANNEL_PREFERENCE_REPORT, mid="
+                   << std::dec << int(mid);
+        return son_actions::send_cmdu_to_agent(src_mac, cmdu_tx, database);
+    }
     default:
         break;
     }
