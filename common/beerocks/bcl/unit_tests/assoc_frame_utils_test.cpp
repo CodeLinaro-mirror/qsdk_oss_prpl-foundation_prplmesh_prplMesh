@@ -59,6 +59,32 @@ TEST(parse_station_capabilities, rejects_truncated_information_element_payload)
     EXPECT_EQ(nullptr, assoc_frame);
 }
 
+TEST(parse_station_capabilities, preserves_association_frame_with_multiple_channel_sets)
+{
+    std::vector<uint8_t> assoc_req_frame_body_buffer = {
+        0x11, 0x11, 0x0a, 0x00, // Capability information and listen interval
+        0x00, 0x00,             // Empty SSID information element
+        0x01, 0x01, 0x6c,       // Supported rate: 54 Mbps
+        0x24, 0x06,             // Supported Channels: three channel sets
+        0x24, 0x04,             // First channel 36, four channels
+        0x64, 0x0b,             // First channel 100, eleven channels
+        0xb5, 0x01,             // First channel 181, one channel
+    };
+
+    auto assoc_frame = assoc_frame::AssocReqFrame::parse(
+        assoc_req_frame_body_buffer.data(), assoc_req_frame_body_buffer.size(),
+        assoc_frame::AssocReqFrame::ASSOCIATION_REQUEST);
+    ASSERT_NE(nullptr, assoc_frame);
+
+    const auto original_frame = assoc_req_frame_body_buffer;
+
+    beerocks::message::sRadioCapabilities caps = {};
+    ASSERT_TRUE(
+        son::assoc_frame_utils::get_station_capabilities_from_assoc_frame(assoc_frame, caps));
+
+    EXPECT_EQ(original_frame, assoc_req_frame_body_buffer);
+}
+
 TEST(parse_station_capabilities, sta_caps_from_rcvd_raw_data)
 {
     /*
