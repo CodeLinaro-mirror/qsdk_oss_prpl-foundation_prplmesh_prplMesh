@@ -32,7 +32,17 @@ if (BUILD_TESTS)
 
     install(TARGETS ${PROJECT_NAME} DESTINATION tests)
     add_test(NAME ${PROJECT_NAME} COMMAND $<TARGET_FILE:${PROJECT_NAME}>)
-endif()
+
+    # --- AFC EasyMesh TLV / reason-code / action-opcode coverage ---
+    set(afc_tlv_test_name afc_easymesh_tlv_unit_tests)
+    add_executable(${afc_tlv_test_name}
+        ${CMAKE_CURRENT_LIST_DIR}/afc_easymesh_tlv_test.cpp
+    )
+
+    if (COVERAGE)
+        set_target_properties(${afc_tlv_test_name} PROPERTIES COMPILE_FLAGS "--coverage -fPIC -O0")
+        set_target_properties(${afc_tlv_test_name} PROPERTIES LINK_FLAGS "--coverage")
+    endif()
 
     target_link_libraries(${afc_tlv_test_name}
         PRIVATE

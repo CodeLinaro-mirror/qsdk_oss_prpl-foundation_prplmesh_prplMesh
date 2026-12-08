@@ -7,6 +7,7 @@
  */
 
 #include "controller.h"
+#include "afc_spectrum_parser.h"
 #include "periodic/persistent_data_commit_operation.h"
 #include "periodic/persistent_database_aging.h"
 #include "son_actions.h"
@@ -32,6 +33,7 @@
 #include "tasks/dynamic_channel_selection_task.h"
 
 #include <bcl/beerocks_backport.h>
+#include <bcl/beerocks_defines.h>
 #include <bcl/beerocks_utils.h>
 #include <bcl/beerocks_version.h>
 #include <bcl/beerocks_wifi_channel.h>
@@ -69,6 +71,7 @@
 #include <tlvf/wfa_map/tlvAssociatedStaTrafficStats.h>
 #include <tlvf/wfa_map/tlvAssociatedWiFi6StaStatusReport.h>
 #include <tlvf/wfa_map/tlvAvailableSpectrumInquiryRequest.h>
+#include <tlvf/wfa_map/tlvAvailableSpectrumInquiryResponse.h>
 #include <tlvf/wfa_map/tlvBackhaulStaMldConfiguration.h>
 #include <tlvf/wfa_map/tlvBackhaulStaRadioCapabilities.h>
 #include <tlvf/wfa_map/tlvBackhaulSteeringResponse.h>
@@ -112,6 +115,8 @@
 #include <tlvf/wfa_map/tlvWifi7AgentCapabilities.h>
 
 #include <net/if.h> // if_nametoindex
+
+#include <algorithm>
 
 #ifdef ENABLE_VBSS
 #include "../../../vbss/vbss_actions.h"
@@ -2475,7 +2480,328 @@ bool Controller::handle_cmdu_1905_available_spectrum_inquiry_message(
         return false;
     }
     LOG(DEBUG) << "sending ACK message back to agent, mid=" << std::hex << int(mid);
-    return son_actions::send_cmdu_to_agent(src_mac, cmdu_tx, database);
+    if (!son_actions::send_cmdu_to_agent(src_mac, cmdu_tx, database)) {
+        LOG(ERROR) << "Failed to send ACK for AVAILABLE_SPECTRUM_INQUIRY_MESSAGE";
+        return false;
+    }
+
+    auto agent = database.get_agent(src_mac);
+    if (!agent) {
+        LOG(ERROR) << "Agent not found for AVAILABLE_SPECTRUM_INQUIRY_MESSAGE: " << src_mac;
+        return false;
+    }
+
+    std::string inquiry_request;
+    std::string inquiry_response;
+
+    if (auto request_tlv = cmdu_rx.getClass<wfa_map::tlvAvailableSpectrumInquiryRequest>()) {
+        const auto request_len = request_tlv->available_spectrum_inquiry_request_obj_length();
+        if (request_len > 0 && request_tlv->available_spectrum_inquiry_request_obj(0)) {
+            inquiry_request.assign(reinterpret_cast<const char *>(
+                                       request_tlv->available_spectrum_inquiry_request_obj(0)),
+                                   request_len);
+        }
+    } else {
+        LOG(ERROR) << "Missing tlvAvailableSpectrumInquiryRequest";
+        return false;
+    }
+
+    if (auto response_tlv = cmdu_rx.getClass<wfa_map::tlvAvailableSpectrumInquiryResponse>()) {
+        const auto response_len = response_tlv->available_spectrum_inquiry_response_obj_length();
+        if (response_len > 0 && response_tlv->available_spectrum_inquiry_response_obj(0)) {
+            inquiry_response.assign(reinterpret_cast<const char *>(
+                                        response_tlv->available_spectrum_inquiry_response_obj(0)),
+                                    response_len);
+        }
+    } else {
+        LOG(ERROR) << "Missing tlvAvailableSpectrumInquiryResponse";
+        return false;
+    }
+
+    if (!database.dm_set_afc_available_spectrum_inquiry(agent, inquiry_request, inquiry_response)) {
+        LOG(ERROR) << "Failed to store AFC Available Spectrum Inquiry on datamodel";
+    }
+
+    std::string grant_reason;
+    const bool usable_grant = son::afc_spectrum_parser::is_usable_grant(
+        inquiry_request, inquiry_response, std::time(nullptr), grant_reason);
+    if (!usable_grant) {
+        LOG(WARNING) << "AFC inquiry from agent " << src_mac
+                     << " is not a usable grant: " << grant_reason
+                     << "; clearing AFC channel preferences and power limits";
+    }
+
+    std::vector<son::afc_spectrum_parser::sAvailableChannel> afc_available_channels;
+    std::vector<son::afc_spectrum_parser::sAvailableFrequencyRange> afc_frequency_ranges;
+    if (usable_grant) {
+        // A frequency-range grant (channel inquiry disabled) has availableFrequencyInfo and
+        // maxPsd instead of availableChannelInfo.
+        if (!son::afc_spectrum_parser::parse_available_channel_info(inquiry_response,
+                                                                    afc_available_channels)) {
+            son::afc_spectrum_parser::parse_available_frequency_info(inquiry_response,
+                                                                     afc_frequency_ranges);
+        }
+    }
+
+    // The agent's Channel Preference TLVs are authoritative for which channels it can use;
+    // the AFC JSON only provides the allowed power.
+    for (const auto &channel_preference_tlv :
+         cmdu_rx.getClassList<wfa_map::tlvChannelPreference>()) {
+        const auto &radio_uid = channel_preference_tlv->radio_uid();
+        if (database.get_radio_freq_type(radio_uid) != beerocks::eFreqType::FREQ_6G) {
+            continue;
+        }
+
+        auto radio = database.get_radio_by_uid(radio_uid);
+        if (!radio) {
+            LOG(ERROR) << "Unknown radio in AFC inquiry Channel Preference TLV: " << radio_uid;
+            continue;
+        }
+
+        if (!usable_grant) {
+            LOG(WARNING) << "Ignoring AFC inquiry Channel Preference TLV for radio " << radio_uid;
+            continue;
+        }
+
+        radio->afc_channel_preference_applied = true;
+
+        database.clear_channel_preference(radio_uid);
+        for (size_t i = 0; i < channel_preference_tlv->operating_classes_list_length(); i++) {
+            if (!std::get<0>(channel_preference_tlv->operating_classes_list(i))) {
+                LOG(ERROR) << "Invalid operating class in AFC inquiry tlvChannelPreference";
+                continue;
+            }
+            auto &operating_class  = std::get<1>(channel_preference_tlv->operating_classes_list(i));
+            const auto &op_cls_num = operating_class.operating_class();
+            const auto &op_cls_flags = operating_class.flags();
+
+            for (size_t j = 0; j < operating_class.channel_list_length(); j++) {
+                const auto channel = operating_class.channel_list(j);
+                if (!channel) {
+                    continue;
+                }
+                if (!database.set_channel_preference(radio_uid, op_cls_num, *channel,
+                                                     op_cls_flags.preference)) {
+                    LOG(ERROR) << "Failed to update Channel Preference from AFC inquiry";
+                    return false;
+                }
+            }
+        }
+    }
+
+    const auto normalize_bw = [](beerocks::eWiFiBandwidth bw) {
+        return bw >= beerocks::eWiFiBandwidth::BANDWIDTH_320_1
+                   ? beerocks::eWiFiBandwidth::BANDWIDTH_320
+                   : bw;
+    };
+
+    const auto bandwidth_mhz = [](beerocks::eWiFiBandwidth bw) -> uint16_t {
+        switch (bw) {
+        case beerocks::eWiFiBandwidth::BANDWIDTH_20:
+            return 20;
+        case beerocks::eWiFiBandwidth::BANDWIDTH_40:
+            return 40;
+        case beerocks::eWiFiBandwidth::BANDWIDTH_80:
+        case beerocks::eWiFiBandwidth::BANDWIDTH_80_80:
+            return 80;
+        case beerocks::eWiFiBandwidth::BANDWIDTH_160:
+            return 160;
+        case beerocks::eWiFiBandwidth::BANDWIDTH_320:
+        case beerocks::eWiFiBandwidth::BANDWIDTH_320_1:
+        case beerocks::eWiFiBandwidth::BANDWIDTH_320_2:
+            return 320;
+        default:
+            return 0;
+        }
+    };
+
+    dynamic_channel_selection_r2_task::sAvailableSpectrumInquiryEvent inquiry_event = {};
+    inquiry_event.agent_mac                                                         = src_mac;
+    std::vector<sMacAddr> radios_to_refresh_preference;
+
+    for (const auto &radio_iter : agent->radios) {
+        const auto &radio_uid = radio_iter.first;
+        auto radio            = radio_iter.second;
+        if (!radio || database.get_radio_freq_type(radio_uid) != beerocks::eFreqType::FREQ_6G) {
+            continue;
+        }
+
+        // AFC entries are keyed by (operating class, channelCfi), where the CFI is the center
+        // channel for operating classes wider than 20 MHz.
+        const uint8_t current_operating_class =
+            son::wireless_utils::get_operating_class_by_channel(radio->wifi_channel);
+        const auto current_key =
+            std::make_pair(current_operating_class,
+                           current_operating_class == 0
+                               ? uint8_t(0)
+                               : son::wireless_utils::get_center_channel(
+                                     radio->wifi_channel.get_channel(), current_operating_class,
+                                     radio->wifi_channel.get_bandwidth()));
+
+        const bool prev_limit_valid = radio->afc_transmit_power_limit_valid;
+        const int8_t prev_limit_dbm = radio->afc_transmit_power_limit_dbm;
+        const auto prev_eirp_it     = radio->afc_max_eirp_dbm.find(current_key);
+        const bool prev_eirp_valid  = prev_eirp_it != radio->afc_max_eirp_dbm.end();
+        const int8_t prev_eirp_dbm  = prev_eirp_valid ? prev_eirp_it->second : 0;
+
+        database.clear_afc_max_eirp(radio_uid);
+
+        if (!usable_grant) {
+            // The grant is device-wide, so it no longer restricts any radio: drop the inquiry
+            // preferences and fetch the agent's regular ones. A usable inquiry without a TLV
+            // for this radio may have been sent for another radio, so it is left alone.
+            if (radio->afc_channel_preference_applied) {
+                database.clear_channel_preference(radio_uid);
+                radio->afc_channel_preference_applied = false;
+                radios_to_refresh_preference.push_back(radio_uid);
+            }
+            continue;
+        }
+
+        // A channel is allowed if the agent did not mark it non-operable and the radio supports
+        // its bandwidth.
+        std::vector<son::afc_spectrum_parser::sAvailableChannel> allowed_channels;
+        bool current_channel_allowed = false;
+        for (const auto &entry : afc_available_channels) {
+            const auto key = std::make_pair(entry.operating_class, entry.channel);
+            if (entry.max_eirp_valid) {
+                database.set_afc_max_eirp(radio_uid, entry.operating_class, entry.channel,
+                                          entry.max_eirp_dbm);
+            }
+
+            const auto pref_it = radio->channel_preference_report.find(key);
+            if (pref_it != radio->channel_preference_report.end() &&
+                pref_it->second ==
+                    uint8_t(beerocks::eChannelPreferenceRankingConsts::NON_OPERABLE)) {
+                continue;
+            }
+            const auto entry_bw = normalize_bw(
+                son::wireless_utils::operating_class_to_bandwidth(entry.operating_class));
+            if (std::none_of(radio->supported_channels.begin(), radio->supported_channels.end(),
+                             [&](const beerocks::WifiChannel &chan) {
+                                 return chan.get_freq_type() == beerocks::eFreqType::FREQ_6G &&
+                                        normalize_bw(chan.get_bandwidth()) == entry_bw;
+                             })) {
+                continue;
+            }
+
+            allowed_channels.push_back(entry);
+            if (key == current_key) {
+                current_channel_allowed = true;
+            }
+        }
+
+        int8_t limit_dbm = 0;
+        // The CSR has no target channel. The TLV is one EIRP per 20 MHz for the
+        // radio, taken from the channel it is on now.
+        std::vector<son::afc_spectrum_parser::sAvailableChannel> current_channel_entry;
+        for (const auto &entry : allowed_channels) {
+            if (std::make_pair(entry.operating_class, entry.channel) == current_key) {
+                current_channel_entry.push_back(entry);
+                break;
+            }
+        }
+        if (son::afc_spectrum_parser::select_transmit_power_limit_dbm(current_channel_entry,
+                                                                      limit_dbm)) {
+            database.set_afc_transmit_power_limit(radio_uid, limit_dbm);
+            LOG(INFO) << "AFC Transmit Power Limit for radio " << radio_uid << ": "
+                      << int(limit_dbm) << " dBm from current channel " << int(current_key.second)
+                      << " operating class " << int(current_key.first);
+        } else if (!afc_frequency_ranges.empty()) {
+            // No channelCfi: the operating channel is allowed when its whole bandwidth sits inside
+            // the granted frequency ranges and the agent did not mark it non-operable.
+            const uint16_t center_mhz = radio->wifi_channel.get_center_frequency();
+            const uint16_t width_mhz  = bandwidth_mhz(radio->wifi_channel.get_bandwidth());
+            const bool covered =
+                center_mhz >= width_mhz / 2 &&
+                son::afc_spectrum_parser::frequency_ranges_cover(
+                    afc_frequency_ranges, center_mhz - width_mhz / 2, center_mhz + width_mhz / 2);
+            const auto pref_it = radio->channel_preference_report.find(current_key);
+            const bool marked_non_operable =
+                pref_it != radio->channel_preference_report.end() &&
+                pref_it->second == uint8_t(beerocks::eChannelPreferenceRankingConsts::NON_OPERABLE);
+            current_channel_allowed = covered && !marked_non_operable;
+
+            // maxPsd is dBm/MHz. The TLV is EIRP per 20 MHz, so the conversion is
+            // PSD + 10*log10(20), using the ranges that cover the current channel.
+            const bool span_known        = center_mhz >= width_mhz / 2 && width_mhz > 0;
+            const uint16_t occupied_low  = span_known ? center_mhz - width_mhz / 2 : 0;
+            const uint16_t occupied_high = span_known ? center_mhz + width_mhz / 2 : 0;
+            std::vector<son::afc_spectrum_parser::sAvailableFrequencyRange> allowed_ranges;
+            for (const auto &range : afc_frequency_ranges) {
+                if (!span_known || range.high_frequency_mhz <= occupied_low ||
+                    range.low_frequency_mhz >= occupied_high) {
+                    continue;
+                }
+                const uint8_t channel = son::afc_spectrum_parser::frequency_range_to_6ghz_channel(
+                    range.low_frequency_mhz, range.high_frequency_mhz);
+                if (channel != 0) {
+                    const auto range_pref = radio->channel_preference_report.find(
+                        std::make_pair(uint8_t(131), channel));
+                    if (range_pref != radio->channel_preference_report.end() &&
+                        range_pref->second ==
+                            uint8_t(beerocks::eChannelPreferenceRankingConsts::NON_OPERABLE)) {
+                        continue;
+                    }
+                }
+                allowed_ranges.push_back(range);
+            }
+            if (son::afc_spectrum_parser::select_transmit_power_limit_from_psd(allowed_ranges,
+                                                                               limit_dbm)) {
+                database.set_afc_transmit_power_limit(radio_uid, limit_dbm);
+                LOG(INFO) << "AFC Transmit Power Limit for radio " << radio_uid << ": "
+                          << int(limit_dbm) << " dBm per 20 MHz from " << allowed_ranges.size()
+                          << " frequency range(s) covering the current channel";
+            }
+        }
+
+        // EasyMesh 8.2.5: a Channel Selection Request is only needed if the radio has to move
+        // or its allowed power changed. A power-only request must not repeat the non-operable
+        // channel list, or the agent tries to reselect and declines.
+        const auto eirp_it       = radio->afc_max_eirp_dbm.find(current_key);
+        const bool eirp_valid    = eirp_it != radio->afc_max_eirp_dbm.end();
+        const bool power_changed = prev_limit_valid != radio->afc_transmit_power_limit_valid ||
+                                   prev_limit_dbm != radio->afc_transmit_power_limit_dbm ||
+                                   prev_eirp_valid != eirp_valid ||
+                                   (eirp_valid && prev_eirp_dbm != eirp_it->second);
+        if (!current_channel_allowed) {
+            LOG(INFO) << "AFC Channel Selection Request needed for radio " << radio_uid
+                      << " (current channel not allowed)"
+                      << (power_changed ? " (allowed power changed)" : "");
+            inquiry_event.affected_6g_radios.push_back(radio_uid);
+        } else if (power_changed) {
+            LOG(INFO) << "AFC power-only Channel Selection Request for radio " << radio_uid;
+            inquiry_event.power_only_6g_radios.push_back(radio_uid);
+        } else {
+            LOG(INFO) << "AFC grant leaves radio " << radio_uid
+                      << " channel and power unchanged, no Channel Selection Request";
+        }
+    }
+
+    if (!database.settings_dynamic_channel_select_task()) {
+        return true;
+    }
+    const auto dcs_task_id = database.get_dynamic_channel_selection_r2_task_id();
+    if (!m_task_pool.is_task_running(dcs_task_id)) {
+        return true;
+    }
+
+    for (const auto &radio_uid : radios_to_refresh_preference) {
+        dynamic_channel_selection_r2_task::sPreferenceRequestEvent preference_event;
+        preference_event.radio_mac = radio_uid;
+        m_task_pool.push_event(dcs_task_id,
+                               dynamic_channel_selection_r2_task::eEvent::REQUEST_NEW_PREFERENCE,
+                               &preference_event);
+    }
+
+    if (!inquiry_event.affected_6g_radios.empty() || !inquiry_event.power_only_6g_radios.empty()) {
+        m_task_pool.push_event(
+            dcs_task_id,
+            dynamic_channel_selection_r2_task::eEvent::AVAILABLE_SPECTRUM_INQUIRY_RECEIVED,
+            &inquiry_event);
+    }
+
+    return true;
 }
 
 bool Controller::handle_tlv_associated_sta_extended_link_metrics(const sMacAddr &src_mac,
