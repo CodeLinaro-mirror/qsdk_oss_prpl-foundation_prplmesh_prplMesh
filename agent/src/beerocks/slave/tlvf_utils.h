@@ -59,4 +59,13 @@ std::vector<uint8_t> get_operating_class_non_oper_channels(
     const std::unordered_map<uint8_t, beerocks::AgentDB::sRadio::sChannelInfo> &channels_list,
     uint8_t operating_class);
 
+/**
+ * @brief Get the statically non-operable channels of a radio for an operating class.
+ *
+ * Same as get_operating_class_non_oper_channels(), except that AFC grant restrictions on a
+ * 6 GHz Standard Power radio are not treated as static.
+ */
+std::vector<uint8_t> get_radio_static_non_oper_channels(const beerocks::AgentDB::sRadio &radio,
+                                                        uint8_t operating_class);
+
 #endif // __TLVF_UTILS_H__

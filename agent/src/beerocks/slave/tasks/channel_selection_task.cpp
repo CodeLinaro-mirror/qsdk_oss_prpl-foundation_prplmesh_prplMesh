@@ -7,6 +7,7 @@
  */
 
 #include "channel_selection_task.h"
+#include "../afc_channel_preference.h"
 #include "../agent_db.h"
 #include "../backhaul_manager/backhaul_manager.h"
 #include "../cac_status_database.h"
@@ -1267,17 +1268,47 @@ bool ChannelSelectionTask::build_channel_preference_report(const sMacAddr &radio
     if (!radio) {
         return false;
     }
+    const bool apply_afc_regulatory_restrictions =
+        radio->wifi_channel.get_freq_type() == beerocks::eFreqType::FREQ_6G &&
+        afc_channel_preference::is_regulatory_applicable(radio);
+
+    std::unordered_set<uint8_t> afc_allowed_channels;
+    const bool use_dm_allowed_channels =
+        apply_afc_regulatory_restrictions &&
+        afc_channel_preference::read_possible_channels(radio, afc_allowed_channels);
+
+    if (apply_afc_regulatory_restrictions) {
+        LOG(INFO) << "Applying EasyMesh §8.1 AFC regulatory channel preferences for radio "
+                  << radio_mac << " (StandardPower, AFC grant completed)";
+        if (use_dm_allowed_channels) {
+            LOG(INFO) << "Using " << afc_allowed_channels.size()
+                      << " AFC-allowed channel(s) from PossibleChannels DM";
+        }
+    }
 
     auto get_preference_key =
-        [&radio](
+        [&radio, apply_afc_regulatory_restrictions, &afc_allowed_channels, use_dm_allowed_channels](
             const uint8_t channel, const uint8_t operating_class,
             beerocks::eWiFiBandwidth operating_bandwidth) -> const AgentDB::sChannelPreference {
         // Channel is not supported.
         auto it_ch = radio->channels_list.find(channel);
         if (it_ch == radio->channels_list.end()) {
+            if (use_dm_allowed_channels && afc_allowed_channels.count(channel) > 0) {
+                return AgentDB::sChannelPreference(
+                    operating_class, wfa_map::cPreferenceOperatingClasses::ePreference::PREFERRED1,
+                    wfa_map::cPreferenceOperatingClasses::eReasonCode::UNSPECIFIED);
+            }
+
+            const auto reason_code =
+                apply_afc_regulatory_restrictions &&
+                        (!use_dm_allowed_channels || afc_allowed_channels.count(channel) == 0)
+                    ? wfa_map::cPreferenceOperatingClasses::eReasonCode::
+                          OPERATION_DISALLOWED_BY_REGULATORY_RESTRICTION
+                    : wfa_map::cPreferenceOperatingClasses::eReasonCode::UNSPECIFIED;
+
             return AgentDB::sChannelPreference(
                 operating_class, wfa_map::cPreferenceOperatingClasses::ePreference::NON_OPERABLE,
-                wfa_map::cPreferenceOperatingClasses::eReasonCode::UNSPECIFIED);
+                reason_code);
         }
 
         // Bandwidth of a channel is not supported.
@@ -1298,6 +1329,18 @@ bool ChannelSelectionTask::build_channel_preference_report(const sMacAddr &radio
                 operating_class, wfa_map::cPreferenceOperatingClasses::ePreference::NON_OPERABLE,
                 wfa_map::cPreferenceOperatingClasses::eReasonCode::
                     OPERATION_DISALLOWED_DUE_TO_RADAR_DETECTION_ON_A_DFS_CHANNEL);
+        }
+        if (apply_afc_regulatory_restrictions) {
+            const bool afc_allowed = use_dm_allowed_channels
+                                         ? (afc_allowed_channels.count(channel) > 0)
+                                         : (it_bw->multiap_preference > 0);
+            if (!afc_allowed) {
+                return AgentDB::sChannelPreference(
+                    operating_class,
+                    wfa_map::cPreferenceOperatingClasses::ePreference::NON_OPERABLE,
+                    wfa_map::cPreferenceOperatingClasses::eReasonCode::
+                        OPERATION_DISALLOWED_BY_REGULATORY_RESTRICTION);
+            }
         }
 
         auto reason_code = wfa_map::cPreferenceOperatingClasses::eReasonCode::UNSPECIFIED;
@@ -1444,84 +1487,7 @@ bool ChannelSelectionTask::send_channel_preference_report()
 
 bool ChannelSelectionTask::create_channel_preference_tlv(const sMacAddr &radio_mac)
 {
-    auto db    = AgentDB::get();
-    auto radio = db->get_radio_by_mac(radio_mac, AgentDB::eMacType::RADIO);
-    if (!radio) {
-        return false;
-    }
-
-    auto channel_preference_tlv = m_cmdu_tx.addClass<wfa_map::tlvChannelPreference>();
-    if (!channel_preference_tlv) {
-        LOG(ERROR) << "addClass ieee1905_1::tlvChannelPreference has failed";
-        return false;
-    }
-
-    channel_preference_tlv->radio_uid() = radio_mac;
-
-    LOG(DEBUG) << "Preference for radio: " << channel_preference_tlv->radio_uid() << ":";
-
-    for (const auto &preference : radio->channel_preferences) {
-        auto &operating_class_info          = preference.first;
-        auto &operating_class_channels_list = preference.second;
-
-        if (operating_class_channels_list.empty()) {
-            continue;
-        }
-
-        auto static_non_oper_channels = get_operating_class_non_oper_channels(
-            radio->channels_list, operating_class_info.operating_class);
-
-        std::unordered_set<uint8_t> static_non_oper_set(static_non_oper_channels.begin(),
-                                                        static_non_oper_channels.end());
-
-        std::vector<uint8_t> dynamic_non_oper_channels;
-        std::copy_if(operating_class_channels_list.begin(), operating_class_channels_list.end(),
-                     std::back_inserter(dynamic_non_oper_channels), [&](uint8_t channel) {
-                         return static_non_oper_set.find(channel) == static_non_oper_set.end();
-                     });
-
-        // dynamic_non_oper_channels is empty only if all channels are statically non-operable
-        if (dynamic_non_oper_channels.empty()) {
-            continue;
-        }
-
-        auto op_class_channels = channel_preference_tlv->create_operating_classes_list();
-        if (!op_class_channels) {
-            LOG(ERROR) << "create_operating_classes_list() has failed!";
-            return false;
-        }
-
-        op_class_channels->operating_class() = operating_class_info.operating_class;
-        std::stringstream ss;
-        ss << "operating class #" << int(op_class_channels->operating_class());
-        ss << " preference: " << int(operating_class_info.flags.preference);
-        ss << " reason code: " << int(operating_class_info.flags.reason_code);
-
-        if (!op_class_channels->alloc_channel_list(dynamic_non_oper_channels.size())) {
-            LOG(ERROR) << "alloc_channel_list() has failed!";
-            return false;
-        }
-        ss << " channels: [ ";
-        uint8_t idx = 0;
-        for (auto channel : dynamic_non_oper_channels) {
-            ss << int(channel) << " ";
-            *op_class_channels->channel_list(idx) = channel;
-            idx++;
-        }
-        ss << "].";
-        LOG(DEBUG) << ss.str();
-
-        // Update channel list flags
-        op_class_channels->flags() = operating_class_info.flags;
-
-        // Push operating class object to the list of operating class objects
-        if (!channel_preference_tlv->add_operating_classes_list(op_class_channels)) {
-            LOG(ERROR) << "add_operating_classes_list() has failed!";
-            return false;
-        }
-    }
-
-    return true;
+    return afc_channel_preference::add_channel_preference_tlv(m_cmdu_tx, radio_mac);
 }
 
 bool ChannelSelectionTask::create_radio_operation_restriction_tlv(const sMacAddr &radio_mac)
@@ -1973,7 +1939,28 @@ ChannelSelectionTask::sSelectedChannel ChannelSelectionTask::select_next_channel
         }
     }
 
-    for (const auto &channel_iter : radio->channels_list) {
+    // channels_list can still describe the previous grant. A frequency-range update carries the
+    // new allowed set in AFC platform data before that list is refreshed, so consider it too.
+    // Same gate as the preference report: 6 GHz Standard Power with a usable AFC grant.
+    auto candidate_channels = radio->channels_list;
+    std::unordered_set<uint8_t> afc_possible_channels;
+    if (freq_type == beerocks::eFreqType::FREQ_6G &&
+        afc_channel_preference::is_regulatory_applicable(radio) &&
+        afc_channel_preference::read_possible_channels(radio, afc_possible_channels)) {
+        AgentDB::sRadio::sChannelInfo channel_template{};
+        for (const auto &existing : radio->channels_list) {
+            if (!existing.second.supported_bw_list.empty()) {
+                channel_template = existing.second;
+                break;
+            }
+        }
+        channel_template.dfs_state = beerocks_message::eDfsState::NOT_DFS;
+        for (const auto channel : afc_possible_channels) {
+            candidate_channels.emplace(channel, channel_template);
+        }
+    }
+
+    for (const auto &channel_iter : candidate_channels) {
         const auto channel_number = channel_iter.first;
         const auto &channel_info  = channel_iter.second;
 

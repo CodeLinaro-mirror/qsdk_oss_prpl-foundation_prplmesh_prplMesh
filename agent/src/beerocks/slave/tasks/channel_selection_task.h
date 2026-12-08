@@ -20,7 +20,7 @@
 #include <tlvf/wfa_map/tlvSpatialReuseRequest.h>
 #include <tlvf/wfa_map/tlvTransmitPowerLimit.h>
 #include <unordered_map>
-#include <unordered_set>
+#include <vector>
 
 #include <beerocks/tlvf/enums/eDfsState.h>
 
