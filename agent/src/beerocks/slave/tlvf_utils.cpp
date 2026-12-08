@@ -7,6 +7,7 @@
  */
 
 #include "tlvf_utils.h"
+#include "afc_channel_preference.h"
 
 #include <bcl/beerocks_utils.h>
 #include <bcl/son/son_wireless_utils.h>
@@ -128,6 +129,36 @@ std::vector<uint8_t> get_operating_class_non_oper_channels(
     return non_oper_channels;
 }
 
+std::vector<uint8_t> get_radio_static_non_oper_channels(const beerocks::AgentDB::sRadio &radio,
+                                                        uint8_t operating_class)
+{
+    // On an AFC-granted 6 GHz Standard Power radio, channels_list follows PossibleChannels and so
+    // reflects the current grant. A grant can change at any time, so it must not be reported as
+    // statically non-operable; it goes through Channel Preference instead (EasyMesh 17.2.7).
+    if (radio.wifi_channel.get_freq_type() != beerocks::eFreqType::FREQ_6G ||
+        radio.max_supported_bw == beerocks::eWiFiBandwidth::BANDWIDTH_UNKNOWN ||
+        !beerocks::afc_channel_preference::is_regulatory_applicable(&radio)) {
+        return get_operating_class_non_oper_channels(radio.channels_list, operating_class);
+    }
+
+    auto oper_class_it = son::wireless_utils::operating_classes_list.find(operating_class);
+    if (oper_class_it == son::wireless_utils::operating_classes_list.end()) {
+        LOG(ERROR) << "Operating class does not exist: " << operating_class;
+        return {};
+    }
+
+    const auto normalize_bw = [](beerocks::eWiFiBandwidth bw) {
+        return bw >= beerocks::eWiFiBandwidth::BANDWIDTH_320_1
+                   ? beerocks::eWiFiBandwidth::BANDWIDTH_320
+                   : bw;
+    };
+    const auto &oper_class = oper_class_it->second;
+    if (normalize_bw(oper_class.band) <= normalize_bw(radio.max_supported_bw)) {
+        return {};
+    }
+    return std::vector<uint8_t>(oper_class.channels.begin(), oper_class.channels.end());
+}
+
 bool tlvf_utils::add_ap_radio_basic_capabilities(ieee1905_1::CmduMessageTx &cmdu_tx,
                                                  const sMacAddr &ruid)
 {
@@ -166,8 +197,7 @@ bool tlvf_utils::add_ap_radio_basic_capabilities(ieee1905_1::CmduMessageTx &cmdu
         radio->wifi_channel.get_freq_type());
 
     for (auto op_class : operating_classes) {
-        auto non_oper_channels =
-            get_operating_class_non_oper_channels(radio->channels_list, op_class);
+        auto non_oper_channels = get_radio_static_non_oper_channels(*radio, op_class);
 
         // OPClass won't be added if its non-operable channels size is equal to its channels size
         if (non_oper_channels.size() ==
