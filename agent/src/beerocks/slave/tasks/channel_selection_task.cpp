@@ -737,15 +737,11 @@ void ChannelSelectionTask::handle_vs_csa_notification(
     m_btl_ctx.m_task_pool.send_event(eTaskEvent::SWITCH_CHANNEL_NOTIFICATION_EVENT,
                                      switch_channel_notification);
 
-    // Clear the m_pending_preference struct and m_pending_selection struct
-    // if there are no pending selection request/preference query
-    if (!m_pending_preference.query_pending && !m_pending_selection.mid && is_radar) {
-
-        // Clear and set the specific radio in the the preference ready map.
-        m_pending_preference.preference_ready.clear();
-        m_pending_preference.preference_ready[radio->front.iface_mac] = false;
-
-        // Set to true to trigger the Channel Preference Report to the Controller
+    // Refresh DFS state before reporting a radar switch. Marking the radio pending
+    // without sending a request would make subsequent refreshes wait for a response
+    // that can never arrive. Keep any refreshes already pending for other radios.
+    if (!m_pending_preference.query_pending && !m_pending_selection.mid && is_radar &&
+        request_channel_preference_refresh(radio->front.iface_mac)) {
         m_send_preference_report_after_csa_finished_event = true;
     }
     auto sender_radio = db->radio(sender_iface_name);
