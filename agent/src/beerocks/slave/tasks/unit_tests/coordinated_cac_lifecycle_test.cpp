@@ -64,6 +64,7 @@ protected:
             pool.pending.pop_front();
             switch (event.first) {
             case eTaskEvent::CHANNEL_PREFERENCE_REPORT_REQUEST:
+                preference_requests.push_back(*std::static_pointer_cast<sMacAddr>(event.second));
                 break;
             case eTaskEvent::SWITCH_CHANNEL_REQUEST_CANCELLED: {
                 auto request = std::static_pointer_cast<const sSwitchChannelRequest>(event.second);
@@ -114,12 +115,14 @@ protected:
     }
 
     void csa(uint8_t channel, eWiFiBandwidth bandwidth = BANDWIDTH_40, bool success = true,
-             const std::string &ifname = "wlan1")
+             const std::string &ifname  = "wlan1",
+             eWiFiChSwitchReason reason = CH_SWITCH_REASON_UNKNOWN)
     {
-        auto msg                         = std::make_shared<sSwitchChannelNotification>();
-        msg->ifname                      = ifname;
-        msg->ap_channel_switch.channel   = channel;
-        msg->ap_channel_switch.bandwidth = bandwidth;
+        auto msg                             = std::make_shared<sSwitchChannelNotification>();
+        msg->ifname                          = ifname;
+        msg->ap_channel_switch.channel       = channel;
+        msg->ap_channel_switch.bandwidth     = bandwidth;
+        msg->ap_channel_switch.switch_reason = reason;
         msg->ap_channel_switch.vht_center_frequency =
             son::wireless_utils::get_vht_central_frequency(channel, bandwidth, eFreqType::FREQ_5G);
         msg->switched = success;
@@ -202,6 +205,7 @@ protected:
     std::vector<std::shared_ptr<const sSwitchChannelRequest>> requests;
     std::vector<std::shared_ptr<const sSwitchChannelReport>> reports;
     std::vector<std::shared_ptr<const sSwitchChannelDurationTime>> waits;
+    std::vector<sMacAddr> preference_requests;
     bool transport_ok = true;
     unsigned commands = 0;
 };
@@ -676,8 +680,10 @@ TEST_F(CoordinatedCacLifecycle, AlreadyClearedTargetCanCompleteWithoutCac)
     EXPECT_FALSE(requests.front()->wait_for_cac);
     csa(64);
     expect_restoring();
+    ASSERT_EQ(preference_requests.size(), 1U);
     csa(36);
     EXPECT_EQ(cac_fsm->state(), cac::fsm_state::IDLE);
+    EXPECT_EQ(preference_requests.size(), 1U);
 }
 
 TEST_F(CoordinatedCacLifecycle, UnclearedSecondaryStillRequiresCac)
@@ -697,9 +703,15 @@ TEST_F(CoordinatedCacLifecycle, RemainOnChannelFinishesOnlyAfterCompletion)
     csa(64);
     EXPECT_EQ(cac_fsm->state(), cac::fsm_state::WAIT_FOR_SWITCH_CHANNEL_REPORT);
     started();
+    EXPECT_TRUE(preference_requests.empty());
     completed();
     EXPECT_EQ(cac_fsm->state(), cac::fsm_state::IDLE);
     EXPECT_EQ(requests.size(), 1U);
+    ASSERT_EQ(preference_requests.size(), 1U);
+    EXPECT_EQ(preference_requests.front(), tlvf::mac_from_string("02:00:00:00:00:01"));
+
+    csa(64);
+    EXPECT_EQ(preference_requests.size(), 1U);
 }
 
 TEST_F(CoordinatedCacLifecycle, FailedTransportAttemptsRestorationAndResets)
@@ -722,6 +734,34 @@ TEST_F(CoordinatedCacLifecycle, IdleIgnoresLateReportWithoutCsaPayload)
     drain();
     EXPECT_EQ(cac_fsm->state(), cac::fsm_state::IDLE);
     EXPECT_EQ(commands, 0U);
+    EXPECT_TRUE(preference_requests.empty());
+}
+
+TEST_F(CoordinatedCacLifecycle, IdleChannelSwitchDoesNotRequestPreferenceReport)
+{
+    csa(36);
+    csa(36); // Duplicate DM/hostapd notification from an ordinary channel selection.
+    EXPECT_EQ(cac_fsm->state(), cac::fsm_state::IDLE);
+    EXPECT_TRUE(preference_requests.empty());
+}
+
+TEST_F(CoordinatedCacLifecycle, IdleRadarSwitchRequestsPreferenceReport)
+{
+    csa(36, BANDWIDTH_40, true, "wlan1", CH_SWITCH_REASON_RADAR);
+    EXPECT_EQ(cac_fsm->state(), cac::fsm_state::IDLE);
+    ASSERT_EQ(preference_requests.size(), 1U);
+    EXPECT_EQ(preference_requests.front(), tlvf::mac_from_string("02:00:00:00:00:01"));
+}
+
+TEST_F(CoordinatedCacLifecycle, IdleCoexistenceSwitchRequestsPreferenceReport)
+{
+    csa(36, BANDWIDTH_20, true, "wlan1", CH_SWITCH_REASON_20_COEXISTANCE);
+    csa(36, BANDWIDTH_40, true, "wlan1", CH_SWITCH_REASON_40_COEXISTANCE);
+    EXPECT_EQ(cac_fsm->state(), cac::fsm_state::IDLE);
+    ASSERT_EQ(preference_requests.size(), 2U);
+    for (const auto &radio_uid : preference_requests) {
+        EXPECT_EQ(radio_uid, tlvf::mac_from_string("02:00:00:00:00:01"));
+    }
 }
 
 TEST_F(CoordinatedCacLifecycle, FreedomRestoresOriginal20MhzAfter40MhzCac)
