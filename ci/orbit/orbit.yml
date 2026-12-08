@@ -92,6 +92,11 @@ Orbit:OSPv2:5.3.24_interface_types_6g:
   variables:
     CI_ORBIT_CASES_LIST: "5_3_24_interface_types_in_6g"
 
+Orbit:OSPv2:5.2.50_radar_detection_in_5g:
+  extends: .orbit-on-ospv2
+  variables:
+    CI_ORBIT_CASES_LIST: "5_2_50_radar_detection_reporting_in_5g"
+
 Orbit:OSPv2:7.1.1_enable_mlo:
   extends: .orbit-on-ospv2
   variables:
