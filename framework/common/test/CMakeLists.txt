@@ -6,6 +6,19 @@ if(BUILD_TESTS)
         encryption_test.cpp
     )
 
+    if(COVERAGE)
+        set_target_properties(${TEST_NAME} PROPERTIES COMPILE_FLAGS "--coverage -fPIC -O0")
+        set_target_properties(${TEST_NAME} PROPERTIES LINK_FLAGS "--coverage")
+    endif()
+
+    target_include_directories(${TEST_NAME}
+        PRIVATE
+        ${PLATFORM_INCLUDE_DIR}
+        ${OPENSSL_INCLUDE_DIR}
+        PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../include>
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/../include>
+    )
     target_link_libraries(${TEST_NAME} mapfcommon elpp)
 
     install(TARGETS ${TEST_NAME} DESTINATION tests)
