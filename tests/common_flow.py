@@ -72,7 +72,8 @@ class CommonFlows(prplmesh_base_test.PrplMeshBaseTest):
                        "EVENT WPS_EVENT_FAIL",
                        "EVENT WPA_EVENT_SAE_UNKNOWN_PASSWORD_IDENTIFIER",
                        "EVENT WPS_EVENT_CANCEL",
-                       "EVENT AP-STA-POSSIBLE-PSK-MISMATCH"]
+                       "EVENT AP-STA-POSSIBLE-PSK-MISMATCH",
+                       "EVENT AP-STA-POSSIBLE-SAE-PASSWORD-MISMATCH"]
         # Simulate Failed Association Message
         for event in event_array:
             agent_radio.send_bwl_event(
