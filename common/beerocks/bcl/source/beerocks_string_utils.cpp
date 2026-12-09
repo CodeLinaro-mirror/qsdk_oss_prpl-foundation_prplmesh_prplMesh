@@ -203,8 +203,9 @@ bool string_utils::base64_url_decode(const std::string &input, std::string &outp
     output.clear();
     output.reserve(normalized.size() / 4 * 3);
 
-    int val  = 0;
-    int valb = -8;
+    // Unsigned: the accumulator keeps shifting left; only the low bits are read back.
+    uint32_t val = 0;
+    int valb     = -8;
     for (unsigned char ch : normalized) {
         if (ch == '=') {
             break;
@@ -214,7 +215,7 @@ bool string_utils::base64_url_decode(const std::string &input, std::string &outp
             output.clear();
             return false;
         }
-        val = (val << 6) + decoded;
+        val = (val << 6) | static_cast<uint32_t>(decoded);
         valb += 6;
         if (valb >= 0) {
             output.push_back(char((val >> valb) & 0xFF));
