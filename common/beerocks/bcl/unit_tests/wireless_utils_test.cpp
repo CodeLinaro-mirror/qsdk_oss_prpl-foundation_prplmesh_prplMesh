@@ -699,4 +699,86 @@ TEST(get_center_channel, band_6g_no_320mhz_2_below_channel_33)
     EXPECT_EQ(son::wireless_utils::get_center_channel(33, op320, beerocks::BANDWIDTH_320_2), 63);
 }
 
+// Channel selection must pass a 20MHz primary channel, never the center channel of an
+// operating class like 133, to get_center_channel().
+TEST(get_center_channel, band_6g_center_channel_is_not_a_primary_channel)
+{
+    constexpr const int op80 = 133;
+
+    EXPECT_EQ(son::wireless_utils::get_center_channel(39, op80, beerocks::BANDWIDTH_80), 0);
+    EXPECT_EQ(son::wireless_utils::get_center_channel(37, op80, beerocks::BANDWIDTH_80), 39);
+}
+
+// get_center_channel() takes a 20MHz primary channel, not the center channel that
+// operating classes like 132 (6GHz 40MHz) list.
+TEST(get_center_channel, band_6g_40mhz_center_channel_is_not_a_primary_channel)
+{
+    constexpr const int op40 = 132;
+
+    EXPECT_EQ(son::wireless_utils::get_center_channel(35, op40, beerocks::BANDWIDTH_40), 0);
+    EXPECT_EQ(son::wireless_utils::get_center_channel(33, op40, beerocks::BANDWIDTH_40), 35);
+    EXPECT_EQ(son::wireless_utils::get_center_channel(37, op40, beerocks::BANDWIDTH_40), 35);
+}
+
+// Channel selection selects 20MHz primary channels. This only works if no primary channel
+// can be mistaken for a channel of an operating class that lists center channels.
+TEST(is_channel_in_operating_class, primary_channels_are_not_center_channels)
+{
+    for (const auto &op_class_it : son::wireless_utils::operating_classes_list) {
+        const auto op_class = op_class_it.first;
+        if (!son::wireless_utils::is_operating_class_using_central_channel(op_class)) {
+            continue;
+        }
+        const auto &channels_table =
+            (son::wireless_utils::which_freq_op_cls(op_class) == beerocks::eFreqType::FREQ_6G)
+                ? son::wireless_utils::channels_table_6g
+                : son::wireless_utils::channels_table_5g;
+        for (const auto &channel_it : channels_table) {
+            EXPECT_FALSE(
+                son::wireless_utils::is_channel_in_operating_class(op_class, channel_it.first))
+                << "primary channel " << int(channel_it.first) << " in operating class "
+                << int(op_class);
+        }
+    }
+}
+
+TEST(is_preferred_scanning_channel, band_6g_psc_channels)
+{
+    std::vector<uint8_t> pscs;
+    for (const auto &channel_it : son::wireless_utils::channels_table_6g) {
+        if (son::wireless_utils::is_preferred_scanning_channel(channel_it.first,
+                                                               beerocks::eFreqType::FREQ_6G)) {
+            pscs.push_back(channel_it.first);
+        }
+    }
+
+    EXPECT_EQ(pscs, std::vector<uint8_t>(
+                        {5, 21, 37, 53, 69, 85, 101, 117, 133, 149, 165, 181, 197, 213, 229}));
+}
+
+TEST(is_preferred_scanning_channel, other_bands_have_no_psc)
+{
+    EXPECT_FALSE(son::wireless_utils::is_preferred_scanning_channel(5, beerocks::FREQ_24G));
+    EXPECT_FALSE(son::wireless_utils::is_preferred_scanning_channel(149, beerocks::FREQ_5G));
+    EXPECT_FALSE(son::wireless_utils::is_preferred_scanning_channel(37, beerocks::FREQ_UNKNOWN));
+}
+
+TEST(center_channel_to_beacon_channels, band_6g_80mhz_contains_current_primary)
+{
+    const auto beacon_channels = son::wireless_utils::center_channel_to_beacon_channels(
+        39, beerocks::BANDWIDTH_80, beerocks::eFreqType::FREQ_6G);
+
+    EXPECT_EQ(beacon_channels, std::vector<uint8_t>({33, 37, 41, 45}));
+}
+
+TEST(center_channel_to_beacon_channels, band_6g_40mhz)
+{
+    EXPECT_EQ(son::wireless_utils::center_channel_to_beacon_channels(3, beerocks::BANDWIDTH_40,
+                                                                     beerocks::eFreqType::FREQ_6G),
+              std::vector<uint8_t>({1, 5}));
+    EXPECT_EQ(son::wireless_utils::center_channel_to_beacon_channels(35, beerocks::BANDWIDTH_40,
+                                                                     beerocks::eFreqType::FREQ_6G),
+              std::vector<uint8_t>({33, 37}));
+}
+
 } // namespace

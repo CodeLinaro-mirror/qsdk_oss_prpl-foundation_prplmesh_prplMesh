@@ -569,6 +569,18 @@ public:
     static bool is_frequency_band_5ghz(beerocks::eFreqType frequency_band);
 
     /**
+     * @brief Check if a channel is a 6GHz Preferred Scanning Channel (PSC).
+     *
+     * The PSCs are the 6GHz 20MHz channels 5, 21, 37, ..., 229 (every fourth channel,
+     * starting from 5). Clients that scan the 6GHz band passively scan these first.
+     *
+     * @param channel 20MHz channel number.
+     * @param freq_type Frequency type of the channel.
+     * @return True if the channel is a 6GHz PSC, false otherwise.
+     */
+    static bool is_preferred_scanning_channel(uint8_t channel, beerocks::eFreqType freq_type);
+
+    /**
      * @brief A vector of overlapping channels and bandwidths.
      * E.g taken from wireless_utils::channels_table_5g (see the cpp file):
      * {{104,beerocks::BANDWIDTH_80}, {112,beerocks::BANDWIDTH_40}, ... }

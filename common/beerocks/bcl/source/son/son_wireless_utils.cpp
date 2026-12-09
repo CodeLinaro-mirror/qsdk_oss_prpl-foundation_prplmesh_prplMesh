@@ -1894,6 +1894,16 @@ bool wireless_utils::is_frequency_band_5ghz(beerocks::eFreqType frequency_band)
     }
 }
 
+bool wireless_utils::is_preferred_scanning_channel(uint8_t channel, beerocks::eFreqType freq_type)
+{
+    constexpr uint8_t first_psc   = 5;
+    constexpr uint8_t last_psc    = 229;
+    constexpr uint8_t psc_spacing = 16;
+
+    return freq_type == beerocks::FREQ_6G && channel >= first_psc && channel <= last_psc &&
+           (channel - first_psc) % psc_spacing == 0;
+}
+
 wireless_utils::OverlappingChannels
 wireless_utils::get_overlapping_5g_channels(uint8_t source_channel)
 {
