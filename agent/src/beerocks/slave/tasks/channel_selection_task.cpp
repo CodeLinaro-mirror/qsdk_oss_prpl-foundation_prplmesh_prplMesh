@@ -1750,23 +1750,16 @@ bool ChannelSelectionTask::check_is_there_better_channel_than_current(const sMac
         return false;
     }
 
-    const auto operating_class =
-        son::wireless_utils::get_operating_class_by_channel(radio->wifi_channel);
+    auto &radio_request = m_pending_selection.requests[radio_mac];
 
-    const auto current_channel    = radio->wifi_channel.get_channel();
-    auto &radio_request           = m_pending_selection.requests[radio_mac];
-    const auto current_preference = get_cumulative_preference(
-        radio, radio_request.controller_preferences, operating_class, current_channel);
-
-    LOG(DEBUG) << "Current Channel is [" << radio->wifi_channel
-               << "] Operating Class:" << (int)operating_class
-               << " and has a cumulative preference score of " << (int)current_preference;
+    LOG(DEBUG) << "Current Channel is [" << radio->wifi_channel << "] Operating Class:"
+               << (int)son::wireless_utils::get_operating_class_by_channel(radio->wifi_channel);
 
     /**
-     * Find the next best channel.
-     * If that channel is not restricted by the agent's preferences.
-     * And is better then our currect channel.
-     * Switch to that channel.
+     * Find the best channel, and switch to it unless the radio already operates on it.
+     * select_next_channel() scores the current channel as one of its candidates, with the
+     * same scoring as the others, and on a same score and bandwidth keeps the current primary
+     * channel. So the selected channel is never worse than the current one.
      */
     sSelectedChannel selected_channel =
         select_next_channel(radio_mac, radio_request.controller_preferences);
@@ -1817,43 +1810,6 @@ bool ChannelSelectionTask::check_is_there_better_channel_than_current(const sMac
 
         radio_request.channel_switch_needed = false;
         return true;
-    }
-
-    if (current_preference > selected_channel.preference_score) {
-        LOG(DEBUG) << "Currect channel is better than the next best channel, no need "
-                      "to switch";
-        return true;
-    }
-
-    // if channel selection request does not explicitly point to a beaconing channel,
-    // pick one arbitrarily
-    if (son::wireless_utils::is_operating_class_using_central_channel(
-            selected_channel.operating_class) &&
-        son::wireless_utils::is_channel_in_operating_class(selected_channel.operating_class,
-                                                           selected_channel.channel)) {
-        LOG(INFO) << "channel " << int(selected_channel.channel) << " in operating class "
-                  << int(selected_channel.operating_class)
-                  << " needs to be converted to beaconing channel";
-
-        auto beaconing_channels = son::wireless_utils::center_channel_to_beacon_channels(
-            selected_channel.channel, selected_channel.bw, freq_type);
-
-        // if current beaconing channel is in the new chanspec, do not change it;
-        if (std::find(beaconing_channels.begin(), beaconing_channels.end(), current_channel) !=
-            beaconing_channels.end()) {
-
-            selected_channel.channel = current_channel;
-            LOG(INFO) << "new chanspec contains current beaconing channel " << int(current_channel);
-        } else if (beaconing_channels.size() > 1) {
-
-            // in case of 6GHz, this is the Preferred Scanning Channel (PSC)
-            selected_channel.channel = beaconing_channels[1];
-            LOG(INFO) << "new chanspec does not contain current beaconing channel, switch to "
-                      << int(selected_channel.channel);
-        } else {
-            LOG(WARNING) << "cannot extract beacon channels for " << int(selected_channel.channel)
-                         << "-" << int(selected_channel.operating_class);
-        }
     }
 
     radio_request.selected_channel         = selected_channel;
@@ -1932,6 +1888,21 @@ ChannelSelectionTask::sSelectedChannel ChannelSelectionTask::select_next_channel
                      << beerocks::utils::convert_frequency_type_to_string(freq_type);
     }
 
+    const auto current_primary = radio->wifi_channel.get_channel();
+
+    // Rank of a primary channel, to choose between primary channels of a same preference
+    // (and bandwidth): prefer keeping the current primary channel to avoid a needless primary
+    // channel change, then a 6GHz Preferred Scanning Channel (PSC), which clients scan first.
+    auto primary_channel_rank = [&](uint8_t primary) {
+        if (primary == current_primary) {
+            return 2;
+        }
+        if (son::wireless_utils::is_preferred_scanning_channel(primary, freq_type)) {
+            return 1;
+        }
+        return 0;
+    };
+
     auto find_best_beacon_channel =
         [&](const uint8_t channel, const beerocks::eWiFiBandwidth bandwidth,
             const uint8_t operating_class) -> std::pair<uint8_t, uint8_t> {
@@ -1953,11 +1924,20 @@ ChannelSelectionTask::sSelectedChannel ChannelSelectionTask::select_next_channel
             if (beacon_preference == 0) {
                 LOG(ERROR) << "Channel #" << beacon_channel << " in Class #"
                            << operating_class_20Mhz << " is non-operable";
-            } else if (best_bcn_pref < beacon_preference) {
-                // Set as the highest preference in the beacon channels
+            } else if (best_bcn_pref < beacon_preference ||
+                       (best_bcn_pref == beacon_preference &&
+                        primary_channel_rank(best_bcn_chan) <
+                            primary_channel_rank(beacon_channel))) {
+                // Set as the highest preference in the beacon channels, on a tie prefer
+                // the higher ranked primary channel.
                 best_bcn_pref = beacon_preference;
                 best_bcn_chan = beacon_channel;
             }
+        }
+
+        if (best_bcn_chan == 0) {
+            // No operable beacon channel, let the caller fall back.
+            return std::make_pair(uint8_t(0), uint8_t(0));
         }
 
         // Get the 20Mhz operating class for the beacon channel
@@ -2021,19 +2001,23 @@ ChannelSelectionTask::sSelectedChannel ChannelSelectionTask::select_next_channel
                 continue;
             }
 
-            auto channel = channel_number;
+            // The selected channel is always a 20MHz primary channel. Operating classes that
+            // use center channels list the center channel instead, so look the preferences
+            // up with that one.
+            auto channel         = channel_number;
+            auto opclass_channel = channel_number;
             if (son::wireless_utils::is_operating_class_using_central_channel(operating_class)) {
-                channel =
-                    son::wireless_utils::get_center_channel(channel, operating_class, bandwidth);
-                if (!channel) {
+                opclass_channel = son::wireless_utils::get_center_channel(
+                    channel_number, operating_class, bandwidth);
+                if (!opclass_channel) {
                     LOG(WARNING) << "Couldn't find source channel " << channel_number
                                  << " for overlapping channels";
                     continue;
                 }
             }
 
-            const auto cumulative_preference =
-                get_cumulative_preference(radio, received_preferences, operating_class, channel);
+            const auto cumulative_preference = get_cumulative_preference(
+                radio, received_preferences, operating_class, opclass_channel);
             if (cumulative_preference == 0) {
                 // Either radio or controller preference is Non-Operable, skipping
                 continue;
@@ -2051,20 +2035,25 @@ ChannelSelectionTask::sSelectedChannel ChannelSelectionTask::select_next_channel
              * most preferred.
              *
              * This means that for bandwidths 80M & 160M we need to choose best beacon
-             * channel according to 20M ranking.
+             * channel according to 20M ranking. The same goes for 6GHz 40MHz (operating
+             * class 132): it lists center channels too, so it does not tell the primary
+             * channel either.
              * After we have found the best beacon we need to override the higher bandwidth's
              * preference score so that our higher bandwidth selected channel will be considered
              * the best primary channel.
              */
             //
             auto primary_preference = cumulative_preference;
-            if (bandwidth >= eWiFiBandwidth::BANDWIDTH_80) {
-                LOG(INFO) << "[" << channel << "-" << operating_class << "("
+            if (bandwidth >= eWiFiBandwidth::BANDWIDTH_80 ||
+                son::wireless_utils::is_operating_class_using_central_channel(operating_class)) {
+                LOG(INFO) << "[" << opclass_channel << "-" << operating_class << "("
                           << beerocks::utils::convert_bandwidth_to_string(bandwidth)
                           << ")] uses a beacon channel.";
                 auto best_channel_pair =
-                    find_best_beacon_channel(channel, bandwidth, operating_class);
-                // For any fail case, we should switch to the selected primary channel
+                    find_best_beacon_channel(opclass_channel, bandwidth, operating_class);
+                // Without an operable beacon channel (e.g. the controller marked the whole
+                // 20MHz operating class non-operable to force a wider bandwidth), keep the
+                // 20MHz channel this iteration started from.
                 if (best_channel_pair.first != 0) {
                     channel            = best_channel_pair.first;
                     primary_preference = best_channel_pair.second;
@@ -2080,8 +2069,13 @@ ChannelSelectionTask::sSelectedChannel ChannelSelectionTask::select_next_channel
                 continue;
             } else if (primary_preference == best_channel.preference_score) {
                 // On a same preference, prefer a higher bandwidth.
-                if (bandwidth <= best_channel.bw) {
-                    // Found bandwidth is lower or equal to the best, skip.
+                if (bandwidth < best_channel.bw) {
+                    // Found bandwidth is lower than the best, skip.
+                    continue;
+                }
+                // On a same preference and bandwidth, prefer the higher ranked primary channel.
+                if (bandwidth == best_channel.bw &&
+                    primary_channel_rank(channel) <= primary_channel_rank(best_channel.channel)) {
                     continue;
                 }
             }
