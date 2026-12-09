@@ -15,6 +15,7 @@
 
 #include <easylogging++.h>
 
+#include <algorithm>
 #include <cmath>
 
 using namespace son;
@@ -2105,6 +2106,113 @@ std::vector<uint8_t> wireless_utils::center_channel_to_beacon_channels(
         beacon_channel += 4;
     }
     return beacon_channels;
+}
+
+uint8_t wireless_utils::get_num_20mhz_subchannels(beerocks::eWiFiBandwidth bandwidth)
+{
+    switch (bandwidth) {
+    case beerocks::BANDWIDTH_20:
+        return 1;
+    case beerocks::BANDWIDTH_40:
+        return 2;
+    case beerocks::BANDWIDTH_80:
+        return 4;
+    case beerocks::BANDWIDTH_80_80:
+    case beerocks::BANDWIDTH_160:
+        return 8;
+    case beerocks::BANDWIDTH_320_1:
+    case beerocks::BANDWIDTH_320_2:
+    case beerocks::BANDWIDTH_320:
+        return 16;
+    default:
+        return 0;
+    }
+}
+
+bool wireless_utils::can_apply_disabled_subchannel_bitmap(uint16_t bitmap, uint8_t primary_channel,
+                                                          beerocks::eWiFiBandwidth bandwidth,
+                                                          beerocks::eFreqType freq_type)
+{
+    if (!bitmap) {
+        return true;
+    }
+
+    // Bits for subchannels outside of the BSS bandwidth are reserved: ignore them.
+    const uint32_t num_subchannels = get_num_20mhz_subchannels(bandwidth);
+    if (!num_subchannels) {
+        return false;
+    }
+    bitmap &= uint16_t((1u << num_subchannels) - 1);
+    if (!bitmap) {
+        return true;
+    }
+
+    // Puncturing patterns allowed for non-OFDMA transmissions (IEEE 802.11be section 35.15.2,
+    // Table 36-30), as disabled subchannel bitmaps. Any other bitmap is refused.
+    // 80MHz: one 20MHz subchannel.
+    static const std::vector<uint16_t> patterns_80 = {0x1, 0x2, 0x4, 0x8};
+    // 160MHz: one 20MHz subchannel, or an aligned 40MHz subchannel.
+    static const std::vector<uint16_t> patterns_160 = {0x01, 0x02, 0x04, 0x08, 0x10, 0x20,
+                                                       0x40, 0x80, 0x03, 0x0C, 0x30, 0xC0};
+    // 320MHz: an aligned 40MHz or 80MHz subchannel, or the lowest or highest 80MHz subchannel
+    // together with an aligned 40MHz subchannel.
+    static const std::vector<uint16_t> patterns_320 = {
+        0x0003, 0x000C, 0x0030, 0x00C0, 0x0300, 0x0C00, 0x3000, 0xC000,
+        0x000F, 0x00F0, 0x0F00, 0xF000, 0x003F, 0x00CF, 0x030F, 0x0C0F,
+        0x300F, 0xC00F, 0xF003, 0xF00C, 0xF030, 0xF0C0, 0xF300, 0xFC00};
+
+    const std::vector<uint16_t> *patterns = nullptr;
+    switch (bandwidth) {
+    case beerocks::BANDWIDTH_80:
+        patterns = &patterns_80;
+        break;
+    case beerocks::BANDWIDTH_160:
+        patterns = &patterns_160;
+        break;
+    case beerocks::BANDWIDTH_320_1:
+    case beerocks::BANDWIDTH_320_2:
+    case beerocks::BANDWIDTH_320:
+        patterns = &patterns_320;
+        break;
+    default:
+        // Puncturing needs at least 80MHz, and EHT has no 80+80MHz channel.
+        return false;
+    }
+    if (std::find(patterns->begin(), patterns->end(), bitmap) == patterns->end()) {
+        return false;
+    }
+
+    // The primary 20MHz channel cannot be punctured: find its bit in the bitmap.
+    const auto center_frequency = get_vht_central_frequency(primary_channel, bandwidth, freq_type);
+    if (!center_frequency) {
+        return false;
+    }
+    const auto subchannels =
+        center_channel_to_beacon_channels(freq_to_channel(center_frequency), bandwidth, freq_type);
+    const auto primary_it = std::find(subchannels.begin(), subchannels.end(), primary_channel);
+    if (primary_it == subchannels.end()) {
+        return false;
+    }
+
+    const auto primary_bit = 1u << std::distance(subchannels.begin(), primary_it);
+    return !(bitmap & primary_bit);
+}
+
+bool wireless_utils::fits_disabled_subchannel_bitmap(uint16_t bitmap, uint8_t primary_channel,
+                                                     beerocks::eWiFiBandwidth bandwidth,
+                                                     beerocks::eFreqType freq_type)
+{
+    if (!bitmap) {
+        return true;
+    }
+
+    // A bitmap that disables a subchannel outside of the bandwidth does not fit.
+    const uint32_t num_subchannels = get_num_20mhz_subchannels(bandwidth);
+    if (num_subchannels < 16 && (bitmap >> num_subchannels)) {
+        return false;
+    }
+
+    return can_apply_disabled_subchannel_bitmap(bitmap, primary_channel, bandwidth, freq_type);
 }
 
 std::vector<uint8_t>

@@ -476,6 +476,13 @@ void ChannelSelectionTask::handle_channel_selection_request(ieee1905_1::CmduMess
         }
     }
 
+    // The target bandwidth is known only once the channel selection is done.
+    if (!db->device_conf.enable_auto_chansel_handling) {
+        for (auto &request_iter : m_pending_selection.requests) {
+            check_disabled_subchannel_bitmap(request_iter.first, request_iter.second);
+        }
+    }
+
     // Check if controller is prplMesh.
     if (db->controller_info.prplmesh_controller) {
         // Controller is prplMesh, parse selection extension TLV.
@@ -612,7 +619,10 @@ void ChannelSelectionTask::handle_channel_selection_request(ieee1905_1::CmduMess
         // if it is needed & enabled set the selected channel and move
         // the ZWDFS-FSM to ZWDFS_SWITCH_ANT_SET_CHANNEL_REQUEST.
         // If ZWDFS is not needed or is not enabled, perform a regular channel switch.
-        if (request.selected_channel.dfs_state == beerocks_message::eDfsState::USABLE) {
+        // A request that needs no channel switch (e.g. one that was declined) can still
+        // hold a selected channel, so it must not start ZWDFS.
+        if (request.channel_switch_needed &&
+            request.selected_channel.dfs_state == beerocks_message::eDfsState::USABLE) {
             // ZWDFS is needed
             bool zwdfs_enabled = m_zwdfs_ap_enabled && beerocks::utils::compare_zwdfs_flag(
                                                            db->device_conf.zwdfs_flag,
@@ -1789,6 +1799,60 @@ bool ChannelSelectionTask::check_is_there_better_channel_than_current(const sMac
     return true;
 }
 
+void ChannelSelectionTask::check_disabled_subchannel_bitmap(
+    const sMacAddr &radio_mac, sIncomingChannelSelectionRequest &radio_request)
+{
+    const auto &eht_params = radio_request.eht_operation.eht_params;
+    if (!radio_request.eht_operations_received || !eht_params.disabled_subchannel_valid) {
+        return;
+    }
+
+    auto radio = AgentDB::get()->get_radio_by_mac(radio_mac);
+    if (!radio) {
+        LOG(ERROR) << "Radio " << radio_mac << " does not exist on the db";
+        return;
+    }
+
+    // The bitmap applies to the channel the radio operates on after this request.
+    const bool switching         = radio_request.channel_switch_needed;
+    const auto &outgoing_request = radio_request.outgoing_request;
+    const uint8_t primary_channel =
+        switching ? outgoing_request.channel : radio->wifi_channel.get_channel();
+    const auto bandwidth =
+        switching ? outgoing_request.bandwidth : radio->wifi_channel.get_bandwidth();
+    const auto freq_type =
+        switching ? outgoing_request.freq_type : radio->wifi_channel.get_freq_type();
+    const auto bitmap = eht_params.disabled_subchannel_bitmap;
+    if (son::wireless_utils::can_apply_disabled_subchannel_bitmap(bitmap, primary_channel,
+                                                                  bandwidth, freq_type)) {
+        return;
+    }
+
+    // The log stream has showbase set, so std::hex adds the 0x prefix.
+    LOG(ERROR) << "Disabled subchannel bitmap " << std::hex << bitmap << std::dec
+               << " cannot be applied to radio " << radio_mac << " operating on channel "
+               << int(primary_channel) << " at "
+               << beerocks::utils::convert_bandwidth_to_string(bandwidth);
+
+    // Do not apply, echo or report the EHT Operations, nor switch channel: the radio applies
+    // the channel and the puncturing together, or neither. Do so even if the request was
+    // already declined for another reason, as such a request can still switch channel.
+    radio_request.eht_operations_received = false;
+    radio_request.eht_operation           = {};
+    radio_request.channel_switch_needed   = false;
+
+    // Keep the reason of a request that was already declined.
+    if (radio_request.response_code !=
+        wfa_map::tlvChannelSelectionResponse::eResponseCode::ACCEPT) {
+        return;
+    }
+
+    // Decline the request for this radio.
+    LOG(ERROR) << "Declining the channel selection request for radio " << radio_mac;
+    radio_request.response_code = wfa_map::tlvChannelSelectionResponse::eResponseCode::
+        DECLINE_VIOLATES_MOST_RECENTLY_REPORTED_PREFERENCES;
+}
+
 bool ChannelSelectionTask::handle_spatial_reuse_tlv(
     wfa_map::tlvSpatialReuseRequest &spatial_reuse_tlv)
 {
@@ -1856,6 +1920,29 @@ ChannelSelectionTask::sSelectedChannel ChannelSelectionTask::select_next_channel
 
     const auto current_primary = radio->wifi_channel.get_channel();
 
+    const auto &radio_request        = m_pending_selection.requests[radio_mac];
+    const auto &received_preferences = radio_request.controller_preferences;
+
+    // The disabled subchannel bitmap of the request, if any. It applies to the selected channel,
+    // and the primary channel cannot be disabled, so a channel it disables cannot be selected
+    // as primary channel.
+    const auto &eht_params = radio_request.eht_operation.eht_params;
+    const uint16_t disabled_subchannel_bitmap =
+        (radio_request.eht_operations_received && eht_params.disabled_subchannel_valid)
+            ? eht_params.disabled_subchannel_bitmap
+            : 0;
+
+    // Check if the bitmap disables a 20MHz channel, given the 20MHz subchannels of the channel
+    // it belongs to: bit 0 is the lowest subchannel.
+    auto is_disabled_subchannel = [&](const std::vector<uint8_t> &subchannels, uint8_t subchannel) {
+        const auto it = std::find(subchannels.begin(), subchannels.end(), subchannel);
+        if (it == subchannels.end()) {
+            return false;
+        }
+        const auto index = std::distance(subchannels.begin(), it);
+        return index < 16 && (disabled_subchannel_bitmap & (1u << index));
+    };
+
     // Rank of a primary channel, to choose between primary channels of a same preference
     // (and bandwidth): prefer keeping the current primary channel to avoid a needless primary
     // channel change, then a 6GHz Preferred Scanning Channel (PSC), which clients scan first.
@@ -1880,6 +1967,12 @@ ChannelSelectionTask::sSelectedChannel ChannelSelectionTask::select_next_channel
         uint8_t best_bcn_op_class = 0;
 
         for (const auto beacon_channel : beacon_channels) {
+
+            if (is_disabled_subchannel(beacon_channels, beacon_channel)) {
+                LOG(DEBUG) << "Channel #" << int(beacon_channel)
+                           << " is disabled by the disabled subchannel bitmap";
+                continue;
+            }
 
             // Get the 20Mhz operating class for the beacon channel
             const auto operating_class_20Mhz = son::wireless_utils::get_operating_class_by_channel(
@@ -1917,9 +2010,6 @@ ChannelSelectionTask::sSelectedChannel ChannelSelectionTask::select_next_channel
         // Return the combination of the beacon's radio's preference with the primary's controller's preference.
         return std::make_pair(best_bcn_chan, (bcn_controller_pref + bcn_radio_pref));
     };
-
-    const auto &radio_request        = m_pending_selection.requests[radio_mac];
-    const auto &received_preferences = radio_request.controller_preferences;
 
     sSelectedChannel best_channel = {};
 
@@ -2043,6 +2133,17 @@ ChannelSelectionTask::sSelectedChannel ChannelSelectionTask::select_next_channel
                     channel            = best_channel_pair.first;
                     primary_preference = best_channel_pair.second;
                 }
+            }
+
+            // Only select a channel that carries the bitmap in full, so that a request is
+            // only declined when no candidate does.
+            if (!son::wireless_utils::fits_disabled_subchannel_bitmap(
+                    disabled_subchannel_bitmap, channel, bandwidth, freq_type)) {
+                LOG(DEBUG) << "[" << int(channel) << "-" << int(operating_class) << "("
+                           << beerocks::utils::convert_bandwidth_to_string(bandwidth)
+                           << ")] does not satisfy disabled subchannel bitmap " << std::hex
+                           << disabled_subchannel_bitmap << std::dec;
+                continue;
             }
 
             LOG(INFO) << "[" << channel << "-" << operating_class << "("

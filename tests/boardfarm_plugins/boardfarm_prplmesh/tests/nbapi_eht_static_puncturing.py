@@ -63,15 +63,23 @@ class NbapiStaticPuncturing(PrplMeshBaseTest):
 
         # bwl::dummy has a hardcoded list of possible channels
         # "36,40,44,48,52,56,60,64"
+        # Bit 0 is primary channel 36, which cannot be disabled. On 160MHz, only one 20MHz
+        # subchannel or an aligned 40MHz subchannel can be disabled.
         expected_results = {
             "000000": "",
-            "000001": "36",
             "000010": "40",
-            "000011": "36,40",
             "000100": "44",
             "001000": "48",
-            "001111": "36,40,44,48",
+            "001100": "44,48",
             "110000": "52,56",
+        }
+        # Bitmaps that disable the primary channel or are not an allowed puncturing pattern,
+        # with the channels they would disable.
+        declined_results = {
+            "000001": "36",
+            "000011": "36,40",
+            "000110": "40,44",
+            "001110": "40,44,48",
         }
         # not up to date with PPM-3836
 
@@ -92,3 +100,18 @@ class NbapiStaticPuncturing(PrplMeshBaseTest):
             sleep(6)
 
             self.check_log(agent.radios[1], "disabling: {} exactly".format(result))
+
+        for input, result in declined_results.items():
+
+            # The agent declines the request and does not apply the bitmap
+            bitmap = int(input, 2)
+            function_args = {"DisabledSubchannelBitmap": bitmap}
+            controller.nbapi_command_not_fail(bss.path, function_name, function_args)
+            sleep(6)
+
+            self.check_log(agent,
+                           "Disabled subchannel bitmap 0x{:x} cannot be applied".format(bitmap))
+            applied, _, _ = self.check_log(agent.radios[1], "disabling: {} exactly".format(result),
+                                           fail_on_mismatch=False)
+            if applied:
+                self.fail("Declined bitmap {} was applied".format(input))

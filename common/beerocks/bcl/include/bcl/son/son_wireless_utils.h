@@ -663,6 +663,57 @@ public:
                                                                   beerocks::eWiFiBandwidth bw,
                                                                   beerocks::eFreqType freq_type);
 
+    /**
+     * @brief Get the number of 20MHz subchannels in a given bandwidth.
+     *
+     * @param bandwidth Channel bandwidth.
+     *
+     * @return Number of 20MHz subchannels, or 0 if the bandwidth is unknown.
+     */
+    static uint8_t get_num_20mhz_subchannels(beerocks::eWiFiBandwidth bandwidth);
+
+    /**
+     * @brief Check if an EHT disabled subchannel bitmap can be applied to a channel.
+     *
+     * Bits for subchannels outside of the bandwidth are reserved and ignored. An
+     * empty bitmap disables puncturing, which is always possible. Otherwise,
+     * puncturing needs at least 80MHz, the bitmap must be one of the puncturing
+     * patterns allowed for non-OFDMA transmissions (IEEE 802.11be Table 36-30)
+     * for the bandwidth, and the primary 20MHz channel cannot be disabled.
+     *
+     * @param bitmap Disabled subchannel bitmap, bit 0 is the lowest 20MHz subchannel.
+     * @param primary_channel Primary 20MHz channel of the channel the bitmap applies to.
+     * @param bandwidth Bandwidth of the channel the bitmap applies to.
+     * @param freq_type Frequency type of the channel the bitmap applies to.
+     *
+     * @return true if the bitmap can be applied, false otherwise.
+     */
+    static bool can_apply_disabled_subchannel_bitmap(uint16_t bitmap, uint8_t primary_channel,
+                                                     beerocks::eWiFiBandwidth bandwidth,
+                                                     beerocks::eFreqType freq_type);
+
+    /**
+     * @brief Check if a channel carries an EHT disabled subchannel bitmap in full.
+     *
+     * Unlike can_apply_disabled_subchannel_bitmap(), a bitmap that disables a subchannel
+     * outside of the bandwidth is refused: a narrower channel would satisfy it without
+     * puncturing anything. Otherwise, the bitmap must be applicable to the channel. An
+     * empty bitmap fits any channel.
+     *
+     * Use it to choose a channel for a bitmap, and can_apply_disabled_subchannel_bitmap()
+     * to check a bitmap against a channel that is already chosen.
+     *
+     * @param bitmap Disabled subchannel bitmap, bit 0 is the lowest 20MHz subchannel.
+     * @param primary_channel Primary 20MHz channel of the candidate channel.
+     * @param bandwidth Bandwidth of the candidate channel.
+     * @param freq_type Frequency type of the candidate channel.
+     *
+     * @return true if the channel carries the bitmap in full, false otherwise.
+     */
+    static bool fits_disabled_subchannel_bitmap(uint16_t bitmap, uint8_t primary_channel,
+                                                beerocks::eWiFiBandwidth bandwidth,
+                                                beerocks::eFreqType freq_type);
+
     struct sChannel {
         uint8_t center_channel;
         std::pair<uint8_t, uint8_t> overlap_beacon_channels_range;
