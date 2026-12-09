@@ -2599,7 +2599,7 @@ public:
     /**
      * @brief Return mld_infos_global map with uid - MLD information.
      */
-    std::unordered_map<std::string, wireless_utils::sMldInfoConf> &get_mld_info_configuration();
+    std::map<std::string, wireless_utils::sMldInfoConf> &get_mld_info_configuration();
 
     /**
      * @brief Store MLD information in the mld_infos_global list.
@@ -3979,7 +3979,7 @@ private:
     /**
      * @brief This map holds MLD configurations for each MLD indentifier.
      */
-    std::unordered_map<std::string, wireless_utils::sMldInfoConf> mld_infos_global;
+    std::map<std::string, wireless_utils::sMldInfoConf> mld_infos_global;
 
     /**
      * @brief List of BSSs currently configured on the radio

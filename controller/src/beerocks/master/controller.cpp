@@ -1394,7 +1394,7 @@ static bool add_backhaul_sta_mld_configuration_tlv(db &database, ieee1905_1::Cmd
 {
     auto bh_sta_mld_configuration = cmdu_tx.addClass<wfa_map::tlvBackhaulStaMldConfiguration>();
 
-    std::unordered_map<std::string, wireless_utils::sMldInfoConf> &mld_configuration(
+    std::map<std::string, wireless_utils::sMldInfoConf> &mld_configuration(
         database.get_mld_info_configuration());
     const std::list<wireless_utils::sBssInfoConf> &bss_configuration(
         database.get_bss_info_configuration(agent.al_mac));
