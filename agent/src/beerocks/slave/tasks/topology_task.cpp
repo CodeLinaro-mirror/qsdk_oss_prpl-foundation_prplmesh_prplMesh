@@ -49,6 +49,17 @@ constexpr uint8_t TOPOLOGY_DISCOVERY_TX_CYCLE_SEC     = 60;
 constexpr uint8_t TOPOLOGY_NOTIFICATION_MAX_DELAY_SEC = 1;
 constexpr auto NON_1905_NEIGHBORS_UPDATE_DELAY        = std::chrono::milliseconds(500);
 
+// A 1905.1 neighbor is aged out only after DISCOVERY_MISSED_MESSAGE_THRESHOLD consecutive
+// Topology Discovery messages are missed, rather than on a single missed message, to avoid
+// removing an extender from the topology because of a transient loss of multicast Discovery.
+constexpr uint32_t DISCOVERY_MISSED_MESSAGE_THRESHOLD = 3;
+constexpr auto DISCOVERY_INTERVAL = std::chrono::seconds(TOPOLOGY_DISCOVERY_TX_CYCLE_SEC);
+constexpr auto FIRST_MISSED_DISCOVERY_TIMEOUT =
+    std::chrono::seconds(ieee1905_1_consts::DISCOVERY_NOTIFICATION_TIMEOUT_SEC + 3); // grace period
+constexpr auto DISCOVERY_NEIGHBOUR_REMOVAL_TIMEOUT =
+    FIRST_MISSED_DISCOVERY_TIMEOUT +
+    (DISCOVERY_MISSED_MESSAGE_THRESHOLD - 1) * DISCOVERY_INTERVAL; // 183 seconds
+
 // Convert beerocks bw to 802_11 bw
 uint8_t convert_bandwidth(eWiFiBandwidth bw)
 {
@@ -92,21 +103,20 @@ void TopologyTask::work()
 
     // Each platform must send Topology Discovery message every 60 seconds to its first circle
     // 1905.1 neighbors.
-    // Iterate on each of known 1905.1 neighbors and check if we have received in the last
-    // 60 seconds a Topology Discovery message from it. If not, remove this neighbor from our list
-    // and send a Topology Notification message.
-    static constexpr uint8_t DISCOVERY_NEIGHBOUR_REMOVAL_TIMEOUT_SEC =
-        ieee1905_1_consts::DISCOVERY_NOTIFICATION_TIMEOUT_SEC + 3; // 3 seconds grace period.
-
+    // Iterate on each of known 1905.1 neighbors and check if we have missed
+    // DISCOVERY_MISSED_MESSAGE_THRESHOLD consecutive Topology Discovery messages from it. If so,
+    // remove this neighbor from our list and send a Topology Notification message.
     bool neighbors_list_changed = false;
     for (auto &neighbors_on_local_iface_entry : db->neighbor_devices) {
         auto &neighbors_on_local_iface = neighbors_on_local_iface_entry.second;
         for (auto it = neighbors_on_local_iface.begin(); it != neighbors_on_local_iface.end();) {
-            auto &last_topology_discovery = it->second.timestamp;
-            if (now - last_topology_discovery >
-                std::chrono::seconds(DISCOVERY_NEIGHBOUR_REMOVAL_TIMEOUT_SEC)) {
+            const auto elapsed = now - it->second.timestamp;
+            if (elapsed >= DISCOVERY_NEIGHBOUR_REMOVAL_TIMEOUT) {
                 auto &device_al_mac = it->first;
-                LOG(INFO) << "Removed 1905.1 device " << device_al_mac << " from neighbors list";
+                LOG(INFO) << "Removed 1905.1 device " << device_al_mac
+                          << " from neighbors list, no Topology Discovery for "
+                          << std::chrono::duration_cast<std::chrono::seconds>(elapsed).count()
+                          << "s";
                 it                     = neighbors_on_local_iface.erase(it);
                 neighbors_list_changed = true;
                 continue;
