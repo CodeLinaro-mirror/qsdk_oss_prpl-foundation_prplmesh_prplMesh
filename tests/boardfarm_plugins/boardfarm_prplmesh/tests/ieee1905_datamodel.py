@@ -201,8 +201,11 @@ class IEEE1905Datamodel(PrplMeshBaseTest):
 
         controller_al_path = f"{IEEE1905_DM_ROOT}.Network.AL.1"
 
-        check_default_value_of_param(controller, f"{IEEE1905_DM_ROOT}.Network.Enable",
-                                     expected_value="True")
+        # ubus returns a boolean, ba-cli returns 1/0
+        check_default_value_of_param(
+            controller,
+            f"{IEEE1905_DM_ROOT}.Network.Enable",
+            condition=Condition("is true", lambda x: str(x) in ("True", "1")))
         check_default_value_of_param(controller, f"{IEEE1905_DM_ROOT}.Network.Status",
                                      expected_value="Available")
         check_default_value_of_param(

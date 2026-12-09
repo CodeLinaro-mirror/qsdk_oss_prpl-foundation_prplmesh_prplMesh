@@ -39,11 +39,12 @@ class NbapiAccessPoint(PrplMeshBaseTest):
                 debug(f"BSS: {bss.bssid}")
                 debug(f"Expected: fronthaul = {fronthaul_use_exp}, backhaul = {backhaul_use_exp}")
                 fronthaul_use = controller.nbapi_get_parameter(bss.path, "FronthaulUse")
-                assert str(fronthaul_use) == fronthaul_use_exp, \
+                # ubus returns a boolean, ba-cli returns 1/0
+                assert str(bool(fronthaul_use)) == fronthaul_use_exp, \
                     f"FronthaulUse value for {bss.bssid} with SSID {bss.ssid}" \
                     f" should be '{fronthaul_use_exp}' not '{fronthaul_use}'."
                 backhaul_use = controller.nbapi_get_parameter(bss.path, "BackhaulUse")
-                assert str(backhaul_use) == backhaul_use_exp, \
+                assert str(bool(backhaul_use)) == backhaul_use_exp, \
                     f"BackhaulUse value for {bss.bssid} with SSID {bss.ssid}" \
                     f" should be '{backhaul_use_exp}' not '{backhaul_use}'."
             else:

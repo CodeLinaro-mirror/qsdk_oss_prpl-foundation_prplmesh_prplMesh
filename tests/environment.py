@@ -461,6 +461,104 @@ def ba_cli_command(entity: ALEntity, path: str) -> List[str]:
     return result.split('\n') if result else []
 
 
+def _ba_cli_value(value: Any) -> str:
+    '''Format a Python value as a ba-cli value: booleans as 1/0, strings in double quotes.
+
+    ba-cli removes the spaces at the start and the end of a quoted value.
+    '''
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    if isinstance(value, (int, float)):
+        return str(value)
+    escaped = str(value).replace('\\', '\\\\').replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def _ba_cli_expression(path: str, command: str, args: Dict = None) -> str:
+    '''Translate a ubus-style northbound API call into a ba-cli expression.
+
+    "command" is a ubus method of the object "path": "_get" (with the optional "depth" or
+    "parameters" arguments), "_list", "_set", "_add", "_del", or a data model function such as
+    "AccessPointCommit". The expression uses protected access, as ubus calls do.
+    '''
+    args = args or {}
+    if command == "_get":
+        parameters = args.get("parameters", [])
+        if len(parameters) == 1:
+            expression = f"{path}.{parameters[0]}?"
+        else:
+            expression = f"{path}.?{args.get('depth', 0)}"
+    elif command == "_list":
+        expression = f"{path}.?0"
+    elif command in ("_set", "_add"):
+        values = ", ".join(f"{name}={_ba_cli_value(value)}"
+                           for name, value in args.get("parameters", {}).items())
+        expression = f"{path}.{{{values}}}" if command == "_set" else f"{path}.+{{{values}}}"
+    elif command == "_del":
+        expression = f"{path}.-"
+    else:
+        values = ", ".join(f"{name}={_ba_cli_value(value)}" for name, value in args.items())
+        expression = f"{path}.{command}({values})"
+    return f"protected; {expression}"
+
+
+def _ba_cli_result(path: str, command: str, values: List) -> Any:
+    '''Give the JSON output of ba-cli the shape of the ubus reply to the same call.'''
+    if command in ("_get", "_set"):
+        merged = {}
+        for value in values:
+            merged.update(value)
+        return merged
+    if command == "_list":
+        prefix = path + "."
+        instances = []
+        for object_path in values[0] if values else {}:
+            index = object_path[len(prefix):].rstrip(".")
+            if object_path.startswith(prefix) and index.isdigit():
+                instances.append({"index": int(index), "name": index})
+        return {"instances": instances}
+    if command == "_add":
+        added = values[0] if isinstance(values, list) and values else values
+        if not added:
+            return {}
+        object_path, parameters = next(iter(added.items()))
+        index = object_path.rstrip(".").rsplit(".", 1)[1]
+        return {"object": object_path, "path": object_path, "index": int(index),
+                "name": parameters.get("Alias", index), "parameters": parameters}
+    if command == "_del":
+        return values
+    out_args = values[1] if len(values) > 1 and isinstance(values[1], dict) else {}
+    return {"retval": values[0] if values else None, **out_args}
+
+
+# Helper function used by the implementations based on ba-cli for the northbound API
+def nbapi_ba_cli_command(entity: ALEntity, path: str, command: str, args: Dict = None) -> Any:
+    '''Run a northbound API command with ba-cli and return what the same ubus call returns.
+
+    ba-cli exits with 0 also when the call fails and prints "ERROR: ..." instead, so an error
+    line raises subprocess.CalledProcessError, as a failing ubus call does.
+    '''
+    cli_command = ["ba-cli", "-j", "-l", _ba_cli_expression(path, command, args)]
+    result = entity.command(*cli_command)
+    lines = [line for line in result.split("\n") if line.strip()]
+    if any(line.startswith("ERROR") for line in lines):
+        raise subprocess.CalledProcessError(1, cli_command, output=result)
+    json_lines = [line for line in lines if line.startswith(("[", "{"))]
+    values = json.loads(json_lines[-1]) if json_lines else []
+    return _ba_cli_result(path, command, values)
+
+
+# The same as nbapi_ba_cli_command, except it does not fail when error occurs
+def nbapi_ba_cli_command_not_fail(entity: ALEntity, path: str, command: str,
+                                  args: Dict = None) -> Any:
+    try:
+        return nbapi_ba_cli_command(entity, path, command, args)
+    except subprocess.CalledProcessError as error:
+        debug("ba-cli command fail")
+        debug(error)
+        return ""
+
+
 # Decorator that adds a prologue and epilogue to a function for checking ProcessFaults;
 # it should only be used with PrplMeshBaseTest class or its subclasses.
 def process_faults_check(func):
@@ -1111,10 +1209,10 @@ class ALEntityPrplWrt(ALEntity):
         return _device_wait_for_log(self.device, checkpoints, regex, timeout, fail_on_mismatch)
 
     def nbapi_command(self, path: str, command: str, args: Dict = None) -> Dict:
-        return nbapi_ubus_command(self, path, command, args)
+        return nbapi_ba_cli_command(self, path, command, args)
 
     def nbapi_command_not_fail(self, path: str, command: str, args: Dict = None) -> Dict:
-        return nbapi_ubus_command_not_fail(self, path, command, args)
+        return nbapi_ba_cli_command_not_fail(self, path, command, args)
 
     def prprlmesh_status_check(self):
         return self.device.prprlmesh_status_check()

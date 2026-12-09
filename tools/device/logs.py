@@ -24,9 +24,9 @@ LOG_COMMANDS = \
     [
         LogCommand("ip address show", "ip-addr.txt"),
         LogCommand("cat /etc/config/network", "config-network.txt"),
-        LogCommand('ubus call IP _get \'{ "depth": "10" }\'', "dm-IP.txt"),
-        LogCommand('ubus call Bridging _get \'{ "depth": "10" }\'', "dm-Bridge.txt"),
-        LogCommand('ubus call Ethernet _get \'{ "depth": "10" }\'', "dm-Ethernet.txt"),
+        LogCommand("ba-cli -j -l 'protected; IP.?10'", "dm-IP.txt"),
+        LogCommand("ba-cli -j -l 'protected; Bridging.?10'", "dm-Bridge.txt"),
+        LogCommand("ba-cli -j -l 'protected; Ethernet.?10'", "dm-Ethernet.txt"),
         LogCommand('iptables -L', "iptables-filter.txt"),
     ]
 
