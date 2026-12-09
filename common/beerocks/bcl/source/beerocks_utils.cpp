@@ -12,11 +12,11 @@
 
 #include <easylogging++.h>
 
+#include <cstdint>
 #include <cstdio>
 #include <ctime>
 #include <iomanip>
 #include <limits>
-#include <type_traits>
 
 using namespace beerocks;
 
@@ -375,37 +375,16 @@ void utils::hex_dump(const std::string &description, uint8_t *addr, int len,
 
 namespace {
 
-template <typename EpochSeconds, typename TimeT = std::time_t,
-          typename std::enable_if<
-              std::is_signed<TimeT>::value && sizeof(TimeT) >= sizeof(EpochSeconds), int>::type = 0>
-bool epoch_seconds_to_utc_tm(EpochSeconds epoch_seconds, std::tm &out)
+bool epoch_seconds_to_utc_tm(std::chrono::seconds::rep epoch_seconds, std::tm &out)
 {
-    const auto stamp_t = static_cast<TimeT>(epoch_seconds);
-    return gmtime_r(&stamp_t, &out) != nullptr;
-}
-
-template <typename EpochSeconds, typename TimeT = std::time_t,
-          typename std::enable_if<
-              std::is_signed<TimeT>::value && sizeof(TimeT) < sizeof(EpochSeconds), int>::type = 0>
-bool epoch_seconds_to_utc_tm(EpochSeconds epoch_seconds, std::tm &out)
-{
-    if (epoch_seconds < std::numeric_limits<TimeT>::min() ||
-        epoch_seconds > std::numeric_limits<TimeT>::max()) {
+    using TimeLimits = std::numeric_limits<std::time_t>;
+    if (epoch_seconds < static_cast<std::intmax_t>(TimeLimits::min()) ||
+        (epoch_seconds >= 0 && static_cast<std::uintmax_t>(epoch_seconds) >
+                                   static_cast<std::uintmax_t>(TimeLimits::max()))) {
         return false;
     }
-    const auto stamp_t = static_cast<TimeT>(epoch_seconds);
-    return gmtime_r(&stamp_t, &out) != nullptr;
-}
 
-template <typename EpochSeconds, typename TimeT = std::time_t,
-          typename std::enable_if<!std::is_signed<TimeT>::value, int>::type = 0>
-bool epoch_seconds_to_utc_tm(EpochSeconds epoch_seconds, std::tm &out)
-{
-    if (epoch_seconds < 0 || static_cast<typename std::make_unsigned<EpochSeconds>::type>(
-                                 epoch_seconds) > std::numeric_limits<TimeT>::max()) {
-        return false;
-    }
-    const auto stamp_t = static_cast<TimeT>(epoch_seconds);
+    const auto stamp_t = static_cast<std::time_t>(epoch_seconds);
     return gmtime_r(&stamp_t, &out) != nullptr;
 }
 
