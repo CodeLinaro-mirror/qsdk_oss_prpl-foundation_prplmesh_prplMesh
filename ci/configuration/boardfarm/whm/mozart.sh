@@ -26,7 +26,7 @@ rm -f /etc/rc.d/S*tr181-firewall
 # Disable restarting failing serivces by default
 service amx-processmonitor stop || true
 
-ubus wait_for IP.Interface
+i=30; while ! ba-cli 'IP.Interface.?0' 2>/dev/null | grep -q '^IP\.Interface\.'; do i=$((i - 1)); [ "$i" -gt 0 ] || exit 1; sleep 1; done
 
 # Stop and disable the DHCP clients and servers:
 ba-cli DHCPv4Client.Client.wan.Enable=0

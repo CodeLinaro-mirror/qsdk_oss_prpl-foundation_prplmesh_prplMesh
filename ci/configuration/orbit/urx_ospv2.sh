@@ -9,12 +9,12 @@ set -e
 # Start with a new log file:
 rm -f /var/log/messages && syslog-ng-ctl reload
 
-ubus wait_for IP.Interface
+i=30; while ! ba-cli 'IP.Interface.?0' 2>/dev/null | grep -q '^IP\.Interface\.'; do i=$((i - 1)); [ "$i" -gt 0 ] || exit 1; sleep 1; done
 
 sleep 5
 
 # Set the LAN bridge IP:
-ubus call "IP.Interface" _set '{ "rel_path": ".[Name == \"br-lan\"].IPv4Address.[Alias == \"lan\"].", "parameters": { "IPAddress": "192.168.1.99" } }'
+ba-cli "IP.Interface.[Name == \"br-lan\"].IPv4Address.[Alias == \"lan\"].IPAddress=192.168.1.99"
 sleep 10
 
 ba-cli "X_PRPLWARE-COM_ProcessManager.PrplMesh.Enable=0"
@@ -52,11 +52,11 @@ ba-cli "WiFi.Radio.[OperatingFrequencyBand == \"5GHz\"].STA_Mode=1"
 ba-cli "WiFi.Radio.[OperatingFrequencyBand == \"5GHz\"].STASupported_Mode=1"
 
 # Increase log trace
-ubus-cli "WiFi.set_trace_zone(zone=genHapd, level=500)"
-ubus-cli "WiFi.set_trace_zone(zone=hapdAP, level=500)"
-ubus-cli "WiFi.set_trace_zone(zone=chanMgt, level=500)"
-ubus-cli "WiFi.set_trace_zone(zone=wpaCtrl, level=500)"
-ubus-cli "WiFi.set_trace_zone(zone=mxlRad, level=500)"
+ba-cli "WiFi.set_trace_zone(zone=genHapd, level=500)"
+ba-cli "WiFi.set_trace_zone(zone=hapdAP, level=500)"
+ba-cli "WiFi.set_trace_zone(zone=chanMgt, level=500)"
+ba-cli "WiFi.set_trace_zone(zone=wpaCtrl, level=500)"
+ba-cli "WiFi.set_trace_zone(zone=mxlRad, level=500)"
 
 # Reduce DWELL time of channel scans to 20ms
 printf "protected\nWiFi.Vendor.ModuleMode.CertificationMode=1\nexit\n" | ba-cli

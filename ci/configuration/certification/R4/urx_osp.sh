@@ -35,14 +35,14 @@ ba-cli "IP.Interface.[Name == \"br-guest\"].IPv4Address.[Alias == \"guest\"].IPA
 
 # We use WAN - eth0_6 for the control interface.
 # Add the IP address if there is none yet:
-ubus call IP.Interface _get '{ "rel_path": ".[Alias == \"wan\"].IPv4Address.[Alias == \"wan\"]." }' || {
+ba-cli "IP.Interface.[Alias == \"wan\"].IPv4Address.[Alias == \"wan\"].?" | grep -Eq "No data found|ERROR" && {
     echo "Adding IP address $IP"
-    ubus call "IP.Interface" _add '{ "rel_path": ".[Alias == \"wan\"].IPv4Address.", "parameters": { "Alias": "wan", "AddressingType": "Static" } }'
+    ba-cli "IP.Interface.[Alias == \"wan\"].IPv4Address.+{Alias=\"wan\", AddressingType=\"Static\"}"
 }
 # Configure it:
-ubus call "IP.Interface" _set '{ "rel_path": ".[Alias == \"wan\"].IPv4Address.1", "parameters": { "IPAddress": "192.168.250.120", "SubnetMask": "255.255.255.0", "AddressingType": "Static", "Enable" : true } }'
+ba-cli "IP.Interface.[Alias == \"wan\"].IPv4Address.1.{IPAddress=\"192.168.250.120\", SubnetMask=\"255.255.255.0\", AddressingType=\"Static\", Enable=1}"
 # Enable it:
-ubus call "IP.Interface" _set '{ "rel_path": ".[Alias == \"wan\"].", "parameters": { "IPv4Enable": true } }'
+ba-cli "IP.Interface.[Alias == \"wan\"].IPv4Enable=1"
 
 sleep 5
 

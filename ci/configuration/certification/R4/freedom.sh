@@ -22,7 +22,7 @@ rm -f /etc/rc.d/S*tr181-firewall
 # Disable restarting failing serivces by default
 service amx-processmonitor stop || true
 
-ubus wait_for IP.Interface
+i=30; while ! ba-cli 'IP.Interface.?0' 2>/dev/null | grep -q '^IP\.Interface\.'; do i=$((i - 1)); [ "$i" -gt 0 ] || exit 1; sleep 1; done
 
 # Stop and disable the DHCP clients and servers:
 ba-cli DHCPv4Client.Client.wan.Enable=0
@@ -77,13 +77,13 @@ else
 fi
 
 # enable Wi-Fi radios
-ubus call "WiFi.Radio" _set '{ "rel_path": ".[OperatingFrequencyBand == \"2.4GHz\"].", "parameters": { "Enable": "true" } }'
-ubus call "WiFi.Radio" _set '{ "rel_path": ".[OperatingFrequencyBand == \"5GHz\"].", "parameters": { "Enable": "true" } }'
+ba-cli "WiFi.Radio.[OperatingFrequencyBand == \"2.4GHz\"].Enable=1"
+ba-cli "WiFi.Radio.[OperatingFrequencyBand == \"5GHz\"].Enable=1"
 
 ba-cli WiFi.Radio.*.RegulatoryDomain="US"
 
 # Enable when hostapd on this target supports it
-ubus-cli "WiFi.AccessPoint.*.MBOEnable=1"
+ba-cli "WiFi.AccessPoint.*.MBOEnable=1"
 
 # Configure Operating Standards
 ba-cli "WiFi.Radio.*.OperatingStandardsFormat=\"Standard\""

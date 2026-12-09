@@ -116,9 +116,9 @@ boardfarm-on-mozart:
     TARGET_DEVICE_NAME: mozart
     OPENWRT_IMAGE: "${MOZART_FULLIMAGE}"
   script:
-    - ssh "$TARGET_DEVICE_NAME" 'ubus-cli WiFi.Radio.*.Enable=1' || true
+    - ssh "$TARGET_DEVICE_NAME" 'ba-cli WiFi.Radio.*.Enable=1' || true
     - ./dctest.py --dut "$TARGET_DEVICE_NAME" --test-suite test_flows_on_prplwrt
-    - ssh "$TARGET_DEVICE_NAME" 'service prplmesh stop && ubus-cli WiFi.Radio.*.Enable=0' || true
+    - ssh "$TARGET_DEVICE_NAME" 'service prplmesh stop && ba-cli WiFi.Radio.*.Enable=0' || true
   tags:
     - boardfarm
     - mozart
