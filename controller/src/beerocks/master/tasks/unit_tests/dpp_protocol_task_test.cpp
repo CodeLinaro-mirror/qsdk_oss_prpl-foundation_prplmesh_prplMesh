@@ -79,7 +79,7 @@ protected:
         agent->dpp_onboarding_support = true;
     }
 
-    void insert_bootstrap(bool onboarded = false, std::string public_key = {})
+    void insert_bootstrap(bool onboarded = false, std::string public_key = {}, bool with_mac = true)
     {
         if (public_key.empty()) {
             dpp::DppKeyPtr key;
@@ -94,7 +94,8 @@ protected:
 
         son::db::sDppBootstrappingInfo info;
         std::string error;
-        ASSERT_TRUE(database->parse_dpp_bootstrap_info("DPP:M:020000000002;K:" + public_key + ";;",
+        const std::string mac = with_mac ? "M:020000000002;" : "";
+        ASSERT_TRUE(database->parse_dpp_bootstrap_info("DPP:" + mac + "K:" + public_key + ";;",
                                                        info, error))
             << error;
         info.alias     = "protocol-test";
@@ -162,6 +163,23 @@ protected:
         ASSERT_TRUE(tlv->set_dpp_frame(frame.data(), frame.size()));
     }
 
+    /** Enrollee MAC Address Present flag of the last Proxied Encap DPP CMDU sent. */
+    bool last_sent_enrollee_mac_present()
+    {
+        auto wire = transport.wire;
+        ieee1905_1::CmduMessageRx rx(wire.data(), wire.size());
+        if (!rx.parse() || rx.getMessageType() != MessageType::PROXIED_ENCAP_DPP_MESSAGE) {
+            ADD_FAILURE() << "unexpected last sent CMDU";
+            return false;
+        }
+        auto encap = rx.getClass<wfa_map::tlv1905EncapDpp>();
+        if (!encap) {
+            ADD_FAILURE() << "missing 1905 Encap DPP TLV";
+            return false;
+        }
+        return encap->frame_flags().enrollee_mac_address_present;
+    }
+
     /** DPP frame carried by the last CMDU sent by the task (empty on type mismatch). */
     std::vector<uint8_t> last_sent_frame(MessageType type)
     {
@@ -209,18 +227,18 @@ protected:
         ASSERT_FALSE(HasFatalFailure());
         dispatch(true);
         ASSERT_EQ(1U, transport.calls);
-        std::vector<uint8_t> response;
-        ASSERT_TRUE(
-            enrollee.respond(last_sent_frame(MessageType::PROXIED_ENCAP_DPP_MESSAGE), response));
-        add_proxied(k_auth_response, false, response, 2, &agent_mac);
+        auth_response.clear();
+        ASSERT_TRUE(enrollee.respond(last_sent_frame(MessageType::PROXIED_ENCAP_DPP_MESSAGE),
+                                     auth_response));
+        add_proxied(k_auth_response, false, auth_response, 2, &agent_mac);
         ASSERT_FALSE(HasFatalFailure());
         dispatch(true);
         // 1905 Ack followed by the Authentication Confirm.
         ASSERT_EQ(3U, transport.calls);
         ASSERT_TRUE(protocol->session_state().authentication_confirm_sent);
-        const auto confirm = last_sent_frame(MessageType::PROXIED_ENCAP_DPP_MESSAGE);
-        ASSERT_GT(confirm.size(), 8U);
-        EXPECT_EQ(dpp::k_dpp_authentication_confirm, confirm[7]);
+        auth_confirm = last_sent_frame(MessageType::PROXIED_ENCAP_DPP_MESSAGE);
+        ASSERT_GT(auth_confirm.size(), 8U);
+        EXPECT_EQ(dpp::k_dpp_authentication_confirm, auth_confirm[7]);
     }
 
     /** GAS Configuration Request -> staged Configuration Response through the Proxy Agent. */
@@ -244,6 +262,8 @@ protected:
         static_cast<uint8_t>(wfa_map::tlv1905EncapDpp::DPP_GAS_FRAME);
     const std::string k_config_object = R"({"wi-fi_tech":"map","cred":{"akm":"dpp"}})";
     dpp_test::Responder enrollee;
+    std::vector<uint8_t> auth_response; // Authentication Response sent by authenticate_proxied()
+    std::vector<uint8_t> auth_confirm;  // Authentication Confirm it received
 
     beerocks::config_file::sConfigMaster logging_config{};
     son::db::sDbMasterConfig config{};
@@ -681,8 +701,8 @@ TEST_F(DppProtocolTaskTest, ProxiedDuplicateAuthenticationResponseIsAckedAndIgno
 {
     authenticate_proxied();
     ASSERT_FALSE(HasFatalFailure());
-    // hostapd may relay the Authentication Response twice: after success it hits the
-    // "already complete" path (checked before the frame is parsed).
+    // A Response that differs from the accepted one is not a retransmission: after success
+    // it hits the "already complete" path (checked before the frame is parsed).
     const std::vector<uint8_t> response{0x04, 0x09, 0x50, 0x6f,
                                         0x9a, 0x1a, 0x01, dpp::k_dpp_authentication_response};
     add_proxied(k_auth_response, false, response, 3, &agent_mac);
@@ -690,6 +710,75 @@ TEST_F(DppProtocolTaskTest, ProxiedDuplicateAuthenticationResponseIsAckedAndIgno
     dispatch(true);
     EXPECT_EQ(4U, transport.calls); // Ack only, no second Confirm
     EXPECT_TRUE(protocol->session_state().authentication_confirm_sent);
+}
+
+TEST_F(DppProtocolTaskTest, ProxiedRetransmittedAuthenticationResponseReplaysConfirm)
+{
+    authenticate_proxied();
+    ASSERT_FALSE(HasFatalFailure());
+    // The Enrollee missed the Confirm and retransmits the identical Response.
+    add_proxied(k_auth_response, false, auth_response, 3, &agent_mac);
+    ASSERT_FALSE(HasFatalFailure());
+    dispatch(true);
+    ASSERT_EQ(5U, transport.calls); // Ack + replayed Confirm
+    EXPECT_EQ(auth_confirm, last_sent_frame(MessageType::PROXIED_ENCAP_DPP_MESSAGE));
+
+    // A Configuration Request proves the Confirm arrived: later duplicates are only acked.
+    std::vector<uint8_t> gas, gas_response;
+    configure_proxied(gas, gas_response);
+    ASSERT_FALSE(HasFatalFailure());
+    add_proxied(k_auth_response, false, auth_response, 5, &agent_mac);
+    ASSERT_FALSE(HasFatalFailure());
+    const auto calls = transport.calls;
+    dispatch(true);
+    EXPECT_EQ(calls + 1, transport.calls);
+}
+
+TEST_F(DppProtocolTaskTest, ProxiedSessionWithoutAnyEnrolleeMacCompletesAuthentication)
+{
+    // URI without M:, chirp and uplink without Enrollee MAC (TCP relay has no SA):
+    // the session continues with an unknown Enrollee instead of rejecting the Response.
+    std::string key;
+    ASSERT_TRUE(enrollee.init(key));
+    insert_bootstrap(false, key, false);
+    ASSERT_FALSE(HasFatalFailure());
+    add_chirp();
+    ASSERT_FALSE(HasFatalFailure());
+    dispatch(true);
+    ASSERT_EQ(1U, transport.calls);
+    EXPECT_FALSE(last_sent_enrollee_mac_present());
+    std::vector<uint8_t> response;
+    ASSERT_TRUE(
+        enrollee.respond(last_sent_frame(MessageType::PROXIED_ENCAP_DPP_MESSAGE), response));
+    add_proxied(k_auth_response, false, response, 2, nullptr);
+    ASSERT_FALSE(HasFatalFailure());
+    dispatch(true);
+    ASSERT_EQ(3U, transport.calls); // 1905 Ack + Authentication Confirm
+    EXPECT_TRUE(protocol->session_state().authentication_confirm_sent);
+    EXPECT_FALSE(last_sent_enrollee_mac_present());
+    const auto confirm = last_sent_frame(MessageType::PROXIED_ENCAP_DPP_MESSAGE);
+    ASSERT_GT(confirm.size(), 8U);
+    EXPECT_EQ(dpp::k_dpp_authentication_confirm, confirm[7]);
+
+    // A retransmission that reveals the Enrollee MAC replays the Confirm to that MAC.
+    add_proxied(k_auth_response, false, response, 3, &agent_mac);
+    ASSERT_FALSE(HasFatalFailure());
+    dispatch(true);
+    ASSERT_EQ(5U, transport.calls); // 1905 Ack + replayed Confirm
+    EXPECT_TRUE(last_sent_enrollee_mac_present());
+    EXPECT_EQ(confirm, last_sent_frame(MessageType::PROXIED_ENCAP_DPP_MESSAGE));
+    EXPECT_TRUE(agent_mac == protocol->session_state().auth_confirm_dest);
+}
+
+TEST_F(DppProtocolTaskTest, ProxiedUplinkWithoutEnrolleeMacAndSessionIsRejected)
+{
+    insert_bootstrap();
+    ASSERT_FALSE(HasFatalFailure());
+    const std::vector<uint8_t> response{0x04, 0x09, 0x50, 0x6f,
+                                        0x9a, 0x1a, 0x01, dpp::k_dpp_authentication_response};
+    add_proxied(k_auth_response, false, response, 2, nullptr);
+    ASSERT_FALSE(HasFatalFailure());
+    dispatch(false);
 }
 
 TEST_F(DppProtocolTaskTest, ProxiedFailureStatusResultsAreHandledWithoutOnboarding)

@@ -229,6 +229,8 @@ private:
      *
      * @param[in] agent_mac AL MAC of the Proxy Agent.
      * @param[in] message Frame, frame type, GAS flag, Enrollee MAC and optional chirp hash.
+     * @note Requires the Agent-side relay of downlink PROXIED_ENCAP_DPP_MESSAGE (ApManager)
+     *       to be merged; the current Agent only handles DIRECT_ENCAP_DPP_MESSAGE there.
      * @return true if the CMDU was sent; false if @p agent_mac is ZERO_MAC, the frame is
      *         empty, or building or sending the CMDU fails.
      */
@@ -297,6 +299,15 @@ private:
      */
     bool replay_cached_configuration_response(const sMacAddr &enrollee_mac,
                                               const std::vector<uint8_t> &request);
+    /**
+     * @brief Replay the cached Authentication Confirm for a retransmitted Authentication
+     * Response (identical bytes) while the Enrollee has not yet sent a Configuration Request.
+     *
+     * @param[in] auth_response Received Authentication Response frame.
+     * @return true if the frame was a retransmission and was handled (also when sending the
+     *         replay fails, which is only logged); false if it must be processed as new.
+     */
+    bool replay_cached_authentication_confirm(const std::vector<uint8_t> &auth_response);
     /**
      * @brief Decide whether an already onboarded bootstrapping entry is onboarded again.
      *

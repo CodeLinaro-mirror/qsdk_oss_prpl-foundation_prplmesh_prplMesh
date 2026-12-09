@@ -2534,6 +2534,16 @@ bool Controller::handle_cmdu_1905_available_spectrum_inquiry_message(
 bool Controller::handle_cmdu_1905_dpp_bootstrapping_uri_notification(
     const sMacAddr &src_mac, ieee1905_1::CmduMessageRx &cmdu_rx)
 {
+    // EasyMesh 5.3: only an onboarded Proxy Agent sends this message. Do not let an unknown
+    // or disconnected sender add a trusted bootstrapping key and trigger onboarding.
+    auto proxy_agent = database.get_agent(src_mac);
+    if (!proxy_agent || proxy_agent->state != beerocks::STATE_CONNECTED ||
+        !proxy_agent->dpp_onboarding_support) {
+        LOG(WARNING) << "Ignoring DPP Bootstrapping URI Notification from " << src_mac
+                     << ": not a connected Agent with DPP onboarding support";
+        return false;
+    }
+
     auto uri_tlv = cmdu_rx.getClass<wfa_map::tlvDppBootstrappingUriNotification>();
 
     if (!uri_tlv) {

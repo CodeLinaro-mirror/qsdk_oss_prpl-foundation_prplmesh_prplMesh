@@ -75,14 +75,20 @@ protected:
             std::make_unique<::testing::NiceMock<CmduServerMock>>(),
             std::make_shared<::testing::NiceMock<TimerManagerMock>>(),
             std::make_shared<::testing::NiceMock<beerocks::EventLoopMock>>());
+        // URI Notification is only accepted from a connected Agent with DPP onboarding support.
+        auto agent = database->m_agents.add(agent_mac);
+        ASSERT_NE(nullptr, agent);
+        agent->dpp_onboarding_support = true;
     }
 
-    void dispatch(bool expected)
+    void dispatch(bool expected) { dispatch_from(agent_mac, expected); }
+
+    void dispatch_from(const sMacAddr &source, bool expected)
     {
         ASSERT_TRUE(message.finalize());
         ieee1905_1::CmduMessageRx rx(buffer.data(), message.getMessageLength());
         ASSERT_TRUE(rx.parse());
-        EXPECT_EQ(expected, son::ControllerDppTestPeer::dispatch(*controller, agent_mac, rx));
+        EXPECT_EQ(expected, son::ControllerDppTestPeer::dispatch(*controller, source, rx));
     }
 
     void notification(const std::string &uri, const sMacAddr &sta, const sMacAddr &bssid)
@@ -150,6 +156,25 @@ TEST_F(ControllerDppTest, UriNotificationRejectsMissingEmptyAndMalformedUri)
 TEST_F(ControllerDppTest, UriNotificationRejectsMissingEnrolleeAddress)
 {
     ASSERT_NO_FATAL_FAILURE(notification(valid_uri(false), zero, zero));
+    ASSERT_NO_FATAL_FAILURE(dispatch(false));
+    EXPECT_EQ(0U, database->get_dpp_bootstrap_info_count());
+}
+
+TEST_F(ControllerDppTest, UriNotificationRejectsUntrustedSender)
+{
+    const auto uri     = valid_uri();
+    const auto unknown = tlvf::mac_from_string("02:00:00:00:00:06");
+    ASSERT_NO_FATAL_FAILURE(notification(uri, agent_mac, bssid_mac));
+    ASSERT_NO_FATAL_FAILURE(dispatch_from(unknown, false));
+
+    auto agent                    = database->m_agents.get(agent_mac);
+    agent->dpp_onboarding_support = false;
+    ASSERT_NO_FATAL_FAILURE(notification(uri, agent_mac, bssid_mac));
+    ASSERT_NO_FATAL_FAILURE(dispatch(false));
+
+    agent->dpp_onboarding_support = true;
+    agent->state                  = beerocks::STATE_DISCONNECTED;
+    ASSERT_NO_FATAL_FAILURE(notification(uri, agent_mac, bssid_mac));
     ASSERT_NO_FATAL_FAILURE(dispatch(false));
     EXPECT_EQ(0U, database->get_dpp_bootstrap_info_count());
 }

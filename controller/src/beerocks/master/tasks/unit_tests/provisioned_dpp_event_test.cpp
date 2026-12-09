@@ -177,4 +177,19 @@ TEST_F(ProvisionedDppEventTest, delete_instance_removes_stored_uri)
               g_bootstrapping_triggers);
 }
 
+TEST_F(ProvisionedDppEventTest, invalid_uri_withdraws_previous_entry)
+{
+    add_provisioned_dpp("dpp-test", g_dpp_uri);
+    ASSERT_EQ(1U, m_database->get_dpp_bootstrap_info_count());
+    g_bootstrapping_triggers.clear();
+
+    ASSERT_TRUE(m_ambiorix->set(DATAELEMENTS_ROOT_DM ".Network.ProvisionedDPP.1", "DPPURI",
+                                std::string("not-a-dpp-uri")));
+    read_all_pending_signals();
+
+    EXPECT_EQ(0U, m_database->get_dpp_bootstrap_info_count());
+    EXPECT_EQ(std::vector<std::string>{"ProvisionedDPP DPPURI rejected alias=dpp-test"},
+              g_bootstrapping_triggers);
+}
+
 } // namespace

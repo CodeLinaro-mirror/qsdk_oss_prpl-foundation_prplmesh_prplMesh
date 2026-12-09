@@ -201,7 +201,8 @@ bool DppConfiguratorSession::handle_authentication_response(
         error = "DPP authentication response without active controller session";
         return false;
     }
-    // hostapd may deliver Auth Response twice over TCP; Enrollee rejects a second Confirm.
+    // Never build a new Confirm after success; dpp_protocol_task replays the cached Confirm
+    // when the Enrollee retransmits the identical Response (it missed the first Confirm).
     if (m_authentication_success) {
         error = "DPP Authentication Response ignored; authentication already complete";
         return false;

@@ -492,6 +492,9 @@ TEST(DppSessionState, DefaultsAreClear)
     EXPECT_FALSE(state.pending_send_conn_status);
     EXPECT_FALSE(state.configuration_response_sent);
     EXPECT_FALSE(state.use_direct_encap);
+    EXPECT_TRUE(state.auth_response_frame.empty());
+    EXPECT_EQ(beerocks::net::network_utils::ZERO_MAC, state.auth_confirm_dest);
+    EXPECT_TRUE(state.auth_confirm_frame.empty());
 }
 
 // PUBLIC_INTERFACE
@@ -511,6 +514,26 @@ TEST(DppSessionState, StoresRequestFieldsWithoutChangingOtherSessions)
     EXPECT_TRUE(proxied.configuration_request_json.empty());
     EXPECT_TRUE(proxied.requested_net_role.empty());
     EXPECT_FALSE(proxied.use_direct_encap);
+    EXPECT_TRUE(proxied.auth_response_frame.empty());
+    EXPECT_TRUE(proxied.auth_confirm_frame.empty());
+}
+
+// PUBLIC_INTERFACE
+/** The cached Authentication Response/Confirm used for retransmission replay are per session. */
+TEST(DppSessionState, StoresCachedAuthenticationFramesPerSession)
+{
+    dpp::SessionState first, second;
+    sMacAddr confirm_dest{};
+    confirm_dest.oct[5]       = 0x05;
+    first.auth_response_frame = {0x01, 0x02};
+    first.auth_confirm_frame  = {0x03};
+    first.auth_confirm_dest   = confirm_dest;
+    EXPECT_EQ((std::vector<uint8_t>{0x01, 0x02}), first.auth_response_frame);
+    EXPECT_EQ((std::vector<uint8_t>{0x03}), first.auth_confirm_frame);
+    EXPECT_EQ(confirm_dest, first.auth_confirm_dest);
+    EXPECT_TRUE(second.auth_response_frame.empty());
+    EXPECT_TRUE(second.auth_confirm_frame.empty());
+    EXPECT_EQ(beerocks::net::network_utils::ZERO_MAC, second.auth_confirm_dest);
 }
 
 // PUBLIC_INTERFACE
