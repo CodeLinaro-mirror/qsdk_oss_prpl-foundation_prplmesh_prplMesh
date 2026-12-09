@@ -234,6 +234,18 @@ private:
 
     bool handle_eht_operation_tlv(wfa_map::tlvEHTOperations &eht_ops_tlv);
 
+    /**
+     * @brief Decline the request for a radio if its disabled subchannel bitmap
+     * cannot be applied to the channel the radio operates on after the request.
+     * A request that is already declined keeps its response code. Either way, the
+     * EHT Operations of a bitmap that cannot be applied are dropped.
+     *
+     * @param[in] radio_mac Radio MAC address.
+     * @param[in,out] radio_request Pending channel selection request of the radio.
+     */
+    void check_disabled_subchannel_bitmap(const sMacAddr &radio_mac,
+                                          sIncomingChannelSelectionRequest &radio_request);
+
     bool handle_spatial_reuse_tlv(wfa_map::tlvSpatialReuseRequest &spatial_reuse_tlv);
 
     ChannelSelectionTask::sSelectedChannel

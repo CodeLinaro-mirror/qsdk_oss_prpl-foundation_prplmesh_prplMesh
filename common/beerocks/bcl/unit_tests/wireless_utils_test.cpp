@@ -6,6 +6,7 @@
  * See LICENSE file for more details.
  */
 
+#include <bcl/beerocks_utils.h>
 #include <bcl/son/son_wireless_utils.h>
 
 #include <gtest/gtest.h>
@@ -795,6 +796,164 @@ TEST(get_operating_class_by_channel, band_6g_beacon_channels_use_6g_20mhz_class)
                       beerocks::message::sWifiChannel(beacon_channel, beerocks::BANDWIDTH_20)),
                   81);
     }
+}
+
+TEST(get_num_20mhz_subchannels, all_bandwidths)
+{
+    EXPECT_EQ(son::wireless_utils::get_num_20mhz_subchannels(beerocks::BANDWIDTH_20), 1);
+    EXPECT_EQ(son::wireless_utils::get_num_20mhz_subchannels(beerocks::BANDWIDTH_40), 2);
+    EXPECT_EQ(son::wireless_utils::get_num_20mhz_subchannels(beerocks::BANDWIDTH_80), 4);
+    EXPECT_EQ(son::wireless_utils::get_num_20mhz_subchannels(beerocks::BANDWIDTH_80_80), 8);
+    EXPECT_EQ(son::wireless_utils::get_num_20mhz_subchannels(beerocks::BANDWIDTH_160), 8);
+    EXPECT_EQ(son::wireless_utils::get_num_20mhz_subchannels(beerocks::BANDWIDTH_320), 16);
+    EXPECT_EQ(son::wireless_utils::get_num_20mhz_subchannels(beerocks::BANDWIDTH_320_1), 16);
+    EXPECT_EQ(son::wireless_utils::get_num_20mhz_subchannels(beerocks::BANDWIDTH_320_2), 16);
+    EXPECT_EQ(son::wireless_utils::get_num_20mhz_subchannels(beerocks::BANDWIDTH_UNKNOWN), 0);
+}
+
+TEST(can_apply_disabled_subchannel_bitmap, empty_bitmap_always_applies)
+{
+    for (const auto bandwidth :
+         {beerocks::BANDWIDTH_20, beerocks::BANDWIDTH_40, beerocks::BANDWIDTH_80,
+          beerocks::BANDWIDTH_160, beerocks::BANDWIDTH_320_1, beerocks::BANDWIDTH_UNKNOWN}) {
+        SCOPED_TRACE(beerocks::utils::convert_bandwidth_to_string(bandwidth));
+        EXPECT_TRUE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(0, 36, bandwidth,
+                                                                              beerocks::FREQ_5G));
+    }
+}
+
+TEST(can_apply_disabled_subchannel_bitmap, needs_at_least_80mhz)
+{
+    EXPECT_FALSE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0x0001, 36, beerocks::BANDWIDTH_20, beerocks::FREQ_5G));
+    EXPECT_FALSE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0x0002, 36, beerocks::BANDWIDTH_40, beerocks::FREQ_5G));
+    EXPECT_FALSE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0x0004, 36, beerocks::BANDWIDTH_UNKNOWN, beerocks::FREQ_5G));
+    EXPECT_TRUE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0x0004, 36, beerocks::BANDWIDTH_80, beerocks::FREQ_5G));
+}
+
+TEST(can_apply_disabled_subchannel_bitmap, bits_outside_the_channel_are_reserved)
+{
+    // Only reserved bits: nothing to disable.
+    EXPECT_TRUE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0x0004, 36, beerocks::BANDWIDTH_20, beerocks::FREQ_5G));
+    EXPECT_TRUE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0xFFFC, 36, beerocks::BANDWIDTH_40, beerocks::FREQ_5G));
+    EXPECT_TRUE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0x0010, 36, beerocks::BANDWIDTH_80, beerocks::FREQ_5G));
+    EXPECT_TRUE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0xFF00, 36, beerocks::BANDWIDTH_160, beerocks::FREQ_5G));
+
+    // The bits inside the channel decide.
+    EXPECT_TRUE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0x0018, 36, beerocks::BANDWIDTH_80, beerocks::FREQ_5G));
+    EXPECT_FALSE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0x001C, 36, beerocks::BANDWIDTH_80, beerocks::FREQ_5G));
+    EXPECT_FALSE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0x0011, 36, beerocks::BANDWIDTH_80, beerocks::FREQ_5G));
+    EXPECT_TRUE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0x0180, 36, beerocks::BANDWIDTH_160, beerocks::FREQ_5G));
+    EXPECT_TRUE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0xFF0C, 36, beerocks::BANDWIDTH_160, beerocks::FREQ_5G));
+    EXPECT_FALSE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0x0106, 36, beerocks::BANDWIDTH_160, beerocks::FREQ_5G));
+    EXPECT_FALSE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0x0003, 36, beerocks::BANDWIDTH_40, beerocks::FREQ_5G));
+
+    // 320MHz has no reserved bits.
+    EXPECT_TRUE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0xC000, 1, beerocks::BANDWIDTH_320_1, beerocks::FREQ_6G));
+    EXPECT_TRUE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0xC000, 33, beerocks::BANDWIDTH_320_2, beerocks::FREQ_6G));
+}
+
+TEST(can_apply_disabled_subchannel_bitmap, puncturing_pattern)
+{
+    // 80MHz 36-48: only one 20MHz subchannel.
+    EXPECT_TRUE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0x0002, 36, beerocks::BANDWIDTH_80, beerocks::FREQ_5G));
+    EXPECT_FALSE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0x000C, 36, beerocks::BANDWIDTH_80, beerocks::FREQ_5G));
+    EXPECT_FALSE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0x000A, 36, beerocks::BANDWIDTH_80, beerocks::FREQ_5G));
+
+    // 160MHz 36-64: one 20MHz subchannel or an aligned 40MHz subchannel.
+    EXPECT_TRUE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0x0040, 36, beerocks::BANDWIDTH_160, beerocks::FREQ_5G));
+    for (const uint16_t bitmap : {0x000C, 0x0030, 0x00C0}) {
+        SCOPED_TRACE(bitmap);
+        EXPECT_TRUE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+            bitmap, 36, beerocks::BANDWIDTH_160, beerocks::FREQ_5G));
+    }
+    for (const uint16_t bitmap : {0x0006, 0x0018, 0x0060, 0x000A, 0x0084, 0x0070, 0x00F0}) {
+        SCOPED_TRACE(bitmap);
+        EXPECT_FALSE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+            bitmap, 36, beerocks::BANDWIDTH_160, beerocks::FREQ_5G));
+    }
+
+    // 320MHz-1 1-61: an aligned 40MHz or 80MHz subchannel, or the lowest or highest
+    // 80MHz subchannel with an aligned 40MHz subchannel.
+    for (const uint16_t bitmap :
+         {0x000C, 0x0300, 0xC000, 0x00F0, 0x0F00, 0xF000, 0xF00C, 0xF300, 0xFC00}) {
+        SCOPED_TRACE(bitmap);
+        EXPECT_TRUE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+            bitmap, 1, beerocks::BANDWIDTH_320_1, beerocks::FREQ_6G));
+    }
+    for (const uint16_t bitmap : {0x003F, 0x00CF, 0x0C0F, 0x300F}) {
+        SCOPED_TRACE(bitmap);
+        EXPECT_TRUE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+            bitmap, 61, beerocks::BANDWIDTH_320_1, beerocks::FREQ_6G));
+    }
+    for (const uint16_t bitmap :
+         {0x0002, 0x8000, 0x0006, 0x0180, 0x0078, 0x3030, 0x0F30, 0x0FF0, 0xFF00, 0xF0F0}) {
+        SCOPED_TRACE(bitmap);
+        EXPECT_FALSE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+            bitmap, 1, beerocks::BANDWIDTH_320_1, beerocks::FREQ_6G));
+    }
+
+    // EHT has no 80+80MHz channel.
+    EXPECT_FALSE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0x0080, 36, beerocks::BANDWIDTH_80_80, beerocks::FREQ_5G));
+}
+
+TEST(can_apply_disabled_subchannel_bitmap, primary_channel_cannot_be_disabled)
+{
+    // 5GHz 80MHz 36-48, primary 40 is the second subchannel.
+    EXPECT_FALSE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0x0002, 40, beerocks::BANDWIDTH_80, beerocks::FREQ_5G));
+    EXPECT_TRUE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0x0001, 40, beerocks::BANDWIDTH_80, beerocks::FREQ_5G));
+
+    // 5GHz 80MHz 149-161, primary 157 is the third subchannel.
+    EXPECT_FALSE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0x0004, 157, beerocks::BANDWIDTH_80, beerocks::FREQ_5G));
+    EXPECT_TRUE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0x0008, 157, beerocks::BANDWIDTH_80, beerocks::FREQ_5G));
+
+    // 5GHz 160MHz 36-64, primary 52 is the fifth subchannel.
+    EXPECT_FALSE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0x0010, 52, beerocks::BANDWIDTH_160, beerocks::FREQ_5G));
+    EXPECT_TRUE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0x0020, 52, beerocks::BANDWIDTH_160, beerocks::FREQ_5G));
+
+    // 6GHz 320MHz-1 1-61, primary 61 is the last subchannel.
+    EXPECT_FALSE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0xC000, 61, beerocks::BANDWIDTH_320_1, beerocks::FREQ_6G));
+    EXPECT_TRUE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0x3000, 61, beerocks::BANDWIDTH_320_1, beerocks::FREQ_6G));
+
+    // 5GHz 160MHz 36-64, primary 36: a 40MHz subchannel containing the primary.
+    EXPECT_FALSE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0x0003, 36, beerocks::BANDWIDTH_160, beerocks::FREQ_5G));
+}
+
+TEST(can_apply_disabled_subchannel_bitmap, unknown_channel)
+{
+    // Channel 42 is the center channel of 36-48, not a primary channel.
+    EXPECT_FALSE(son::wireless_utils::can_apply_disabled_subchannel_bitmap(
+        0x0002, 42, beerocks::BANDWIDTH_80, beerocks::FREQ_5G));
 }
 
 } // namespace
