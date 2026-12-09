@@ -781,4 +781,20 @@ TEST(center_channel_to_beacon_channels, band_6g_40mhz)
               std::vector<uint8_t>({33, 37}));
 }
 
+// The 20MHz operating class of a beacon channel depends on the band: 6GHz channels 1, 5, 9
+// and 13 are also 2.4GHz channels, so a lookup without the frequency type finds operating
+// class 81 instead of 131.
+TEST(get_operating_class_by_channel, band_6g_beacon_channels_use_6g_20mhz_class)
+{
+    for (const auto beacon_channel : {1, 5, 9, 13}) {
+        SCOPED_TRACE(beacon_channel);
+        EXPECT_EQ(son::wireless_utils::get_operating_class_by_channel(beerocks::WifiChannel(
+                      beacon_channel, beerocks::eFreqType::FREQ_6G, beerocks::BANDWIDTH_20)),
+                  131);
+        EXPECT_EQ(son::wireless_utils::get_operating_class_by_channel(
+                      beerocks::message::sWifiChannel(beacon_channel, beerocks::BANDWIDTH_20)),
+                  81);
+    }
+}
+
 } // namespace
