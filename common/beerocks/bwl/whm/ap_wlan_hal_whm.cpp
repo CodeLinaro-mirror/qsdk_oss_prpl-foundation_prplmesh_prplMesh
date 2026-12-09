@@ -36,6 +36,7 @@ namespace whm {
 // Status & Reason codes used in Failed Connection message
 constexpr char CODE_OK[]                     = "0";
 constexpr char CODE_UNSPECIFIED[]            = "1";
+constexpr char CODE_CHALLENGE_FAILURE[]      = "15";
 constexpr char CODE_INSUFFICIENT_BANDWIDTH[] = "33";
 //////////////////////////////////////////////////////////////////////////////
 /////////////////////////// Local Module Functions ///////////////////////////
@@ -63,6 +64,8 @@ static ap_wlan_hal::Event wpaCtrl_to_bwl_event(const std::string &opcode)
         return ap_wlan_hal::Event::WPA_Event_SAE_Unknown_Password_Identifier;
     } else if (opcode == "AP-STA-POSSIBLE-PSK-MISMATCH") {
         return ap_wlan_hal::Event::AP_Sta_Possible_Psk_Mismatch;
+    } else if (opcode == "AP-STA-POSSIBLE-SAE-PASSWORD-MISMATCH") {
+        return ap_wlan_hal::Event::AP_Sta_Possible_Sae_Password_Mismatch;
     } else if (opcode == "ACL-DENY") {
         return ap_wlan_hal::Event::ACL_DENY;
     }
@@ -2167,6 +2170,7 @@ bool ap_wlan_hal_whm::process_wpa_ctrl_event(const beerocks::wbapi::AmbiorixVari
             object = "WiFi.AccessPoint.vap5g0priv.",
             path = "WiFi.AccessPoint.1."
         */
+    case Event::AP_Sta_Possible_Sae_Password_Mismatch:
     case Event::ACL_DENY: {
         // eventData = "<3>ACL-DENY AA:BB:CC:DD:EE:FF"
         auto vap_id    = get_vap_id_with_bss(interface);
@@ -2198,6 +2202,10 @@ bool ap_wlan_hal_whm::process_wpa_ctrl_event(const beerocks::wbapi::AmbiorixVari
             // As specified in Wi-Fi EasyMesh® Specification,
             // Section 11.6, "Client Association Control Mechanism"
             status_str = CODE_INSUFFICIENT_BANDWIDTH;
+            reason_str = CODE_OK;
+        } else if (event == Event::AP_Sta_Possible_Sae_Password_Mismatch) {
+            // hostapd rejects the SAE Confirm with Challenge Failure
+            status_str = CODE_CHALLENGE_FAILURE;
             reason_str = CODE_OK;
         } else {
             status_str = parsed_obj["status"];

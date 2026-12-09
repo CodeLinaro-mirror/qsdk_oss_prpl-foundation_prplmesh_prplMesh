@@ -45,6 +45,7 @@ public:
         WPA_Event_SAE_Unknown_Password_Identifier,
         WPS_Event_Cancel,
         AP_Sta_Possible_Psk_Mismatch,
+        AP_Sta_Possible_Sae_Password_Mismatch,
         ACL_DENY,
 
         STA_Connected,

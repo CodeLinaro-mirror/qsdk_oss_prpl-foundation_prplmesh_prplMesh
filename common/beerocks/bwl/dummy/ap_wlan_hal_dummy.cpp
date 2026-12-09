@@ -93,6 +93,8 @@ static ap_wlan_hal::Event dummy_to_bwl_event(const std::string &opcode)
         return ap_wlan_hal::Event::WPS_Event_Cancel;
     } else if (opcode == "AP-STA-POSSIBLE-PSK-MISMATCH") {
         return ap_wlan_hal::Event::AP_Sta_Possible_Psk_Mismatch;
+    } else if (opcode == "AP-STA-POSSIBLE-SAE-PASSWORD-MISMATCH") {
+        return ap_wlan_hal::Event::AP_Sta_Possible_Sae_Password_Mismatch;
     }
 
     return ap_wlan_hal::Event::Invalid;
@@ -631,7 +633,8 @@ bool ap_wlan_hal_dummy::process_dummy_event(parsed_obj_map_t &parsed_obj)
     case Event::WPS_Event_Fail:
     case Event::WPA_Event_SAE_Unknown_Password_Identifier:
     case Event::WPS_Event_Cancel:
-    case Event::AP_Sta_Possible_Psk_Mismatch: {
+    case Event::AP_Sta_Possible_Psk_Mismatch:
+    case Event::AP_Sta_Possible_Sae_Password_Mismatch: {
         std::string sta_mac = parsed_obj[DUMMY_EVENT_KEYLESS_PARAM_MAC];
         if (sta_mac.empty()) {
             LOG(ERROR) << "Station mac parameter not found!";
@@ -654,6 +657,11 @@ bool ap_wlan_hal_dummy::process_dummy_event(parsed_obj_map_t &parsed_obj)
 
         auto status_str = parsed_obj["status"];
         auto reason_str = parsed_obj["reason"];
+        if (event == Event::AP_Sta_Possible_Sae_Password_Mismatch) {
+            // hostapd rejects the SAE Confirm with Challenge Failure
+            status_str = "15";
+            reason_str = "0";
+        }
         if (status_str.empty()) {
             status_str = reason_str.empty() ? "1" : "0";
         }
