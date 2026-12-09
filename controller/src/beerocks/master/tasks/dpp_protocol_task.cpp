@@ -287,8 +287,18 @@ bool dpp_protocol_task::handle_cmdu_1905_proxied_encap_dpp(const sMacAddr &src_m
             LOG(DEBUG) << "DPP: uplink PROXIED_ENCAP has no Enrollee MAC; using URI M: "
                        << tlvf::mac_to_string(enrollee_mac);
         } else {
-            LOG(ERROR) << "PROXIED_ENCAP_DPP_MESSAGE has no Enrollee MAC for the active session";
-            return false;
+            // Enrollee MAC Address Present = 0 is valid (TCP relay has no SA) and URI M: is
+            // optional. The Auth Request already went out without a MAC and the sender is
+            // pinned to the Proxy Agent above, so continue with an unknown Enrollee: replies
+            // are sent with Enrollee MAC Address Present = 0.
+            if (!m_configurator.authentication_started() || !matched_bootstrap()) {
+                LOG(ERROR) << "PROXIED_ENCAP_DPP_MESSAGE has no Enrollee MAC and no active "
+                              "session";
+                return false;
+            }
+            enrollee_mac = beerocks::net::network_utils::ZERO_MAC;
+            LOG(DEBUG) << "DPP: uplink PROXIED_ENCAP has no Enrollee MAC and URI has no M:; "
+                          "continuing with unknown Enrollee";
         }
     }
 
@@ -309,6 +319,11 @@ bool dpp_protocol_task::handle_cmdu_1905_proxied_encap_dpp(const sMacAddr &src_m
             return false;
         }
 
+        // Enrollee retransmits the Response when it missed our Confirm: resend that Confirm.
+        if (replay_cached_authentication_confirm(frame)) {
+            return true;
+        }
+
         std::vector<uint8_t> auth_confirm;
         if (!m_configurator.handle_authentication_response(frame, auth_confirm, error)) {
             // Duplicate Auth Response after success is expected on TCP relay; do not fail session.
@@ -322,7 +337,7 @@ bool dpp_protocol_task::handle_cmdu_1905_proxied_encap_dpp(const sMacAddr &src_m
             return false;
         }
 
-        if (!send_dpp_authentication_confirm(enrollee_mac, std::move(auth_confirm))) {
+        if (!send_dpp_authentication_confirm(enrollee_mac, auth_confirm)) {
             LOG(ERROR) << "Failed sending DPP Authentication Confirm through Proxy Agent "
                        << src_mac;
             push_dpp_onboarding_task_event(dpp_onboarding_task::AUTH_INIT_FAILED,
@@ -331,6 +346,9 @@ bool dpp_protocol_task::handle_cmdu_1905_proxied_encap_dpp(const sMacAddr &src_m
         }
 
         m_session.authentication_confirm_sent = true;
+        m_session.auth_response_frame         = std::move(frame);
+        m_session.auth_confirm_dest           = enrollee_mac;
+        m_session.auth_confirm_frame          = std::move(auth_confirm);
         LOG(DEBUG) << "DPP Authentication Response validated and Authentication Confirm sent";
         push_dpp_onboarding_task_event(dpp_onboarding_task::AUTH_SUCCESS);
         return true;
@@ -504,6 +522,10 @@ bool dpp_protocol_task::handle_cmdu_1905_direct_encap_dpp(const sMacAddr &src_ma
             return false;
         }
 
+        if (replay_cached_authentication_confirm(frame)) {
+            return true;
+        }
+
         std::vector<uint8_t> auth_confirm;
         if (!m_configurator.handle_authentication_response(frame, auth_confirm, error)) {
             if (m_configurator.authentication_success() &&
@@ -520,13 +542,16 @@ bool dpp_protocol_task::handle_cmdu_1905_direct_encap_dpp(const sMacAddr &src_ma
                                           ? m_session.last_chirp_enrollee
                                           : matched_bootstrap_mac();
 
-        if (!send_dpp_authentication_confirm(enrollee_mac, std::move(auth_confirm))) {
+        if (!send_dpp_authentication_confirm(enrollee_mac, auth_confirm)) {
             LOG(ERROR) << "Failed sending direct DPP Authentication Confirm to Agent " << src_mac;
             push_dpp_onboarding_task_event(dpp_onboarding_task::AUTH_INIT_FAILED,
                                            "Failed sending DPP Authentication Confirm");
             return false;
         }
 
+        m_session.auth_response_frame = std::move(frame);
+        m_session.auth_confirm_dest   = enrollee_mac;
+        m_session.auth_confirm_frame  = std::move(auth_confirm);
         LOG(INFO) << "Direct DPP Authentication Confirm sent to Agent " << src_mac;
         push_dpp_onboarding_task_event(dpp_onboarding_task::AUTH_SUCCESS);
         return true;
@@ -888,6 +913,9 @@ bool dpp_protocol_task::send_dpp_authentication_request()
     m_session.config_response_cached      = false;
     m_session.config_request_frame.clear();
     m_session.config_response_frame.clear();
+    m_session.auth_response_frame.clear();
+    m_session.auth_confirm_dest = beerocks::net::network_utils::ZERO_MAC;
+    m_session.auth_confirm_frame.clear();
 
     auto session_agent = m_database.m_agents.get(m_session.proxy_agent);
     if (!session_agent || !session_agent->dpp_onboarding_support) {
@@ -1177,6 +1205,31 @@ bool dpp_protocol_task::replay_cached_configuration_response(const sMacAddr &enr
     return true;
 }
 
+bool dpp_protocol_task::replay_cached_authentication_confirm(
+    const std::vector<uint8_t> &auth_response)
+{
+    // A Configuration Request proves the Enrollee got the Confirm; later duplicates are stale.
+    if (m_session.auth_confirm_frame.empty() || m_session.configuration_request_received ||
+        auth_response != m_session.auth_response_frame) {
+        return false;
+    }
+    // The first Confirm went out with an unknown Enrollee; use the MAC learned since then.
+    if (m_session.auth_confirm_dest == beerocks::net::network_utils::ZERO_MAC &&
+        m_session.last_chirp_enrollee_valid) {
+        m_session.auth_confirm_dest = m_session.last_chirp_enrollee;
+    }
+    if (!send_dpp_authentication_confirm(m_session.auth_confirm_dest,
+                                         m_session.auth_confirm_frame)) {
+        LOG(WARNING) << "DPP: failed replaying Authentication Confirm through Agent "
+                     << m_session.proxy_agent;
+        return true;
+    }
+    LOG(INFO) << "DPP: retransmitted Authentication Response from Enrollee "
+              << tlvf::mac_to_string(m_session.auth_confirm_dest)
+              << ": cached Authentication Confirm replayed";
+    return true;
+}
+
 bool dpp_protocol_task::send_1905_ack(const sMacAddr &dest_mac, uint16_t mid)
 {
     // 1905 Ack (EasyMesh v6.1 section 17.1.32) carries the MID of the acknowledged message.
@@ -1207,6 +1260,10 @@ bool dpp_protocol_task::send_proxied_encap_dpp_to_agent(const sMacAddr &agent_ma
 
     const bool dest_present = message.dest_sta_mac != beerocks::net::network_utils::ZERO_MAC;
 
+    // DEPENDENCY: the downlink PROXIED_ENCAP_DPP_MESSAGE is forwarded by the Proxy Agent
+    // (ProxyAgentDppTask) to the fronthaul ApManager, which currently handles only
+    // DIRECT_ENCAP_DPP_MESSAGE. The matching Agent-side PROXIED_ENCAP relay must be
+    // merged together with this change for the frame to reach the Enrollee.
     if (!m_cmdu_tx.create(0, ieee1905_1::eMessageType::PROXIED_ENCAP_DPP_MESSAGE)) {
         LOG(ERROR) << "cmdu creation of type PROXIED_ENCAP_DPP_MESSAGE failed!";
         return false;
