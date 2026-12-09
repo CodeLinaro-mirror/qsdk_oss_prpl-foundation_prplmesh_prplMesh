@@ -6295,7 +6295,7 @@ void db::add_traffic_separation_configuration(const sMacAddr &al_mac,
     traffic_separation_policy_configurations[al_mac].push_back(config);
 }
 
-std::unordered_map<std::string, wireless_utils::sMldInfoConf> &db::get_mld_info_configuration()
+std::map<std::string, wireless_utils::sMldInfoConf> &db::get_mld_info_configuration()
 {
     return mld_infos_global;
 }
