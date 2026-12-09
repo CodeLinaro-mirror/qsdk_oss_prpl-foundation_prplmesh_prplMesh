@@ -58,7 +58,8 @@ get_preference_for_channel(const AgentDB::sRadio::channel_preferences_map &chann
                            uint8_t operating_class, uint8_t channel_number)
 {
     auto db = AgentDB::get();
-    if (db->device_conf.certification_mode) {
+    if (db->device_conf.certification_mode &&
+        db->device_conf.certification_program != std::string("mapr6")) {
         /*
             If certification mode is enabled, then the channels falling under
             the operating classes range 125 to 130 needs to be given low priority
@@ -66,6 +67,9 @@ get_preference_for_channel(const AgentDB::sRadio::channel_preferences_map &chann
             request, which can lead to the agent switching unintentionally to 
             one of these channels.
 
+            Not for R6: this range includes operating classes 128 and 129, the
+            only 5GHz 80MHz and 160MHz classes, so the agent would never select
+            80MHz or 160MHz on 5GHz even when the controller requests it.
         */
         if (operating_class >= 125 && operating_class <= 130)
             return (uint8_t)beerocks::eChannelPreferenceRankingConsts::LOWEST;
