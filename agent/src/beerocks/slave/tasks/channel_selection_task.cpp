@@ -1932,6 +1932,11 @@ ChannelSelectionTask::sSelectedChannel ChannelSelectionTask::select_next_channel
             }
         }
 
+        if (best_bcn_chan == 0) {
+            // No operable beacon channel, let the caller fall back.
+            return std::make_pair(uint8_t(0), uint8_t(0));
+        }
+
         // Get the 20Mhz operating class for the beacon channel
         const auto operating_class_20Mhz = son::wireless_utils::get_operating_class_by_channel(
             message::sWifiChannel(best_bcn_chan, eWiFiBandwidth::BANDWIDTH_20));
@@ -1950,6 +1955,7 @@ ChannelSelectionTask::sSelectedChannel ChannelSelectionTask::select_next_channel
     const auto &received_preferences = radio_request.controller_preferences;
 
     sSelectedChannel best_channel = {};
+    const auto current_primary    = radio->wifi_channel.get_channel();
 
     std::vector<std::pair<uint8_t, beerocks::eWiFiBandwidth>> op_class_bw_pairs;
     for (const auto &op_it : son::wireless_utils::operating_classes_list) {
@@ -2036,10 +2042,15 @@ ChannelSelectionTask::sSelectedChannel ChannelSelectionTask::select_next_channel
                           << ")] uses a beacon channel.";
                 auto best_channel_pair =
                     find_best_beacon_channel(channel, bandwidth, operating_class);
-                // For any fail case, we should switch to the selected primary channel
                 if (best_channel_pair.first != 0) {
                     channel            = best_channel_pair.first;
                     primary_preference = best_channel_pair.second;
+                } else {
+                    // No 20MHz preference for the primary channel (e.g. the controller marked
+                    // the whole 20MHz operating class non-operable to force a wider bandwidth).
+                    // Fall back to the 20MHz channel this iteration started from: 'channel'
+                    // holds the center channel here, which is not a valid primary channel.
+                    channel = channel_number;
                 }
             }
 
@@ -2052,8 +2063,14 @@ ChannelSelectionTask::sSelectedChannel ChannelSelectionTask::select_next_channel
                 continue;
             } else if (primary_preference == best_channel.preference_score) {
                 // On a same preference, prefer a higher bandwidth.
-                if (bandwidth <= best_channel.bw) {
-                    // Found bandwidth is lower or equal to the best, skip.
+                if (bandwidth < best_channel.bw) {
+                    // Found bandwidth is lower than the best, skip.
+                    continue;
+                }
+                // On a same preference and bandwidth, prefer keeping the current
+                // primary channel to avoid a needless primary channel change.
+                if (bandwidth == best_channel.bw &&
+                    (channel != current_primary || best_channel.channel == current_primary)) {
                     continue;
                 }
             }
