@@ -298,6 +298,34 @@ TEST_F(DppDatabaseTest, AliasValidationReplacementAndLookup)
 }
 
 // PUBLIC_INTERFACE
+/** Rename keeps the entry state, rejects a missing alias and drops the entry on a bad alias. */
+TEST_F(DppDatabaseTest, RenameKeepsStateAndFailsClosed)
+{
+    EXPECT_FALSE(database->rename_dpp_bootstrap_info("missing", "other", error));
+    EXPECT_FALSE(error.empty());
+
+    insert("old");
+    ASSERT_FALSE(HasFatalFailure());
+    auto *stored = database->get_dpp_bootstrap_info("old");
+    ASSERT_NE(nullptr, stored);
+    stored->onboarded = true;
+    EXPECT_TRUE(database->rename_dpp_bootstrap_info("old", "old", error));
+    EXPECT_NE(nullptr, database->get_dpp_bootstrap_info("old"));
+
+    EXPECT_TRUE(database->rename_dpp_bootstrap_info("old", "new", error)) << error;
+    EXPECT_TRUE(error.empty());
+    EXPECT_EQ(nullptr, database->get_dpp_bootstrap_info("old"));
+    stored = database->get_dpp_bootstrap_info("new");
+    ASSERT_NE(nullptr, stored);
+    EXPECT_EQ("new", stored->alias);
+    EXPECT_TRUE(stored->onboarded);
+
+    EXPECT_FALSE(database->rename_dpp_bootstrap_info("new", "bad alias", error));
+    EXPECT_FALSE(error.empty());
+    EXPECT_FALSE(database->has_dpp_bootstrap_info());
+}
+
+// PUBLIC_INTERFACE
 /** Fingerprints are independent of insertion order and change when a URI key is replaced. */
 TEST_F(DppDatabaseTest, StableFingerprintAndKeyReplacement)
 {

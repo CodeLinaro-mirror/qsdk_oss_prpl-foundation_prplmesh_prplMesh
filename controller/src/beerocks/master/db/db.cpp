@@ -11179,6 +11179,27 @@ bool db::remove_dpp_bootstrap_info(const std::string &alias)
     return true;
 }
 
+bool db::rename_dpp_bootstrap_info(const std::string &old_alias, const std::string &new_alias,
+                                   std::string &error)
+{
+    error.clear();
+    auto it = dpp_bootstrap_info_map.find(old_alias);
+    if (it == dpp_bootstrap_info_map.end()) {
+        error = "no entry for alias";
+        return false;
+    }
+    if (old_alias == new_alias) {
+        return true;
+    }
+
+    // Move rather than re-import so onboarded/onboarded_enrollee are kept.
+    sDppBootstrappingInfo info = std::move(it->second);
+    dpp_bootstrap_info_map.erase(it);
+    info.alias = new_alias;
+    // On an invalid new alias the entry stays removed (fail closed).
+    return add_dpp_bootstrap_info(std::move(info), error);
+}
+
 db::sDppBootstrappingInfo *db::get_dpp_bootstrap_info(const std::string &alias)
 {
     auto it = dpp_bootstrap_info_map.find(alias);

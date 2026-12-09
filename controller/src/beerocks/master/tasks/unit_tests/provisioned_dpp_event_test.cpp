@@ -177,4 +177,87 @@ TEST_F(ProvisionedDppEventTest, delete_instance_removes_stored_uri)
               g_bootstrapping_triggers);
 }
 
+TEST_F(ProvisionedDppEventTest, invalid_uri_withdraws_previous_entry)
+{
+    add_provisioned_dpp("dpp-test", g_dpp_uri);
+    ASSERT_EQ(1U, m_database->get_dpp_bootstrap_info_count());
+    g_bootstrapping_triggers.clear();
+
+    ASSERT_TRUE(m_ambiorix->set(DATAELEMENTS_ROOT_DM ".Network.ProvisionedDPP.1", "DPPURI",
+                                std::string("not-a-dpp-uri")));
+    read_all_pending_signals();
+
+    EXPECT_EQ(0U, m_database->get_dpp_bootstrap_info_count());
+    EXPECT_EQ(std::vector<std::string>{"ProvisionedDPP DPPURI rejected alias=dpp-test"},
+              g_bootstrapping_triggers);
+}
+
+TEST_F(ProvisionedDppEventTest, rename_alias_moves_entry_and_keeps_state)
+{
+    add_provisioned_dpp("dpp-test", g_dpp_uri);
+    auto *info = m_database->get_dpp_bootstrap_info("dpp-test");
+    ASSERT_NE(nullptr, info);
+    info->onboarded = true;
+    g_bootstrapping_triggers.clear();
+
+    ASSERT_TRUE(m_ambiorix->set(DATAELEMENTS_ROOT_DM ".Network.ProvisionedDPP.1", "Alias",
+                                std::string("dpp-new")));
+    read_all_pending_signals();
+
+    EXPECT_EQ(1U, m_database->get_dpp_bootstrap_info_count());
+    EXPECT_EQ(nullptr, m_database->get_dpp_bootstrap_info("dpp-test"));
+    info = m_database->get_dpp_bootstrap_info("dpp-new");
+    ASSERT_NE(nullptr, info);
+    EXPECT_EQ("dpp-new", info->alias);
+    EXPECT_TRUE(info->onboarded);
+    EXPECT_TRUE(g_bootstrapping_triggers.empty());
+}
+
+TEST_F(ProvisionedDppEventTest, rename_without_stored_uri_is_ignored)
+{
+    add_provisioned_dpp("dpp-test", "");
+
+    ASSERT_TRUE(m_ambiorix->set(DATAELEMENTS_ROOT_DM ".Network.ProvisionedDPP.1", "Alias",
+                                std::string("dpp-new")));
+    read_all_pending_signals();
+
+    EXPECT_EQ(0U, m_database->get_dpp_bootstrap_info_count());
+    EXPECT_TRUE(g_bootstrapping_triggers.empty());
+}
+
+TEST_F(ProvisionedDppEventTest, delete_after_rename_removes_stored_uri)
+{
+    add_provisioned_dpp("dpp-test", g_dpp_uri);
+    ASSERT_TRUE(m_ambiorix->set(DATAELEMENTS_ROOT_DM ".Network.ProvisionedDPP.1", "Alias",
+                                std::string("dpp-new")));
+    read_all_pending_signals();
+    g_bootstrapping_triggers.clear();
+
+    ASSERT_TRUE(m_ambiorix->remove_instance(DATAELEMENTS_ROOT_DM ".Network.ProvisionedDPP", 1));
+    read_all_pending_signals();
+
+    EXPECT_EQ(0U, m_database->get_dpp_bootstrap_info_count());
+    EXPECT_EQ(std::vector<std::string>{"ProvisionedDPP removed alias=dpp-new"},
+              g_bootstrapping_triggers);
+}
+
+TEST_F(ProvisionedDppEventTest, rename_and_clear_uri_in_one_transaction)
+{
+    add_provisioned_dpp("dpp-test", g_dpp_uri);
+    g_bootstrapping_triggers.clear();
+
+    amxd_trans_t trans;
+    ASSERT_EQ(amxd_status_ok, amxd_trans_init(&trans));
+    amxd_trans_select_pathf(&trans, DATAELEMENTS_ROOT_DM ".Network.ProvisionedDPP.1.");
+    amxd_trans_set_value(cstring_t, &trans, "Alias", "dpp-new");
+    amxd_trans_set_value(cstring_t, &trans, "DPPURI", "");
+    EXPECT_EQ(amxd_status_ok, amxd_trans_apply(&trans, beerocks::nbapi::Amxrt::getDatamodel()));
+    amxd_trans_clean(&trans);
+    read_all_pending_signals();
+
+    EXPECT_EQ(0U, m_database->get_dpp_bootstrap_info_count());
+    EXPECT_EQ(std::vector<std::string>{"ProvisionedDPP DPPURI cleared alias=dpp-new"},
+              g_bootstrapping_triggers);
+}
+
 } // namespace

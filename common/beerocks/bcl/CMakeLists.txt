@@ -73,6 +73,7 @@ if(BUILD_TESTS)
         ${MODULE_PATH}/unit_tests/beerocks_qos_utils_test.cpp
         ${MODULE_PATH}/unit_tests/assoc_frame_utils_test.cpp
         ${MODULE_PATH}/unit_tests/beerocks_wifi_channel_test.cpp
+        ${MODULE_PATH}/unit_tests/beerocks_string_utils_test.cpp
     )
     add_executable(${TEST_PROJECT_NAME}
         ${unit_tests_sources}
