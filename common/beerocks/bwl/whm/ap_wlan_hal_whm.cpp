@@ -1433,6 +1433,15 @@ bool ap_wlan_hal_whm::set_disabled_subchannels(uint16_t bitmap)
         return false;
     }
 
+    // Each bit of the bitmap selects one of the channels in use, refuse bits beyond them
+    // instead of silently dropping them.
+    const auto num_channels_in_use = beerocks::string_utils::str_split(channels_in_use, ',').size();
+    if (num_channels_in_use < 16 && (bitmap >> num_channels_in_use) != 0) {
+        LOG(ERROR) << "Radio " << m_radio_path << " is using " << channels_in_use
+                   << ", cannot disable subchannels of bitmap 0x" << std::hex << bitmap;
+        return false;
+    }
+
     std::string disabled_subchannels;
     bwl::base_wlan_hal::apply_bitmask_to_csv(channels_in_use, bitmap, disabled_subchannels);
 

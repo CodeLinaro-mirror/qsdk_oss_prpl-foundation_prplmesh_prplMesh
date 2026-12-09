@@ -153,6 +153,34 @@ get_cumulative_preference(const AgentDB::sRadio *radio,
     return (radio_preference + controller_preference);
 }
 
+/**
+ * @brief Returns the number of 20MHz subchannels in a given bandwidth.
+ *
+ * @param[in] bandwidth Channel bandwidth.
+ *
+ * @return Number of 20MHz subchannels, or 0 if the bandwidth is unknown.
+ */
+uint8_t get_num_20mhz_subchannels(beerocks::eWiFiBandwidth bandwidth)
+{
+    switch (bandwidth) {
+    case beerocks::eWiFiBandwidth::BANDWIDTH_20:
+        return 1;
+    case beerocks::eWiFiBandwidth::BANDWIDTH_40:
+        return 2;
+    case beerocks::eWiFiBandwidth::BANDWIDTH_80:
+        return 4;
+    case beerocks::eWiFiBandwidth::BANDWIDTH_80_80:
+    case beerocks::eWiFiBandwidth::BANDWIDTH_160:
+        return 8;
+    case beerocks::eWiFiBandwidth::BANDWIDTH_320_1:
+    case beerocks::eWiFiBandwidth::BANDWIDTH_320_2:
+    case beerocks::eWiFiBandwidth::BANDWIDTH_320:
+        return 16;
+    default:
+        return 0;
+    }
+}
+
 ChannelSelectionTask::ChannelSelectionTask(BackhaulManager &btl_ctx,
                                            ieee1905_1::CmduMessageTx &cmdu_tx)
     : Task(eTaskType::CHANNEL_SELECTION), m_btl_ctx(btl_ctx), m_cmdu_tx(cmdu_tx)
@@ -465,6 +493,13 @@ void ChannelSelectionTask::handle_channel_selection_request(ieee1905_1::CmduMess
                     DECLINE_VIOLATES_MOST_RECENTLY_REPORTED_PREFERENCES;
                 continue;
             }
+        }
+    }
+
+    // The target bandwidth is known only once the channel selection is done.
+    if (!db->device_conf.enable_auto_chansel_handling) {
+        for (auto &request_iter : m_pending_selection.requests) {
+            check_disabled_subchannel_bitmap(request_iter.first, request_iter.second);
         }
     }
 
@@ -1837,6 +1872,52 @@ bool ChannelSelectionTask::check_is_there_better_channel_than_current(const sMac
     radio_request.channel_switch_needed      = true;
 
     return true;
+}
+
+void ChannelSelectionTask::check_disabled_subchannel_bitmap(
+    const sMacAddr &radio_mac, sIncomingChannelSelectionRequest &radio_request)
+{
+    const auto &eht_params = radio_request.eht_operation.eht_params;
+    if (!radio_request.eht_operations_received || !eht_params.disabled_subchannel_valid) {
+        return;
+    }
+
+    auto radio = AgentDB::get()->get_radio_by_mac(radio_mac);
+    if (!radio) {
+        LOG(ERROR) << "Radio " << radio_mac << " does not exist on the db";
+        return;
+    }
+
+    // The bitmap applies to the channel the radio operates on after this request.
+    const auto bandwidth       = radio_request.channel_switch_needed
+                                     ? radio_request.outgoing_request.bandwidth
+                                     : radio->wifi_channel.get_bandwidth();
+    const auto num_subchannels = get_num_20mhz_subchannels(bandwidth);
+    const uint32_t bitmap      = eht_params.disabled_subchannel_bitmap;
+
+    // An empty bitmap disables puncturing, which is always possible.
+    // Otherwise, puncturing needs at least 80MHz, and every disabled
+    // subchannel must be part of the operating channel.
+    const bool valid =
+        !bitmap ||
+        (num_subchannels >= get_num_20mhz_subchannels(beerocks::eWiFiBandwidth::BANDWIDTH_80) &&
+         (bitmap >> num_subchannels) == 0);
+    if (valid) {
+        return;
+    }
+
+    LOG(ERROR) << "Disabled subchannel bitmap 0x" << std::hex << bitmap << std::dec
+               << " cannot be applied to radio " << radio_mac << " operating at "
+               << beerocks::utils::convert_bandwidth_to_string(bandwidth)
+               << ", declining the request";
+
+    // Decline the whole request for this radio: do not switch channel, and do not apply,
+    // echo or report the EHT Operations.
+    radio_request.response_code = wfa_map::tlvChannelSelectionResponse::eResponseCode::
+        DECLINE_VIOLATES_MOST_RECENTLY_REPORTED_PREFERENCES;
+    radio_request.channel_switch_needed   = false;
+    radio_request.eht_operations_received = false;
+    radio_request.eht_operation           = {};
 }
 
 bool ChannelSelectionTask::handle_spatial_reuse_tlv(
