@@ -1909,8 +1909,9 @@ ChannelSelectionTask::sSelectedChannel ChannelSelectionTask::select_next_channel
         const auto beacon_channels =
             son::wireless_utils::center_channel_to_beacon_channels(channel, bandwidth, freq_type);
 
-        uint8_t best_bcn_pref = 0;
-        uint8_t best_bcn_chan = 0;
+        uint8_t best_bcn_pref     = 0;
+        uint8_t best_bcn_chan     = 0;
+        uint8_t best_bcn_op_class = 0;
 
         for (const auto beacon_channel : beacon_channels) {
 
@@ -1930,8 +1931,9 @@ ChannelSelectionTask::sSelectedChannel ChannelSelectionTask::select_next_channel
                             primary_channel_rank(beacon_channel))) {
                 // Set as the highest preference in the beacon channels, on a tie prefer
                 // the higher ranked primary channel.
-                best_bcn_pref = beacon_preference;
-                best_bcn_chan = beacon_channel;
+                best_bcn_pref     = beacon_preference;
+                best_bcn_chan     = beacon_channel;
+                best_bcn_op_class = operating_class_20Mhz;
             }
         }
 
@@ -1940,13 +1942,9 @@ ChannelSelectionTask::sSelectedChannel ChannelSelectionTask::select_next_channel
             return std::make_pair(uint8_t(0), uint8_t(0));
         }
 
-        // Get the 20Mhz operating class for the beacon channel
-        const auto operating_class_20Mhz = son::wireless_utils::get_operating_class_by_channel(
-            message::sWifiChannel(best_bcn_chan, eWiFiBandwidth::BANDWIDTH_20));
-
         // Get the radio preference for the best beacon
         auto bcn_radio_pref = get_preference_for_channel(radio->channel_preferences,
-                                                         operating_class_20Mhz, best_bcn_chan);
+                                                         best_bcn_op_class, best_bcn_chan);
         // Get the controller preference for the central channel
         auto bcn_controller_pref =
             get_preference_for_channel(controller_preferences, operating_class, channel);
