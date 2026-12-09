@@ -53,6 +53,14 @@ struct SessionState {
     std::vector<uint8_t> config_request_frame;
     sMacAddr config_response_dest = beerocks::net::network_utils::ZERO_MAC;
     std::vector<uint8_t> config_response_frame;
+    /**
+     * Authentication Confirm replay cache. Key: exact bytes of the accepted Authentication
+     * Response. An Enrollee that misses the Confirm retransmits that Response; the cached
+     * Confirm is then resent. Cleared with the session (end, abort, new Authentication).
+     */
+    std::vector<uint8_t> auth_response_frame;
+    sMacAddr auth_confirm_dest = beerocks::net::network_utils::ZERO_MAC;
+    std::vector<uint8_t> auth_confirm_frame;
 };
 
 } // namespace controller_dpp
