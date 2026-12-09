@@ -410,6 +410,20 @@ public:
      */
     bool remove_dpp_bootstrap_info(const std::string &alias);
 
+    /**
+     * @brief Move the entry stored under @a old_alias to @a new_alias, keeping its state.
+     *
+     * If @a new_alias is empty or invalid the entry is removed, so no entry stays under
+     * an alias that no longer exists.
+     *
+     * @param[in] old_alias Alias the entry is stored under.
+     * @param[in] new_alias Alias to store the entry under.
+     * @param[out] error Reason for the failure; cleared on success.
+     * @return true if the entry is stored under @a new_alias, false otherwise.
+     */
+    bool rename_dpp_bootstrap_info(const std::string &old_alias, const std::string &new_alias,
+                                   std::string &error);
+
     /** @brief Remove all stored bootstrap entries. */
     void clear_dpp_bootstrap_info_db();
 

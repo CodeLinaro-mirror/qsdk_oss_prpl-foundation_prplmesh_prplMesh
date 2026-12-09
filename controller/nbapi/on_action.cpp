@@ -1900,10 +1900,37 @@ static void event_ieee1905_network_enable_changed(const char *const sig_name,
 }
 
 /**
+ * @brief Remove the stored DPP URI of a ProvisionedDPP alias and notify the Controller.
+ *
+ * Used when DPPURI is cleared and when a replacement DPPURI is rejected, so the key the
+ * data model no longer shows is not kept as a trusted bootstrapping key.
+ *
+ * @param[in] alias ProvisionedDPP Alias (non-empty).
+ * @param[in] reason Short reason used in logs and in the bootstrapping trigger.
+ */
+static void withdraw_provisioned_dpp(const char *alias, const std::string &reason)
+{
+    if (!g_database->remove_dpp_bootstrap_info(std::string(alias))) {
+        LOG(DEBUG) << "DPPURI " << reason << " for alias=" << alias << "; no stored URI";
+        return;
+    }
+    LOG(INFO) << "DPPURI " << reason << " for alias=" << alias << "; stored URI removed";
+    auto controller_ctx = g_database->get_controller_ctx();
+    if (!controller_ctx) {
+        LOG(ERROR) << "Failed to get controller context after DPPURI " << reason;
+        return;
+    }
+    // Reset onboarding; dpp_onboarding_task retains CCE if Wi-Fi backhaul needs it.
+    controller_ctx->notify_dpp_bootstrapping_trigger("ProvisionedDPP DPPURI " + reason +
+                                                     " alias=" + alias);
+}
+
+/**
  * @brief Import or replace the DPP URI stored for a ProvisionedDPP alias; an empty URI
  *        withdraws it.
  *
- * On a change the Controller is notified to reconcile onboarding and CCE policy.
+ * On a change the Controller is notified to reconcile onboarding and CCE policy. If the
+ * new URI cannot be parsed or stored, the previously stored URI is withdrawn.
  *
  * @param[in] alias ProvisionedDPP Alias; null or empty is rejected.
  * @param[in] dpp_uri DPPURI value; null or empty removes the stored URI.
@@ -1924,19 +1951,7 @@ static void sync_provisioned_dpp(const char *alias, const char *dpp_uri,
 
     if (!dpp_uri || dpp_uri[0] == '\0') {
         // Clearing DPPURI withdraws the URI, same as removing the ProvisionedDPP instance.
-        if (!g_database->remove_dpp_bootstrap_info(std::string(alias))) {
-            LOG(DEBUG) << "DPPURI is empty for alias=" << alias << "; no stored URI";
-            return;
-        }
-        LOG(INFO) << "DPPURI cleared for alias=" << alias << "; stored URI removed";
-        auto controller_ctx = g_database->get_controller_ctx();
-        if (!controller_ctx) {
-            LOG(ERROR) << "Failed to get controller context after DPPURI clear";
-            return;
-        }
-        // Reset onboarding; dpp_onboarding_task retains CCE if Wi-Fi backhaul needs it.
-        controller_ctx->notify_dpp_bootstrapping_trigger(
-            std::string("ProvisionedDPP DPPURI cleared alias=") + alias);
+        withdraw_provisioned_dpp(alias, "cleared");
         return;
     }
 
@@ -1945,6 +1960,7 @@ static void sync_provisioned_dpp(const char *alias, const char *dpp_uri,
 
     if (!g_database->parse_dpp_bootstrap_info(dpp_uri, info, error)) {
         LOG(ERROR) << "Failed parsing DPPURI alias=" << alias << " error=" << error;
+        withdraw_provisioned_dpp(alias, "rejected");
         return;
     }
 
@@ -1952,6 +1968,7 @@ static void sync_provisioned_dpp(const char *alias, const char *dpp_uri,
 
     if (!g_database->add_dpp_bootstrap_info(std::move(info), error)) {
         LOG(ERROR) << "Failed storing DPPURI alias=" << alias << " error=" << error;
+        withdraw_provisioned_dpp(alias, "rejected");
         return;
     }
     // Diagram 5.3.1 steps 6-7: enable CCE advertisement on agents when DPP URI is received.
@@ -1966,9 +1983,44 @@ static void sync_provisioned_dpp(const char *alias, const char *dpp_uri,
 }
 
 /**
+ * @brief Move the stored DPP URI of a renamed ProvisionedDPP instance to its new Alias.
+ *
+ * Alias is a writable %key; without this the entry would stay under the old alias and
+ * could no longer be withdrawn. Onboarding state is kept, so a successful rename does not
+ * notify the Controller. If the new alias cannot be stored, the URI is withdrawn.
+ *
+ * @param[in] old_alias Alias before the change.
+ * @param[in] new_alias Alias after the change.
+ */
+static void rename_provisioned_dpp(const std::string &old_alias, const std::string &new_alias)
+{
+    if (!g_database->get_dpp_bootstrap_info(old_alias)) {
+        return; // No URI stored under the old alias.
+    }
+
+    std::string error;
+    if (g_database->rename_dpp_bootstrap_info(old_alias, new_alias, error)) {
+        LOG(INFO) << "Stored DPPURI moved from alias=" << old_alias << " to alias=" << new_alias;
+        return;
+    }
+
+    LOG(ERROR) << "Failed moving DPPURI from alias=" << old_alias << " to alias=" << new_alias
+               << " error=" << error << "; stored URI removed";
+    auto controller_ctx = g_database->get_controller_ctx();
+    if (!controller_ctx) {
+        LOG(ERROR) << "Failed to get controller context after Alias change";
+        return;
+    }
+    controller_ctx->notify_dpp_bootstrapping_trigger("ProvisionedDPP Alias rejected alias=" +
+                                                     old_alias);
+}
+
+/**
  * @brief Handle dm:object-changed on a ProvisionedDPP instance.
  *
- * Reads the current Alias and DPPURI from the instance and calls sync_provisioned_dpp().
+ * An Alias change first moves the stored entry to the new alias. A DPPURI change then
+ * calls sync_provisioned_dpp() with the current Alias and DPPURI. An Alias-only change
+ * leaves the stored URI and its onboarding state untouched.
  *
  * @param[in] sig_name Signal name (unused).
  * @param[in] data Signal data from the data model.
@@ -1977,6 +2029,21 @@ static void sync_provisioned_dpp(const char *alias, const char *dpp_uri,
 static void event_provisioned_dpp_changed(const char *const sig_name, const amxc_var_t *const data,
                                           void *const priv)
 {
+    if (!g_database) {
+        LOG(WARNING) << "Database is not initialized yet";
+        return;
+    }
+
+    const char *old_alias = GETP_CHAR(data, "parameters.Alias.from");
+    const char *new_alias = GETP_CHAR(data, "parameters.Alias.to");
+    if (old_alias && new_alias) {
+        rename_provisioned_dpp(old_alias, new_alias);
+    }
+
+    if (!GETP_ARG(data, "parameters.DPPURI")) {
+        return;
+    }
+
     amxd_object_t *dpp_obj =
         amxd_dm_signal_get_object(beerocks::nbapi::Amxrt::getDatamodel(), data);
 
@@ -1987,6 +2054,7 @@ static void event_provisioned_dpp_changed(const char *const sig_name, const amxc
 
     char *alias   = amxd_object_get_cstring_t(dpp_obj, "Alias", nullptr);
     char *dpp_uri = amxd_object_get_cstring_t(dpp_obj, "DPPURI", nullptr);
+
     sync_provisioned_dpp(alias, dpp_uri, "changed");
     free(alias);
     free(dpp_uri);
