@@ -13,6 +13,8 @@
 
 #include <easylogging++.h>
 
+#include <algorithm>
+
 using namespace beerocks;
 using namespace wbapi;
 
@@ -67,6 +69,7 @@ sta_wlan_hal_whm::sta_wlan_hal_whm(const std::string &iface_name, hal_event_cb_t
     m_current_connection_status = eWpsConnectionStatus::eDisconnected;
     subscribe_to_ep_events();
     subscribe_to_ep_wps_events();
+    subscribe_to_ep_dpp_creds_events();
     subscribe_to_scan_complete_events();
     subscribe_to_ep_dpp_events();
 }
@@ -203,6 +206,34 @@ void sta_wlan_hal_whm::subscribe_to_ep_wps_events()
 
     std::string filter = "path matches '" + wifi_wps_path + "'";
     m_ambiorix_cl.subscribe_to_object_event(wifi_wps_path, event_handler, filter);
+}
+
+void sta_wlan_hal_whm::subscribe_to_ep_dpp_creds_events()
+{
+    // m_ep_path may be resolved after construction: subscribe on all EndPoints and
+    // keep only ours in the callback (same pattern as subscribe_to_ep_dpp_events()).
+    std::string wifi_ep_path   = wbapi_utils::search_path_ep();
+    auto event_handler         = std::make_shared<sAmbiorixEventHandler>();
+    event_handler->event_type  = AMX_CL_DPP_CREDENTIALS_RECEIVED;
+    event_handler->callback_fn = [this](AmbiorixVariant &event_data) -> void {
+        std::string path;
+        event_data.read_child(path, "path");
+        if (m_ep_path.empty()) {
+            LOG(WARNING) << "DPP credentials on " << path
+                         << " before EndPoint path is known, iface=" << get_iface_name();
+            return;
+        }
+        if (path != m_ep_path + "DPP.") {
+            return;
+        }
+        process_ep_dpp_creds_event(get_iface_name(), &event_data);
+    };
+    std::string filter = "(path matches '" + wifi_ep_path + "[0-9]+.DPP.$') && (notification == '" +
+                         AMX_CL_DPP_CREDENTIALS_RECEIVED + "')";
+    if (!m_ambiorix_cl.subscribe_to_object_event(wifi_ep_path, event_handler, filter)) {
+        LOG(ERROR) << "Failed to subscribe to EndPoint DPP " << AMX_CL_DPP_CREDENTIALS_RECEIVED
+                   << " for " << get_iface_name();
+    }
 }
 
 void sta_wlan_hal_whm::subscribe_to_ep_dpp_events()
@@ -1195,10 +1226,32 @@ bool sta_wlan_hal_whm::set_profile_params(const Profile &profile)
 
     // Configure Profile.Security object
     params.set_type(AMXC_VAR_ID_HTABLE);
-    params.add_child("ModeEnabled", "WPA3-Personal-Transition");
+    std::string mode_enabled = "WPA3-Personal-Transition";
+    std::string mfp_config   = "Optional";
+    if (profile.apply_sec) {
+        // DPP-only path (Profile::apply_sec): store the security mode from the DPP
+        // Configuration Object, so a WPA3-only network stays WPA3-only.
+        // WPS and connect() do not set apply_sec and keep the hardcoded values above:
+        // WPS can report WPA2-WPA3-Personal, which maps to WiFiSec::Invalid.
+        // General fix: pwhm_488_wpa3_profile_sec_followup.md.
+        switch (profile.sec) {
+        case WiFiSec::WPA3_PSK:
+            mode_enabled = "WPA3-Personal";
+            mfp_config   = "Required";
+            break;
+        case WiFiSec::WPA2_PSK:      // WPA2-only: store as Transition so the profile
+        case WiFiSec::WPA2_WPA3_PSK: // still works if the AP moves to WPA3 later.
+            break;
+        default:
+            LOG(WARNING) << "DPP profile: unsupported security " << profile.sec << ", using "
+                         << mode_enabled;
+            break;
+        }
+    }
+    params.add_child("ModeEnabled", mode_enabled);
     params.add_child("KeyPassphrase", profile.pass);
     params.add_child("SAEPassphrase", profile.pass);
-    params.add_child("MFPConfig", "Optional");
+    params.add_child("MFPConfig", mfp_config);
     ret = m_ambiorix_cl.update_object(profile_security_path, params);
     if (!ret) {
         LOG(ERROR) << "Failed setting security params on interface " << get_iface_name();
@@ -1547,6 +1600,51 @@ bool sta_wlan_hal_whm::process_ep_wps_event(const std::string &interface,
     }
 
     return true;
+}
+
+bool sta_wlan_hal_whm::process_ep_dpp_creds_event(const std::string &interface,
+                                                  const AmbiorixVariant *data)
+{
+    std::string ssid, key, mode;
+    data->read_child(ssid, "SSID");
+    data->read_child(key, "KeyPassPhrase");
+    data->read_child(mode, "securitymode");
+    WiFiSec sec = utils_wlan_hal_whm::security_type_from_string(mode);
+    if (ssid.empty() || key.empty() || sec == WiFiSec::Invalid) {
+        LOG(ERROR) << "DPP credentials ignored, interface: " << interface << ", SSID: " << ssid
+                   << ", securitymode: " << mode << ", key " << (key.empty() ? "missing" : "set");
+        std::fill(key.begin(), key.end(), '\0');
+        key.clear();
+        return false;
+    }
+
+    LOG(INFO) << "DPP credentials received, interface: " << interface << ", SSID: " << ssid
+              << ", securitymode: " << mode;
+
+    // DPP-only: use the security mode from the DPP Configuration Object
+    // (DPP-CONFOBJ-AKM), so a WPA3-only network is not stored as Transition.
+    Profile profile = {
+        .id           = -1,
+        .alias        = "DPP",
+        .ssid         = ssid,
+        .bssid        = "", // will be set in process_ep_event
+        .sec          = sec,
+        .mem_only_psk = false,
+        .pass         = key,
+        .hidden_ssid  = false,
+    };
+    profile.apply_sec = true; // DPP-only, see Profile::apply_sec
+    bool ok           = set_profile(profile);
+    // std::string::clear() does not wipe heap bytes: zero them first (best effort,
+    // the bus variant still held a copy).
+    std::fill(key.begin(), key.end(), '\0');
+    key.clear();
+    std::fill(profile.pass.begin(), profile.pass.end(), '\0');
+    profile.pass.clear();
+    if (!ok) {
+        LOG(ERROR) << "DPP: set_profile() failed for SSID " << ssid;
+    }
+    return ok;
 }
 
 bool sta_wlan_hal_whm::clear_non_associated_devices()
