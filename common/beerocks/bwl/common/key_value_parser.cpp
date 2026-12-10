@@ -46,6 +46,36 @@ static std::string::size_type find_first_of_delimiter_pair(const std::string &st
     return idx;
 }
 
+/**
+ * @brief Find where the key=value pair whose '=' is at 'eq_pos' ends, which is where the next
+ * pair starts.
+ *
+ * The end is the last space between this '=' and the next '='. If there is none, the last ','
+ * there, so that a pair which is not followed by a space ("width=1,seg0=106") is still split.
+ * If there is neither (the value contains '=', e.g. "a=b=c"), the first space after the next '='.
+ * The returned position is always after 'eq_pos', so that a caller looping on it always moves
+ * forward.
+ *
+ * @param[in] str String to search in.
+ * @param[in] eq_pos Position of the '=' of the current pair.
+ * @return std::string::size_type Position of the delimiter that ends the current pair, or
+ * string::npos if the current pair runs to the end of the string.
+ */
+static std::string::size_type find_pair_end(const std::string &str, std::string::size_type eq_pos)
+{
+    auto next_eq = str.find_first_of('=', eq_pos + 1);
+    if (next_eq == std::string::npos) {
+        return next_eq;
+    }
+    for (char delim : {' ', ','}) {
+        auto idx = str.rfind(delim, next_eq);
+        if (idx != std::string::npos && idx > eq_pos) {
+            return idx;
+        }
+    }
+    return str.find_first_of(' ', next_eq);
+}
+
 //////////////////////////////////////////////////////////////////////////////
 /////////////////////////////// Implementation ///////////////////////////////
 //////////////////////////////////////////////////////////////////////////////
@@ -122,13 +152,13 @@ void KeyValueParser::parse_event(std::string event_str, parsed_line_t &parsed_li
     // Fill the map with the rest of event data.
     while (idx != std::string::npos) {
 
-        idx_start = ++idx;
+        idx_start = idx + 1;
 
-        // Find first '=' to skip on it
+        // Find the '=' of this pair, then where the pair ends (always after that '=').
         idx = event_str.find_first_of('=', idx_start);
-
-        // Find the next pair of delimiters index.
-        idx = find_first_of_delimiter_pair(event_str, ++idx, ' ', '=');
+        if (idx != std::string::npos) {
+            idx = find_pair_end(event_str, idx);
+        }
 
         if (idx != std::string::npos) {
             // Put null terminator at the end of our key=val, for ss_in construction.
