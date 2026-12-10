@@ -17,3 +17,4 @@ syntaxError:framework/transport/ieee1905_transport/test/ieee1905_transport_fragm
 syntaxError:controller/src/beerocks/master/unit_tests/afc_easymesh_tlv_test.cpp
 syntaxError:common/beerocks/bwl/unit_tests/ap_wlan_hal_whm_afc_test.cpp
 syntaxError:controller/src/beerocks/master/unit_tests/afc_spectrum_parser_test.cpp
+syntaxError:agent/src/beerocks/slave/unit_tests/afc_channel_preference_test.cpp

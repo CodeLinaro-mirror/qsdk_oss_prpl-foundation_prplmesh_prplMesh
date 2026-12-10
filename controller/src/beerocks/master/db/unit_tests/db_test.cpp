@@ -1386,4 +1386,107 @@ TEST_F(DbTestInterface1, test_interface_1_creation)
                                               tlvf::mac_from_string(g_interface_mac_1)));
 }
 
+// ---------------------------------------------------------------------------
+// AFC (Available Spectrum Inquiry) controller DB helpers
+// ---------------------------------------------------------------------------
+
+TEST_F(DbTest, afc_setters_fail_for_unknown_radio)
+{
+    const auto unknown = tlvf::mac_from_string("02:af:c0:de:ad:01");
+    int8_t limit       = 7;
+    EXPECT_FALSE(m_db->set_afc_max_eirp(unknown, 131, 37, 20));
+    EXPECT_FALSE(m_db->clear_afc_max_eirp(unknown));
+    EXPECT_FALSE(m_db->set_afc_transmit_power_limit(unknown, 18));
+    EXPECT_FALSE(m_db->get_afc_transmit_power_limit(unknown, limit));
+    EXPECT_EQ(limit, 7);
+}
+
+TEST_F(DbTestRadio1, afc_max_eirp_is_stored_per_op_class_and_channel)
+{
+    const auto mac = tlvf::mac_from_string(g_radio_mac_1);
+    EXPECT_TRUE(m_db->set_afc_max_eirp(mac, 131, 37, 23));
+    EXPECT_TRUE(m_db->set_afc_max_eirp(mac, 132, 35, -5));
+    EXPECT_TRUE(m_db->set_afc_max_eirp(mac, 131, 37, 30)); // overwrite
+
+    auto radio = m_db->get_radio_by_uid(mac);
+    ASSERT_TRUE(radio);
+    ASSERT_EQ(radio->afc_max_eirp_dbm.size(), 2U);
+    EXPECT_EQ(radio->afc_max_eirp_dbm.at(std::make_pair(uint8_t(131), uint8_t(37))), 30);
+    EXPECT_EQ(radio->afc_max_eirp_dbm.at(std::make_pair(uint8_t(132), uint8_t(35))), -5);
+}
+
+TEST_F(DbTestRadio1, afc_transmit_power_limit_invalid_until_set)
+{
+    const auto mac = tlvf::mac_from_string(g_radio_mac_1);
+    int8_t limit   = 99;
+    EXPECT_FALSE(m_db->get_afc_transmit_power_limit(mac, limit));
+    EXPECT_EQ(limit, 99);
+
+    EXPECT_TRUE(m_db->set_afc_transmit_power_limit(mac, -3));
+    EXPECT_TRUE(m_db->get_afc_transmit_power_limit(mac, limit));
+    EXPECT_EQ(limit, -3);
+}
+
+TEST_F(DbTestRadio1, afc_clear_resets_eirp_map_and_power_limit)
+{
+    const auto mac = tlvf::mac_from_string(g_radio_mac_1);
+    EXPECT_TRUE(m_db->set_afc_max_eirp(mac, 131, 37, 23));
+    EXPECT_TRUE(m_db->set_afc_transmit_power_limit(mac, 15));
+
+    EXPECT_TRUE(m_db->clear_afc_max_eirp(mac));
+
+    auto radio = m_db->get_radio_by_uid(mac);
+    ASSERT_TRUE(radio);
+    EXPECT_TRUE(radio->afc_max_eirp_dbm.empty());
+    EXPECT_FALSE(radio->afc_transmit_power_limit_valid);
+    EXPECT_EQ(radio->afc_transmit_power_limit_dbm, 0);
+    int8_t limit = 1;
+    EXPECT_FALSE(m_db->get_afc_transmit_power_limit(mac, limit));
+}
+
+TEST_F(DbTest, afc_dm_set_inquiry_writes_request_and_response)
+{
+    auto agent = m_db->get_agent(tlvf::mac_from_string(g_bridge_mac));
+    ASSERT_TRUE(agent);
+    const std::string afc_path = agent->dm_path + ".AFCAvailableSpectrum";
+    const std::string request  = R"({"availableSpectrumInquiryRequests":[{"requestId":"1"}]})";
+    const std::string response = R"({"availableSpectrumInquiryResponses":[{"requestId":"1"}]})";
+
+    EXPECT_CALL(*m_ambiorix, set(afc_path, "AFCAvailableSpectrumInquiryRequest",
+                                 Matcher<const std::string &>(request)))
+        .WillOnce(Return(true));
+    EXPECT_CALL(*m_ambiorix, set(afc_path, "AFCAvailableSpectrumInquiryResponse",
+                                 Matcher<const std::string &>(response)))
+        .WillOnce(Return(true));
+
+    EXPECT_TRUE(m_db->dm_set_afc_available_spectrum_inquiry(agent, request, response));
+}
+
+TEST_F(DbTest, afc_dm_set_inquiry_reports_ambiorix_failure)
+{
+    auto agent = m_db->get_agent(tlvf::mac_from_string(g_bridge_mac));
+    ASSERT_TRUE(agent);
+    const std::string afc_path = agent->dm_path + ".AFCAvailableSpectrum";
+
+    EXPECT_CALL(*m_ambiorix, set(afc_path, "AFCAvailableSpectrumInquiryRequest",
+                                 Matcher<const std::string &>(_)))
+        .WillOnce(Return(false));
+    EXPECT_CALL(*m_ambiorix, set(afc_path, "AFCAvailableSpectrumInquiryResponse",
+                                 Matcher<const std::string &>(_)))
+        .WillOnce(Return(true));
+
+    EXPECT_FALSE(m_db->dm_set_afc_available_spectrum_inquiry(agent, "req", "resp"));
+}
+
+TEST_F(DbTest, afc_dm_set_inquiry_skips_agent_without_dm_path)
+{
+    auto agent = m_db->get_agent(tlvf::mac_from_string(g_bridge_mac));
+    ASSERT_TRUE(agent);
+    const auto saved = agent->dm_path;
+    agent->dm_path.clear();
+    // StrictMock: any ambiorix set() here would fail the test.
+    EXPECT_TRUE(m_db->dm_set_afc_available_spectrum_inquiry(agent, "req", "resp"));
+    agent->dm_path = saved;
+}
+
 } // namespace
