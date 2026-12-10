@@ -45,5 +45,6 @@ class TopologyDiscoveryBurst(PrplMeshBaseTest):
             debug(f"dt={end - start} seconds\n")
         finally:
             # Always let the synthetic neighbors expire, including after a failed check.
-            # The expiry is 60 seconds; allow 5 more seconds before the next test.
-            time.sleep(65)
+            # Neighbors expire after 3 missed Topology Discovery messages (183 seconds);
+            # allow 7 more seconds before the next test.
+            time.sleep(190)
