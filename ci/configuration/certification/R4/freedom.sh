@@ -108,6 +108,9 @@ iptables -F && iptables -X && iptables -P INPUT ACCEPT && iptables -P OUTPUT ACC
 sysctl -w net.ipv4.conf.br-guest.rp_filter=0
 sysctl -w net.ipv4.conf.all.rp_filter=0
 
+# Dynamic debug logs for ATH driver
+echo 0x20012 >/sys/module/ath12k/parameters/debug_mask
+
 # Increase inactivity timeout
 printf 'protected\nWiFi.AccessPoint.*.StaInactivityTimeout=1500\nexit\n' | ba-cli
 

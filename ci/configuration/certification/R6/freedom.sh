@@ -84,6 +84,9 @@ ba-cli WiFi.Radio.*.RegulatoryDomain="US"
 # Sets the DTIMPeriod for R6 - 4.4.4 Test
 ba-cli WiFi.Radio.*.DTIMPeriod=2
 
+# Dynamic debug logs for ATH driver
+echo 0x20012 >/sys/module/ath12k/parameters/debug_mask
+
 # Commands to start a new SSH server on the control port
 start_ssh_commands="iptables -P INPUT ACCEPT
 killall -9 dropbear
