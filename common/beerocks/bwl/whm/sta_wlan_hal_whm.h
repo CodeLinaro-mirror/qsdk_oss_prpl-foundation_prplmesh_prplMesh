@@ -145,6 +145,12 @@ private:
     void subscribe_to_ep_wps_events();
 
     /**
+     * @brief Subscribe to WiFi.EndPoint.*.DPP. CredentialsReceived dm notification
+     * (network received by DPP, same keys as WPS pairingDone).
+     */
+    void subscribe_to_ep_dpp_creds_events();
+
+    /**
      * @brief Subscribe to EndPoint wpaCtrlEvents and push DPP Enrollee progress events.
      */
     void subscribe_to_ep_dpp_events();
@@ -154,6 +160,13 @@ private:
      */
     bool process_ep_wps_event(const std::string &interface,
                               const beerocks::wbapi::AmbiorixVariant *data);
+
+    /**
+     * @brief Process the event "CredentialsReceived" when received from the dm:
+     * store the DPP network as EndPoint Profile "DPP", with its security mode (DPP-only).
+     */
+    bool process_ep_dpp_creds_event(const std::string &interface,
+                                    const beerocks::wbapi::AmbiorixVariant *data);
 
     /**
      * @brief Process the event "ScanComplete" when received from the dm
@@ -181,6 +194,11 @@ private:
         std::string pass;
         bool hidden_ssid;
         ChannelFreqPair channel;
+        // DPP-only. When true, set_profile_params() writes ModeEnabled/MFPConfig from
+        // 'sec' instead of the hardcoded WPA3-Personal-Transition config.
+        // Set only by process_ep_dpp_creds_event(). WPS and connect() leave it false.
+        // Honoring 'sec' for all callers: see pwhm_488_wpa3_profile_sec_followup.md.
+        bool apply_sec = false;
     };
 
     bool set_profile(Profile &profile);
