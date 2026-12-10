@@ -97,6 +97,28 @@ if (BUILD_TESTS)
     target_link_libraries(${TEST_PROJECT_NAME} gtest_main)
     install(TARGETS ${TEST_PROJECT_NAME} DESTINATION tests)
     add_test(NAME ${TEST_PROJECT_NAME} COMMAND $<TARGET_FILE:${TEST_PROJECT_NAME}>)
+
+    # --- AFC agent channel preference / static non-operable channel logic ---
+    set(afc_agent_test_name afc_channel_preference_unit_tests)
+    add_executable(${afc_agent_test_name}
+        ${MODULE_PATH}/unit_tests/afc_channel_preference_test.cpp
+        ${MODULE_PATH}/afc_channel_preference.cpp
+        ${MODULE_PATH}/tlvf_utils.cpp
+        ${MODULE_PATH}/agent_db.cpp
+    )
+    if (COVERAGE)
+        set_target_properties(${afc_agent_test_name} PROPERTIES COMPILE_FLAGS "--coverage -fPIC -O0")
+        set_target_properties(${afc_agent_test_name} PROPERTIES LINK_FLAGS "--coverage")
+    endif()
+    target_include_directories(${afc_agent_test_name}
+        PRIVATE
+            ${PLATFORM_INCLUDE_DIR}
+            ${CMAKE_CURRENT_SOURCE_DIR}
+            ${CMAKE_SOURCE_DIR}/common/beerocks/bwl/include
+    )
+    target_link_libraries(${afc_agent_test_name} bcl btlvf tlvf bpl elpp gtest_main)
+    install(TARGETS ${afc_agent_test_name} DESTINATION tests)
+    add_test(NAME ${afc_agent_test_name} COMMAND $<TARGET_FILE:${afc_agent_test_name}>)
 endif()
 
 add_subdirectory("tasks/unit_tests")
