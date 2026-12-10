@@ -2950,23 +2950,41 @@ public:
 
     /**
      * @brief Store AFC max EIRP for a radio channel (from Available Spectrum Inquiry Response).
+     *
+     * @param[in] radio_mac Radio UID (radio MAC address).
+     * @param[in] operating_class Global operating class of the channel.
+     * @param[in] channel Channel number (channelCfi) within @p operating_class.
+     * @param[in] max_eirp_dbm Maximum EIRP allowed by AFC for the channel, in dBm.
+     * @return true on success, false if the radio is unknown.
      */
     bool set_afc_max_eirp(const sMacAddr &radio_mac, uint8_t operating_class, uint8_t channel,
                           int8_t max_eirp_dbm);
 
     /**
      * @brief Clear AFC max EIRP map and cached transmit power limit for a radio.
+     *
+     * @param[in] radio_mac Radio UID (radio MAC address).
+     * @return true on success, false if the radio is unknown.
      */
     bool clear_afc_max_eirp(const sMacAddr &radio_mac);
 
     /**
      * @brief Cache the Transmit Power Limit (dBm) to include in the next AFC CSR for this radio.
+     *
+     * @param[in] radio_mac Radio UID (radio MAC address).
+     * @param[in] limit_dbm Transmit Power Limit (EIRP per 20 MHz), in dBm.
+     * @return true on success, false if the radio is unknown.
      */
     bool set_afc_transmit_power_limit(const sMacAddr &radio_mac, int8_t limit_dbm);
 
     /**
      * @brief Get cached AFC Transmit Power Limit for a radio.
-     * @return true if a valid limit is stored.
+     *
+     * @param[in] radio_mac Radio UID (radio MAC address).
+     * @param[out] limit_dbm Cached Transmit Power Limit (EIRP per 20 MHz), in dBm. Left
+     * unchanged when false is returned.
+     * @return true if a valid limit is stored, false if the radio is unknown or no limit is
+     * cached.
      */
     bool get_afc_transmit_power_limit(const sMacAddr &radio_mac, int8_t &limit_dbm);
 

@@ -27,8 +27,11 @@ namespace {
  *
  * prplMesh is built with -fno-exceptions; avoid std::stoi (it throws).
  *
+ * @param[in] begin First character of the text to parse.
+ * @param[in] end One past the last character that may be parsed.
  * @param[out] out Parsed value.
- * @return true on success.
+ * @return true if a number was parsed within [begin, end) without range error, false
+ * otherwise (@p out is then unchanged).
  */
 bool parse_long(const char *begin, const char *end, long &out)
 {
@@ -48,8 +51,11 @@ bool parse_long(const char *begin, const char *end, long &out)
 /**
  * @brief Parse a floating-point number from [begin, end).
  *
+ * @param[in] begin First character of the text to parse.
+ * @param[in] end One past the last character that may be parsed.
  * @param[out] out Parsed value.
- * @return true on success.
+ * @return true if a number was parsed within [begin, end) without range error, false
+ * otherwise (@p out is then unchanged).
  */
 bool parse_double(const char *begin, const char *end, double &out)
 {
@@ -69,8 +75,11 @@ bool parse_double(const char *begin, const char *end, double &out)
 /**
  * @brief Parse a JSON array of integers in 0..255 starting at '['.
  *
- * @param[out] values Parsed values.
- * @return true if the array closed or at least one value was taken.
+ * @param[in] json JSON text.
+ * @param[in] array_start Index of the '[' opening the array in @p json.
+ * @param[out] values Parsed values. Cleared first.
+ * @return true if the array closed or at least one value was taken, false if there is no
+ * '[' at @p array_start or a value is out of range.
  */
 bool parse_uint8_array(const std::string &json, size_t array_start, std::vector<uint8_t> &values)
 {
@@ -108,8 +117,11 @@ bool parse_uint8_array(const std::string &json, size_t array_start, std::vector<
 /**
  * @brief Parse a JSON array of signed dBm values, truncating fractions.
  *
- * @param[out] values Parsed values.
- * @return true if the array closed or at least one value was taken.
+ * @param[in] json JSON text.
+ * @param[in] array_start Index of the '[' opening the array in @p json.
+ * @param[out] values Parsed values. Cleared first.
+ * @return true if the array closed or at least one value was taken, false if there is no
+ * '[' at @p array_start or a value is out of the int8_t range.
  */
 bool parse_int8_array(const std::string &json, size_t array_start, std::vector<int8_t> &values)
 {
@@ -153,7 +165,10 @@ bool parse_int8_array(const std::string &json, size_t array_start, std::vector<i
 /**
  * @brief Find the '[' of a JSON array named @p key.
  *
- * @return Index of '[', or npos.
+ * @param[in] json JSON text.
+ * @param[in] from Index in @p json to start searching from.
+ * @param[in] key Key name, without quotes.
+ * @return Index of the first '[' after the key, or std::string::npos if not found.
  */
 size_t find_key_array(const std::string &json, size_t from, const std::string &key)
 {
@@ -169,8 +184,12 @@ size_t find_key_array(const std::string &json, size_t from, const std::string &k
 /**
  * @brief Read an unsigned 0..255 number following @p key.
  *
+ * @param[in] json JSON text.
+ * @param[in] from Index in @p json to start searching from.
+ * @param[in] key Key name, without quotes.
  * @param[out] value Parsed number.
- * @return Index past the number, or npos.
+ * @return Index past the number, or std::string::npos if the key is not found or its value
+ * is not a number in 0..255.
  */
 size_t find_key_number(const std::string &json, size_t from, const std::string &key, uint8_t &value)
 {
@@ -206,6 +225,11 @@ size_t find_key_number(const std::string &json, size_t from, const std::string &
  * @brief Read the value of the first occurrence of @p key as a raw token.
  *
  * A string value is returned without its quotes; any other value up to the next delimiter.
+ *
+ * @param[in] json JSON text.
+ * @param[in] key Key name, without quotes.
+ * @param[out] value Raw value token.
+ * @return true if the key and its value were found, false otherwise.
  */
 bool find_key_value(const std::string &json, const std::string &key, std::string &value)
 {
@@ -250,8 +274,9 @@ bool find_key_value(const std::string &json, const std::string &key, std::string
  *
  * Fractional seconds are ignored. Only Z or +00:00 offsets are accepted.
  *
+ * @param[in] text Time string to parse.
  * @param[out] out UTC time.
- * @return true on success.
+ * @return true on success, false if @p text is not a supported RFC 3339 UTC time.
  */
 bool parse_utc_time(const std::string &text, std::time_t &out)
 {
@@ -280,8 +305,9 @@ bool parse_utc_time(const std::string &text, std::time_t &out)
 /**
  * @brief 10*log10(bandwidth/20 MHz) for 6 GHz global operating classes.
  *
+ * @param[in] operating_class 6 GHz global operating class.
  * @param[out] offset_db Subtract this from maxEirp to get EIRP per 20 MHz.
- * @return false for an operating class this conversion does not know.
+ * @return true on success, false for an operating class this conversion does not know.
  */
 bool eirp_offset_to_20mhz_db(uint8_t operating_class, double &offset_db)
 {

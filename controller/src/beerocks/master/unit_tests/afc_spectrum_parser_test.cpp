@@ -330,10 +330,9 @@ TEST(afc_spectrum_parser, channel_info_ignores_invalid_max_eirp)
     EXPECT_FALSE(channels[1].max_eirp_valid);
 
     // Non-numeric maxEirp.
-    const std::string not_a_number = std::string("{") + quoted("availableChannelInfo") + ":[{" +
-                                     quoted("globalOperatingClass") + ":131," +
-                                     quoted("channelCfi") + ":[1]," + quoted("maxEirp") + ":[" +
-                                     quoted("x") + "]}]}";
+    const std::string not_a_number =
+        std::string("{") + quoted("availableChannelInfo") + ":[{" + quoted("globalOperatingClass") +
+        ":131," + quoted("channelCfi") + ":[1]," + quoted("maxEirp") + ":[" + quoted("x") + "]}]}";
     ASSERT_TRUE(son::afc_spectrum_parser::parse_available_channel_info(not_a_number, channels));
     ASSERT_EQ(channels.size(), 1U);
     EXPECT_FALSE(channels[0].max_eirp_valid);
@@ -506,12 +505,12 @@ TEST(afc_spectrum_parser, frequency_info_skips_invalid_ranges_and_psd)
     const std::string response_json =
         std::string("{") + quoted("availableFrequencyInfo") + ":[" +
         // Empty maxPsd string and a nested array: kept, PSD invalid.
-        entry("6185", "6205", "," + quoted("maxPsd") + ":" + quoted("") + "," + quoted("tags") +
-                                  ":[1]") +
+        entry("6185", "6205",
+              "," + quoted("maxPsd") + ":" + quoted("") + "," + quoted("tags") + ":[1]") +
         "," +
         // Rejected: zero low edge, inverted range, high edge above uint16.
-        entry("0", "20", "") + "," + entry("6300", "6200", "") + "," +
-        entry("6185", "70000", "") + "," +
+        entry("0", "20", "") + "," + entry("6300", "6200", "") + "," + entry("6185", "70000", "") +
+        "," +
         // Overflowing maxPsd: kept, PSD invalid.
         entry("6225", "6245", "," + quoted("maxPsd") + ":1e999") + "]}";
 

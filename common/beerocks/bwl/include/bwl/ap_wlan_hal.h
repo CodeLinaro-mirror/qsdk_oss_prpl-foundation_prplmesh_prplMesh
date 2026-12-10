@@ -89,12 +89,19 @@ public:
     };
     /**
      * @brief AFC spectrum inquiry data read from the platform datamodel (WHM/pWHM).
+     *
+     * Filled by get_afc_spectrum_update_data().
      */
     struct sAfcSpectrumUpdateData {
+        /** @brief AFC Available Spectrum Inquiry Request (opaque JSON). */
         std::string inquiry_request;
+        /** @brief AFC Available Spectrum Inquiry Response (opaque JSON). */
         std::string inquiry_response;
-        bool grant_successful      = false;
+        /** @brief True if the AFC grant is successful and still usable (not expired). */
+        bool grant_successful = false;
+        /** @brief True for a StandardPower radio with a successful grant and inquiry data. */
         bool regulatory_applicable = false;
+        /** @brief Comma-separated AFC-allowed 20 MHz beacon channels (e.g. "5,21,37"). */
         std::string possible_channels;
     };
 

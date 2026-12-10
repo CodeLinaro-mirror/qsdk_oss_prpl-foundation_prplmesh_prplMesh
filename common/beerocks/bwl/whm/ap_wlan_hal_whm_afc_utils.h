@@ -44,6 +44,9 @@ constexpr char RADIO_POSSIBLE_CHANNELS_PARAM[] = "PossibleChannels";
 /**
  * @brief Split a comma-separated PossibleChannels string into channel numbers.
  *
+ * Empty tokens are skipped.
+ *
+ * @param[in] possible_channels_str Comma-separated channel list, e.g. "5,21,37".
  * @param[out] channels Parsed set. Cleared first.
  * @return true when at least one channel was parsed.
  */
@@ -62,6 +65,10 @@ inline bool parse_possible_channels_list(const std::string &possible_channels_st
 
 /**
  * @brief Join channel numbers into a comma-separated string.
+ *
+ * @param[in] channels Channel numbers to join.
+ * @return Comma-separated channel list (in set iteration order), or an empty string when
+ * @p channels is empty.
  */
 inline std::string channels_set_to_string(const std::unordered_set<uint8_t> &channels)
 {

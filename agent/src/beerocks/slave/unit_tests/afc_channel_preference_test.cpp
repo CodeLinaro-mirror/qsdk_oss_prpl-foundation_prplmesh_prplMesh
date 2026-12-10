@@ -87,8 +87,8 @@ protected:
         ASSERT_NE(radio6g, nullptr);
         ASSERT_NE(radio5g, nullptr);
 
-        radio6g->front.iface_mac = MAC_6G;
-        radio6g->wifi_channel    = WifiChannel(37, eFreqType::FREQ_6G, BANDWIDTH_20);
+        radio6g->front.iface_mac  = MAC_6G;
+        radio6g->wifi_channel     = WifiChannel(37, eFreqType::FREQ_6G, BANDWIDTH_20);
         radio6g->max_supported_bw = BANDWIDTH_320;
         radio6g->channels_list.clear();
         radio6g->channel_preferences.clear();
@@ -106,11 +106,11 @@ protected:
     void set_platform(const sMacAddr &mac, bool valid, bool regulatory,
                       std::unordered_set<uint8_t> possible = {})
     {
-        auto db                                 = AgentDB::get();
-        auto &data                              = db->afc_radio_platform_data[mac];
-        data.data_valid                         = valid;
-        data.regulatory_applicable              = regulatory;
-        data.possible_channels                  = std::move(possible);
+        auto db                    = AgentDB::get();
+        auto &data                 = db->afc_radio_platform_data[mac];
+        data.data_valid            = valid;
+        data.regulatory_applicable = regulatory;
+        data.possible_channels     = std::move(possible);
     }
 };
 
@@ -199,8 +199,8 @@ TEST_F(AfcAgentTest, build_inquiry_unknown_radio_is_false)
 TEST_F(AfcAgentTest, build_inquiry_non_6g_radio_clears_previous_state)
 {
     {
-        auto db                                   = AgentDB::get();
-        db->afc_radio_states[MAC_5G].changed_channels = {1, 5};
+        auto db                                                   = AgentDB::get();
+        db->afc_radio_states[MAC_5G].changed_channels             = {1, 5};
         db->afc_radio_states[MAC_5G].channel_operable_snapshot[1] = true;
     }
     set_platform(MAC_5G, true, true, {36});
