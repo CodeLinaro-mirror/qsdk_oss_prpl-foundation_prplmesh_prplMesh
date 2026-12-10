@@ -378,14 +378,16 @@ namespace {
 bool epoch_seconds_to_utc_tm(std::chrono::seconds::rep epoch_seconds, std::tm &out)
 {
     using TimeLimits = std::numeric_limits<std::time_t>;
+    // The lower-bound check is needed for narrower or unsigned time_t implementations.
+    // coverity[result_independent_of_operands]
     if (epoch_seconds < static_cast<std::intmax_t>(TimeLimits::min()) ||
         (epoch_seconds >= 0 && static_cast<std::uintmax_t>(epoch_seconds) >
                                    static_cast<std::uintmax_t>(TimeLimits::max()))) {
         return false;
     }
 
-    const auto stamp_t = static_cast<std::time_t>(epoch_seconds);
-    return gmtime_r(&stamp_t, &out) != nullptr;
+    const auto stamp = static_cast<std::time_t>(epoch_seconds);
+    return gmtime_r(&stamp, &out) != nullptr;
 }
 
 } // namespace
