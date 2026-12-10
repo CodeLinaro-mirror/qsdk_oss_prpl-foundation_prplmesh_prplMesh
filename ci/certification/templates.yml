@@ -24,6 +24,13 @@
     - ssh freedom 'sed -ri "s/on_boot_scan=.*/on_boot_scan=0/g" /opt/prplmesh/config/beerocks_agent.conf'
     - echo "Setting no profile disallow for prplMesh"
     - ssh freedom 'sed -ri "s/profile_x_disallow_override_unsupported_configuration=.*/profile_x_disallow_override_unsupported_configuration=1/g" /opt/prplmesh/config/beerocks_agent.conf'
+    - |
+      case "$CI_JOB_NAME_SLUG" in
+        r4-freedom-map-4-3-4-bhwifi|r4-freedom-map-4-3-4-eth)
+          echo "Disabling 11ax on the 5GHz radio for $CI_JOB_NAME (PPM-4232)"
+          ssh "$RUN_ON_DEVICE" "ba-cli 'WiFi.Radio.[OperatingFrequencyBand == \"5GHz\"].OperatingStandards=\"a,n,ac\"'"
+          ;;
+      esac
   after_script:
     - ssh "$RUN_ON_DEVICE" "getDebugInformation -a -o -" > logs/getDebugInformation.txt
   needs:

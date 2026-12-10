@@ -80,6 +80,7 @@ fi
 ba-cli WiFi.Radio.*.RegulatoryDomain="US"
 
 # Configure Operating Standards
+# Leave this, because CI reconfigures this for 5GHz/MAP-4.3.4 (PPM-4232)
 ba-cli "WiFi.Radio.*.OperatingStandardsFormat=\"Standard\""
 ba-cli "WiFi.Radio.[OperatingFrequencyBand == \"2.4GHz\"].OperatingStandards=\"b,g\""
 ba-cli "WiFi.Radio.[OperatingFrequencyBand == \"5GHz\"].OperatingStandards=\"a,n,ac,ax\""
