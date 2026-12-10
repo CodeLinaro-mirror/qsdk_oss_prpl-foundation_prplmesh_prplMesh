@@ -174,7 +174,7 @@ endif()
 set(BEEROCKS_REPEATER_MODE 0)
 set(BEEROCKS_MONITOR_POLLING_RATE_MSEC 250)
 
-option (ENABLE_AMXB_LOGS "Trace AMXB data model operations in wbapi (requires USE_PRPLMESH_WHM)" OFF)
+option (ENABLE_AMXB_LOGS "Trace AMXB data model operations in wbapi (requires USE_PRPLMESH_WHM)" ON)
 
 # Platform specific flags
 if (TARGET_PLATFORM STREQUAL "openwrt")

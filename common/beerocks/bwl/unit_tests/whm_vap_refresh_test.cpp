@@ -6,11 +6,12 @@
  * See LICENSE file for more details.
  */
 
-// Runs the real WHM AP HAL against a fake Ambiorix bus. This executable defines the
+// Runs the real WHM HALs against a fake Ambiorix bus. This executable defines the
 // AmbiorixConnection methods used by the HAL and AmbiorixConnectionManager::get_connection(),
 // so they take precedence over the shared wbapi library.
 
 #include "../whm/ap_wlan_hal_whm.h"
+#include "../whm/sta_wlan_hal_whm.h"
 
 #include <ambiorix_connection.h>
 #include <ambiorix_connection_manager.h>
@@ -20,6 +21,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 // The test target is built with AddressSanitizer to catch use-after-free; leaks are not checked.
@@ -35,6 +37,12 @@ constexpr char SSID[]    = "Device.WiFi.SSID.1.";
 constexpr char RADIO_Q[] = "Device.WiFi.Radio.[Name == 'wlan0'].";
 constexpr char AP_Q[]    = "Device.WiFi.AccessPoint.[Alias == 'wlan0.1'].";
 constexpr char AP_ALL[]  = "Device.WiFi.AccessPoint.*.";
+
+constexpr char ENDPOINT[]      = "Device.WiFi.EndPoint.1.";
+constexpr char ENDPOINT_Q[]    = "Device.WiFi.EndPoint.[IntfName == 'wlan0'].";
+constexpr char PROFILES_Q[]    = "Device.WiFi.EndPoint.1.Profile.*";
+constexpr char PROFILE_TABLE[] = "Device.WiFi.EndPoint.1.Profile.";
+constexpr char PROFILE[]       = "Device.WiFi.EndPoint.1.Profile.2.";
 
 amxc_var_t *new_table()
 {
@@ -64,6 +72,8 @@ struct FakeBus {
     amxc_var_t *last_update = nullptr;
     std::string update_path;
     bool update_success = true;
+    std::vector<std::pair<std::string, int>> delete_requests;
+    std::vector<bool> delete_results;
 
     static FakeBus &get()
     {
@@ -81,6 +91,8 @@ struct FakeBus {
         amxc_var_delete(&last_update);
         update_path.clear();
         update_success = true;
+        delete_requests.clear();
+        delete_results.clear();
     }
 
     void set_object(const std::string &path, amxc_var_t *object)
@@ -183,16 +195,29 @@ bool AmbiorixConnection::update_object(const std::string &path, AmbiorixVariant 
     return bus.update_success;
 }
 
+bool AmbiorixConnection::remove_instance(const std::string &path, int index)
+{
+    auto &bus          = FakeBus::get();
+    const auto attempt = bus.delete_requests.size();
+    bus.delete_requests.emplace_back(path, index);
+    return attempt < bus.delete_results.size() && bus.delete_results[attempt];
+}
+
 bool AmbiorixConnection::resolve_path(const std::string &search, std::vector<std::string> &out,
                                       int &status)
 {
-    status = 0;
+    const auto &objects = FakeBus::get().objects;
+    status              = 0;
     out.clear();
     if (search == RADIO_Q) {
         out = {RADIO};
     } else if (search == AP_Q) {
         out = {AP};
-    } else if (FakeBus::get().objects.count(search)) {
+    } else if (search == ENDPOINT_Q && objects.count(ENDPOINT)) {
+        out = {ENDPOINT};
+    } else if (search == PROFILES_Q && objects.count(PROFILE)) {
+        out = {PROFILE};
+    } else if (objects.count(search)) {
         out = {search};
     }
     return !out.empty();
@@ -349,6 +374,30 @@ TEST(whm_cac_cancellation, propagates_restoration_update_failure)
     TestApHal hal;
 
     EXPECT_FALSE(hal.cancel_cac(36, BANDWIDTH_80, 5210, 1));
+}
+
+// cppcheck-suppress syntaxError
+TEST(whm_profile_cleanup, retries_once_with_the_full_instance_path)
+{
+    for (const auto &results : {std::vector<bool>{true}, std::vector<bool>{false, true},
+                                std::vector<bool>{false, false}}) {
+        BusCleanup cleanup;
+        auto &bus = FakeBus::get();
+        bus.populate();
+        auto endpoint = new_table();
+        amxc_var_add_key(cstring_t, endpoint, "RadioReference", "Device.WiFi.Radio.1");
+        bus.set_object(ENDPOINT, endpoint);
+        bus.set_object(PROFILE, new_table());
+        bus.delete_results = results;
+        bwl::whm::sta_wlan_hal_whm hal("wlan0", TestApHal::cb(), {});
+
+        EXPECT_EQ(results.back(), hal.clear_persistent_profiles());
+        ASSERT_EQ(results.size(), bus.delete_requests.size());
+        EXPECT_EQ(std::make_pair(std::string(PROFILE_TABLE), 2), bus.delete_requests[0]);
+        if (results.size() == 2) {
+            EXPECT_EQ(std::make_pair(std::string(PROFILE), 0), bus.delete_requests[1]);
+        }
+    }
 }
 
 } // namespace

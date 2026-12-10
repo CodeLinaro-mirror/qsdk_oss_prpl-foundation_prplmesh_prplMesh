@@ -204,7 +204,8 @@ bool AmbiorixConnection::remove_instance(const std::string &object_path, int ins
     int ret = amxb_del(m_bus_ctx, object_path.c_str(), instance_id, NULL, get_amxc_var_ptr(result),
                        AMX_CL_DEF_TIMEOUT);
     LOG_IF(ret != AMXB_STATUS_OK, ERROR)
-        << "remove instance [" << object_path << "." << std::to_string(instance_id) << "] failed";
+        << "amxb_del failed: bus=" << m_bus_uri << ", path=" << object_path
+        << ", index=" << instance_id << ", status=" << ret;
     return (ret == AMXB_STATUS_OK);
 }
 

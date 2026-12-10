@@ -775,14 +775,17 @@ int sta_wlan_hal_whm::find_profile_by_alias(const std::string &alias)
 
 bool sta_wlan_hal_whm::remove_profile(int profile_id)
 {
-    // Path example: WiFi.EndPoint.[IntfName == 'wlan0'].Profile+
-    std::string profiles_path = m_ep_path + "Profile.";
-
-    bool ret = m_ambiorix_cl.remove_instance(profiles_path, profile_id);
-    if (!ret) {
-        LOG(ERROR) << "Failed to remove profile instance with id:" << profile_id;
+    const auto profiles_path = m_ep_path + "Profile.";
+    if (m_ambiorix_cl.remove_instance(profiles_path, profile_id)) {
+        return true;
     }
-    return ret;
+
+    const auto profile_path = profiles_path + std::to_string(profile_id) + ".";
+    LOG(INFO) << "Retrying profile deletion with instance path " << profile_path;
+    const bool removed = m_ambiorix_cl.remove_instance(profile_path, 0);
+    LOG_IF(removed, INFO) << "Profile deletion retry succeeded for " << profile_path;
+    LOG_IF(!removed, ERROR) << "Failed to remove profile instance with id:" << profile_id;
+    return removed;
 }
 
 bool sta_wlan_hal_whm::clear_persistent_profiles()
