@@ -56,6 +56,11 @@ bool parse_available_channel_info(const std::string &response_json,
 /**
  * @brief Parse availableFrequencyInfo[] (frequencyRange + maxPsd) from an AFC response.
  *
+ * Entries with an invalid frequencyRange (lowFrequency not positive, highFrequency not above
+ * lowFrequency, or above 65535 MHz) are skipped. maxPsd is optional for each entry.
+ *
+ * @param[in] response_json Opaque JSON from the Available Spectrum Inquiry Response TLV.
+ * @param[out] ranges Parsed frequency ranges. Cleared first.
  * @return true if at least one frequency range was parsed.
  */
 bool parse_available_frequency_info(const std::string &response_json,
@@ -63,12 +68,25 @@ bool parse_available_frequency_info(const std::string &response_json,
 
 /**
  * @brief Whether the union of @p ranges covers [low_frequency_mhz, high_frequency_mhz].
+ *
+ * @param[in] ranges Available frequency ranges (any order, may overlap).
+ * @param[in] low_frequency_mhz Lower edge of the interval to check, in MHz.
+ * @param[in] high_frequency_mhz Upper edge of the interval to check, in MHz.
+ * @return true if the interval is fully covered, false otherwise (also for an empty or
+ * inverted interval).
  */
 bool frequency_ranges_cover(const std::vector<sAvailableFrequencyRange> &ranges,
                             uint16_t low_frequency_mhz, uint16_t high_frequency_mhz);
 
 /**
  * @brief 6 GHz 20 MHz channel number for a range aligned on a channel, otherwise 0.
+ *
+ * The range must be exactly 20 MHz wide and centered on a 6 GHz channel center frequency
+ * (5950 + 5 * channel MHz).
+ *
+ * @param[in] low_frequency_mhz Lower edge of the range, in MHz.
+ * @param[in] high_frequency_mhz Upper edge of the range, in MHz.
+ * @return 6 GHz channel number, or 0 if the range is not a 20 MHz channel.
  */
 uint8_t frequency_range_to_6ghz_channel(uint16_t low_frequency_mhz, uint16_t high_frequency_mhz);
 
@@ -109,6 +127,9 @@ bool select_transmit_power_limit_dbm(const std::vector<sAvailableChannel> &allow
  * 20 MHz, not the radio's operating bandwidth: EIRP = PSD + 10*log10(20). Pass the ranges
  * that cover the current channel. The minimum PSD is floored to a whole dBm.
  *
+ * @param[in] ranges Frequency ranges covering the current channel.
+ * @param[out] limit_dbm Transmit Power Limit (EIRP per 20 MHz), in dBm. Left unchanged when
+ * false is returned.
  * @return true if at least one range had a maxPsd.
  */
 bool select_transmit_power_limit_from_psd(const std::vector<sAvailableFrequencyRange> &ranges,

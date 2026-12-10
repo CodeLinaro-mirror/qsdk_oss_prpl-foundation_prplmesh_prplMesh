@@ -21,6 +21,15 @@
 namespace beerocks {
 namespace {
 
+/**
+ * @brief Split a comma-separated PossibleChannels string into channel numbers.
+ *
+ * Empty tokens (for example from ",," or a trailing comma) are skipped.
+ *
+ * @param[in] possible_channels_str Comma-separated channel list, e.g. "5,21,37".
+ * @param[out] channels Parsed channel numbers. Cleared first.
+ * @return true if at least one channel was parsed, false otherwise.
+ */
 bool parse_possible_channels_list(const std::string &possible_channels_str,
                                   std::unordered_set<uint8_t> &channels)
 {

@@ -65,11 +65,18 @@ public:
         std::string ISO_8601_timestamp;
     };
 
+    /**
+     * @brief Event data of AVAILABLE_SPECTRUM_INQUIRY_RECEIVED.
+     *
+     * Built by the controller from the AFC grant received in an Available Spectrum Inquiry
+     * message. Lists the 6 GHz radios of the agent that need a Channel Selection Request.
+     */
     struct sAvailableSpectrumInquiryEvent {
+        /** @brief AL MAC address of the agent that sent the inquiry. */
         sMacAddr agent_mac;
-        // 6 GHz radios whose current channel is no longer allowed.
+        /** @brief 6 GHz radios whose current channel is no longer allowed. */
         std::vector<sMacAddr> affected_6g_radios;
-        // 6 GHz radios that stay on their channel but need an updated Transmit Power Limit.
+        /** @brief 6 GHz radios that keep their channel but need a new Transmit Power Limit. */
         std::vector<sMacAddr> power_only_6g_radios;
     };
 
@@ -79,6 +86,11 @@ public:
         TRIGGER_SINGLE_SCAN,
         RECEIVED_CHANNEL_SCAN_REPORT,
         CONTINUOUS_STATE_CHANGED_PER_RADIO,
+        /**
+         * @brief An AFC grant was received in an Available Spectrum Inquiry message.
+         *
+         * Event data: sAvailableSpectrumInquiryEvent.
+         */
         AVAILABLE_SPECTRUM_INQUIRY_RECEIVED
     };
 
@@ -201,6 +213,15 @@ private:
      * (power-only CSR when the current channel stays allowed).
      */
     struct sAfcChannelSelectionRequest : public sChannelSelectionRequest {
+        /**
+         * @brief Construct an AFC Channel Selection Request.
+         *
+         * @param[in] csa_count_ CSA count to use when switching channel.
+         * @param[in] tx_power_limit_valid_ Whether a Transmit Power Limit TLV is included.
+         * @param[in] tx_power_limit_dbm_ Transmit Power Limit (EIRP per 20 MHz), in dBm.
+         * @param[in] send_channel_preference_ Whether the channel preference list is included
+         * (false for a power-only request).
+         */
         explicit sAfcChannelSelectionRequest(uint8_t csa_count_, bool tx_power_limit_valid_ = false,
                                              int8_t tx_power_limit_dbm_    = 0,
                                              bool send_channel_preference_ = true)
@@ -271,7 +292,17 @@ private:
      * @return true if successful, false otherwise.
      */
     bool handle_preference_request_event(const sPreferenceRequestEvent &preference_request_event);
-    /** @brief Handle Available Spectrum Inquiry from an agent (AFC update).
+
+    /**
+     * @brief Handle Available Spectrum Inquiry from an agent (AFC update).
+     *
+     * Queues an AFC Channel Selection Request for each 6 GHz radio of the event, with the
+     * cached AFC Transmit Power Limit when available. A request for an affected radio carries
+     * the channel preferences; a request for a power-only radio only carries the Transmit
+     * Power Limit. Requests are queued even while another channel selection is in progress.
+     *
+     * @param[in] inquiry_event Agent and 6 GHz radios that need a Channel Selection Request.
+     * @return Always true (an event without radios is only logged).
      */
     bool
     handle_available_spectrum_inquiry_event(const sAvailableSpectrumInquiryEvent &inquiry_event);

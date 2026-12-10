@@ -551,9 +551,12 @@ public:
      * @brief Per-radio AFC platform data forwarded from ap_manager (WHM DM reads).
      */
     struct sAfcRadioPlatformData {
+        /** @brief AFC-allowed 20 MHz beacon channels, parsed from Radio.PossibleChannels. */
         std::unordered_set<uint8_t> possible_channels;
+        /** @brief True for a StandardPower radio with a usable AFC grant and inquiry data. */
         bool regulatory_applicable = false;
-        bool data_valid            = false;
+        /** @brief True once an AFC update notification has been received for the radio. */
+        bool data_valid = false;
     };
 
     /**
@@ -566,9 +569,21 @@ public:
     std::unordered_map<sMacAddr, sAfcRadioPlatformData> afc_radio_platform_data;
 
     /**
-     * @brief Cached AFC inquiry payloads read from Device.WiFi.AFC.Stats.
+     * @brief Cached AFC Available Spectrum Inquiry Request (opaque JSON).
+     *
+     * Read from Device.WiFi.AFC.Stats.AvailableSpectrumRequest and stored on each AFC update
+     * notification. Sent in the Available Spectrum Inquiry Request TLV, and re-sent when the
+     * agent onboards. Empty until the first AFC update notification.
      */
     std::string afc_available_spectrum_request;
+
+    /**
+     * @brief Cached AFC Available Spectrum Inquiry Response (opaque JSON).
+     *
+     * Read from Device.WiFi.AFC.Stats.AvailableSpectrumResponse and stored on each AFC update
+     * notification. Sent in the Available Spectrum Inquiry Response TLV, and re-sent when the
+     * agent onboards. Empty until the first AFC update notification.
+     */
     std::string afc_available_spectrum_response;
 
     /**

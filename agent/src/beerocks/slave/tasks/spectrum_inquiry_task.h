@@ -14,16 +14,50 @@ namespace beerocks {
 
 class BackhaulManager;
 
+/**
+ * @brief Agent task that reports AFC Available Spectrum Inquiry data to the controller.
+ *
+ * Handles the AFC update notifications forwarded by the AP manager, caches the inquiry
+ * payloads and the per-radio AFC platform data in AgentDB, and sends the
+ * AVAILABLE_SPECTRUM_INQUIRY_MESSAGE to the controller, immediately when the agent is
+ * onboarded and again each time it (re)onboards.
+ */
 class SpectrumInquiryTask : public Task {
 
 public:
+    /**
+     * @brief Construct a new Spectrum Inquiry Task.
+     *
+     * @param[in] btl_ctx Backhaul manager used to send CMDUs to the controller.
+     * @param[in] cmdu_tx Shared CMDU buffer used to build outgoing messages.
+     */
     SpectrumInquiryTask(BackhaulManager &btl_ctx, ieee1905_1::CmduMessageTx &cmdu_tx);
 
     /**
      * @brief Re-send the last Available Spectrum Inquiry each time the agent onboards.
+     *
+     * The agent is onboarded once AP autoconfiguration is completed and the controller is
+     * known. Only a change of the onboarding state is acted upon: on the transition to
+     * onboarded, if inquiry payloads are cached, the AFC Channel Preference state of every
+     * radio with valid AFC platform data is rebuilt and the inquiry is re-sent for those
+     * radios.
      */
     void work() override;
 
+    /**
+     * @brief Handle a CMDU dispatched to this task.
+     *
+     * Only the vendor-specific ACTION_BACKHAUL_AFC_UPDATE_NOTIFICATION is handled, by calling
+     * handle_afc_update_notification() for the radio in the action header.
+     *
+     * @param[in] cmdu_rx Received CMDU.
+     * @param[in] iface_index Index of the interface the CMDU was received on (unused).
+     * @param[in] dst_mac Destination MAC address (unused).
+     * @param[in] src_mac Source MAC address (unused).
+     * @param[in] fd File descriptor of the socket the CMDU was received on (unused).
+     * @param[in] beerocks_header Beerocks message header (only on vendor-specific messages).
+     * @return true if the message has been handled, otherwise false.
+     */
     bool handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx, uint32_t iface_index,
                      const sMacAddr &dst_mac, const sMacAddr &src_mac, int fd,
                      std::shared_ptr<beerocks_header> beerocks_header) override;
@@ -36,7 +70,14 @@ private:
      * optional inquiry Channel Preference state (reason 0xD) for the reporting radio, then sends
      * AVAILABLE_SPECTRUM_INQUIRY_MESSAGE (§8.2.5) for that radio.
      *
-     * @return true on success, false on hard failure.
+     * If the agent is not onboarded yet, the message is not sent; work() sends it once the
+     * agent onboards.
+     *
+     * @param[in] notification AFC update notification carrying the inquiry request/response
+     * payloads, grant status, regulatory applicability and PossibleChannels of the radio.
+     * @param[in] radio_mac Radio UID (radio MAC address) the notification was sent for.
+     * @return true on success (including when sending is deferred until onboarding), false if
+     * the inquiry payloads are missing or the message could not be built or sent.
      */
     bool handle_afc_update_notification(
         beerocks_message::cACTION_BACKHAUL_AFC_UPDATE_NOTIFICATION &notification,
@@ -93,8 +134,11 @@ private:
      */
     bool add_afc_channel_preference_tlvs(const std::vector<sMacAddr> &radios);
 
+    /** @brief Backhaul manager used to send CMDUs to the controller. */
     BackhaulManager &m_btl_ctx;
+    /** @brief Shared CMDU buffer used to build outgoing messages. */
     ieee1905_1::CmduMessageTx &m_cmdu_tx;
+    /** @brief Last onboarding state seen by work() (AP autoconfig done, controller known). */
     bool m_onboarded = false;
 };
 

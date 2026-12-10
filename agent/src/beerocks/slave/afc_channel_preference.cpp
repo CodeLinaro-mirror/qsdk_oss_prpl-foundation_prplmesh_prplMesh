@@ -28,9 +28,17 @@ namespace {
 /**
  * @brief Build AFC-denied 6 GHz channel preferences from PossibleChannels / channels_list.
  *
- * @param changed_channels_out Receives denied channel indices (inquiry delta tracking).
- * @param beacon_operable_snapshot_out Receives per-beacon AFC operability snapshot.
- * @return Number of denied channel entries added.
+ * The AFC-allowed beacon channels are taken from PossibleChannels when available, otherwise
+ * from the radio channels_list (channels with a positive Multi-AP preference).
+ * radio->channel_preferences is rebuilt: every 6 GHz operating class channel with at least
+ * one beacon channel not allowed by AFC is added as non-operable with @p reason.
+ *
+ * @param[in,out] radio Radio whose channel_preferences are rebuilt. Ignored unless it is a
+ * 6 GHz radio.
+ * @param[in] reason Reason code set on the denied channel preferences.
+ * @param[out] changed_channels_out Receives denied channel indices (inquiry delta tracking).
+ * @param[out] beacon_operable_snapshot_out Receives per-beacon AFC operability snapshot.
+ * @return Number of denied channel entries added (0 for a null or non-6 GHz radio).
  */
 size_t
 build_denied_channel_preferences(AgentDB::sRadio *radio,

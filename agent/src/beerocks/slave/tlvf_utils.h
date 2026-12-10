@@ -64,6 +64,16 @@ std::vector<uint8_t> get_operating_class_non_oper_channels(
  *
  * Same as get_operating_class_non_oper_channels(), except that AFC grant restrictions on a
  * 6 GHz Standard Power radio are not treated as static.
+ *
+ * For a 6 GHz radio with a known maximum supported bandwidth to which AFC regulatory
+ * restrictions apply, only the channels of an operating class whose bandwidth exceeds the
+ * radio maximum supported bandwidth are reported (all channels of that class). Otherwise,
+ * the result of get_operating_class_non_oper_channels() on the radio channels_list.
+ *
+ * @param[in] radio Radio to evaluate.
+ * @param[in] operating_class Global operating class.
+ * @return Channel numbers of @p operating_class that are statically non-operable on @p radio.
+ * Empty if none, or if the operating class is unknown.
  */
 std::vector<uint8_t> get_radio_static_non_oper_channels(const beerocks::AgentDB::sRadio &radio,
                                                         uint8_t operating_class);
