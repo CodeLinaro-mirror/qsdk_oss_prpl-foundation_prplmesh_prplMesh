@@ -51,6 +51,8 @@ if(BUILD_TESTS)
     set(TEST_PROJECT_NAME ${PROJECT_NAME}_unit_tests)
     set(unit_tests_sources
         ${bcl_sources}
+        ${MODULE_PATH}/unit_tests/beerocks_ini_document_test.cpp
+        ${MODULE_PATH}/unit_tests/beerocks_secure_file_test.cpp
         ${MODULE_PATH}/unit_tests/bridge_state_manager_impl_test.cpp
         ${MODULE_PATH}/unit_tests/buffer_impl_test.cpp
         ${MODULE_PATH}/unit_tests/cmdu_client_impl_test.cpp
