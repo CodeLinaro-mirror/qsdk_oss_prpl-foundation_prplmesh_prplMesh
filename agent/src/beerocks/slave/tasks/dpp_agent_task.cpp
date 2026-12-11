@@ -44,6 +44,14 @@ static constexpr size_t k_downlink_queue_max   = 4;
 static constexpr auto k_downlink_queue_max_age = std::chrono::seconds(3);
 
 namespace {
+/**
+ * @brief Hex dump of the start of a frame, for logs.
+ *
+ * @param[in] p Frame bytes.
+ * @param[in] len Length of p in bytes.
+ * @return Hex of the first 12 bytes at most, or "<empty>" if p is null or
+ * len is 0.
+ */
 std::string dpp_prefix_hex(const uint8_t *p, size_t len)
 {
     if (!p || len == 0) {
@@ -53,6 +61,12 @@ std::string dpp_prefix_hex(const uint8_t *p, size_t len)
     return string_utils::bytes_to_hex_string(p, std::min(k_prefix, len));
 }
 
+/**
+ * @brief Name of a DPP Public Action frame type, for logs.
+ *
+ * @param[in] subtype DPP frame type (DPP_PA_*).
+ * @return Name of the frame type, or "Unknown" for a type not listed.
+ */
 const char *dpp_pa_subtype_name(uint8_t subtype)
 {
     switch (subtype) {

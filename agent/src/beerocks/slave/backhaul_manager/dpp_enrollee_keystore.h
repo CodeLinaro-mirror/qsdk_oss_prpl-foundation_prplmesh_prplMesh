@@ -30,24 +30,49 @@ enum class eKeyStoreResult {
     INVALID_PATH, ///< No usable store path (install path unknown). There is no /tmp fallback.
 };
 
+/**
+ * @brief Get the name of a key store result, for logs.
+ *
+ * @param[in] result Key store result.
+ * @return Name of the result, or "UNKNOWN" for an out-of-range value.
+ */
 const char *to_string(eKeyStoreResult result);
 
-/** True when the result leaves a usable key loaded. */
+/**
+ * @brief Check whether a key store result leaves a usable key loaded.
+ *
+ * @param[in] result Key store result.
+ * @return true for LOADED, CREATED and REPLACED_CORRUPT, false otherwise.
+ */
 bool is_success(eKeyStoreResult result);
 
-/** Private-key hex copy that is wiped when it goes out of scope. */
+/** @brief Private-key hex copy that is wiped when it goes out of scope. */
 struct PrivateKeyCopy {
-    std::string value;
+    std::string value; ///< Private key as hex (DER ECPrivateKey).
     PrivateKeyCopy() = default;
+    /** @brief Wipe the private key hex. */
     ~PrivateKeyCopy() { mapf::crypto::secure_clear(value); }
     PrivateKeyCopy(const PrivateKeyCopy &) = delete;
     PrivateKeyCopy &operator=(const PrivateKeyCopy &) = delete;
 };
 
-/** Store file text: "[dpp_enrollee_keys]\nbootstrap_key=<hex>\n". */
+/**
+ * @brief Build the key store file text.
+ *
+ * @param[in] private_key_hex Private key as hex (DER ECPrivateKey).
+ * @return File text "[dpp_enrollee_keys]\nbootstrap_key=<hex>\n".
+ */
 std::string build_store_content(const std::string &private_key_hex);
 
-/** Reads bootstrap_key from [dpp_enrollee_keys]. The key itself is not validated. */
+/**
+ * @brief Read bootstrap_key from the [dpp_enrollee_keys] section of the key store file text.
+ *
+ * The key itself is not validated.
+ *
+ * @param[in] content Key store file text.
+ * @param[out] private_key_hex Private key as hex; wiped when the key is not found.
+ * @return true when a non-empty bootstrap_key was found, false otherwise.
+ */
 bool parse_store_content(const std::string &content, std::string &private_key_hex);
 
 /**
@@ -59,47 +84,116 @@ bool parse_store_content(const std::string &content, std::string &private_key_he
  */
 class DppEnrolleeKeyStore {
 public:
-    /** <install path>/share/prplmesh_dpp_enrollee_keystore, or empty when unknown. */
+    /**
+     * @brief Get the default key store path.
+     *
+     * @return The install path followed by /share/prplmesh_dpp_enrollee_keystore, or empty
+     * when the install path is unknown.
+     */
     static std::string default_path();
 
-    explicit DppEnrolleeKeyStore(std::string path);
     /**
-     * Loads the stored key or creates one. Once a key is loaded, later calls return LOADED
-     * without disk I/O. @a message gets a warning or error text, or is cleared.
+     * @brief Constructor. Does not touch the disk.
+     *
+     * @param[in] path Key store file path; empty when no store can be used.
+     */
+    explicit DppEnrolleeKeyStore(std::string path);
+
+    /**
+     * @brief Load the stored key, or create and store a new one.
+     *
+     * Once a key is loaded, later calls return LOADED without disk I/O.
+     *
+     * @param[out] message Warning or error text, or empty.
+     * @return Result of the load; see is_success().
      */
     eKeyStoreResult load_or_create(std::string &message);
 
+    /**
+     * @brief Check whether a key is loaded.
+     *
+     * @return true when a key is loaded, false otherwise.
+     */
     bool is_loaded() const { return static_cast<bool>(m_key); }
+
+    /**
+     * @brief Get the key store file path.
+     *
+     * @return Path given to the constructor.
+     */
     const std::string &path() const { return m_path; }
 
-    /** Loaded key, or an empty EcKey. */
+    /**
+     * @brief Get the loaded key.
+     *
+     * @return Loaded key, or an empty EcKey.
+     */
     const mapf::crypto::EcKey &key() const { return m_key; }
 
-    /** Copies the private key (DER ECPrivateKey hex) into @a out. Caller must wipe it. */
+    /**
+     * @brief Copy the private key. The caller must wipe the copy.
+     *
+     * @param[out] out Private key as hex (DER ECPrivateKey); cleared first.
+     * @return true on success, false when no key is loaded or the key cannot be encoded.
+     */
     bool get_private_key_hex(std::string &out) const;
 
-    /** Compressed SubjectPublicKeyInfo DER (59 bytes); empty when no key is loaded. */
+    /**
+     * @brief Get the public key.
+     *
+     * @return Compressed SubjectPublicKeyInfo DER (59 bytes); empty when no key is loaded.
+     */
     const std::vector<uint8_t> &public_key_der() const { return m_public_key_der; }
 
-    /** Lowercase hex SHA-256 of the compressed SPKI; empty when no key is loaded. */
+    /**
+     * @brief Get the public key hash.
+     *
+     * @return Lowercase hex SHA-256 of the compressed SPKI; empty when no key is loaded.
+     */
     const std::string &pkhash_hex() const { return m_pkhash_hex; }
 
-    /** True when the K: key of @a uri is the loaded public key (any point encoding). */
+    /**
+     * @brief Check whether a bootstrapping URI holds the loaded public key.
+     *
+     * @param[in] uri DPP bootstrapping URI.
+     * @return true when the K: key of uri is the loaded public key (any point encoding),
+     * false otherwise or when no key is loaded.
+     */
     bool matches(const std::string &uri) const;
 
-    /** "DPP:V:2;K:<base64 SPKI>;;" of the loaded key; empty when no key is loaded. */
+    /**
+     * @brief Build the bootstrapping URI of the loaded key.
+     *
+     * @return "DPP:V:2;K:<base64 SPKI>;;", or empty when no key is loaded.
+     */
     std::string bootstrap_uri() const;
 
 private:
+    /**
+     * @brief Make a key the loaded key.
+     *
+     * @param[in] key P-256 key with its private part.
+     * @return true on success, false when the key is not usable (nothing changed).
+     */
     bool use_key(mapf::crypto::EcKey key);
+
+    /**
+     * @brief Generate a new key, store it, read it back and load it.
+     *
+     * @param[in] replacing true when an invalid store file is replaced.
+     * @param[out] message Warning or error text, or empty.
+     * @return CREATED, REPLACED_CORRUPT when replacing, or WRITE_ERROR.
+     */
     eKeyStoreResult create_and_store(bool replacing, std::string &message);
+
+    /** @brief Drop the loaded key and its public key data. */
     void clear();
 
-    std::string m_path;
-    beerocks::SecureFile m_file;
-    mapf::crypto::EcKey m_key;
-    std::vector<uint8_t> m_public_key_der;
-    std::string m_pkhash_hex;
+    std::string m_path;                    ///< Key store file path.
+    beerocks::SecureFile m_file;           ///< Owner-only, atomically written store file.
+    mapf::crypto::EcKey m_key;             ///< Loaded key, or empty.
+    std::vector<uint8_t> m_public_key_der; ///< Compressed SPKI DER of m_key.
+    std::string m_pkhash_hex;              ///< SHA-256 of m_public_key_der, as hex.
 };
 
 } // namespace dpp_enrollee

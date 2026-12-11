@@ -29,7 +29,14 @@ constexpr sClassRange k_24g_range = {81, 1, 13, 1};
 constexpr sClassRange k_5g_ranges[]  = {{115, 36, 48, 4}, {124, 149, 161, 4}, {125, 165, 177, 4}};
 constexpr const char *k_24g_fallback = "81/6";
 
-// Appends the listed member channels of one class; the class prefix is written once.
+/**
+ * @brief Append the listed member channels of one class; the class prefix is written once.
+ *
+ * @param[in,out] out Selection the channels are appended to.
+ * @param[in] range Channel range of the class.
+ * @param[in] channels Channels of the radio with their DFS state.
+ * @param[in] non_dfs_only Skip DFS channels.
+ */
 void append_class(sChannelListSelection &out, const sClassRange &range,
                   const ChannelDfsMap &channels, bool non_dfs_only)
 {
@@ -54,6 +61,14 @@ void append_class(sChannelListSelection &out, const sClassRange &range,
     }
 }
 
+/**
+ * @brief Set the decision and reason of a selection from its channel list.
+ *
+ * @param[in] out Selection.
+ * @param[in] list_reason Reason when the list is not empty.
+ * @param[in] no_list_reason Reason when the list is empty.
+ * @return The selection with its decision and reason.
+ */
 sChannelListSelection finish(sChannelListSelection out, const char *list_reason,
                              const char *no_list_reason)
 {
@@ -359,7 +374,13 @@ std::string watch_round_requests_string(const sWatchRoundStats &stats)
 
 namespace {
 
-// 20 MHz channel of freq_mhz in band; 0 when freq_mhz is no channel center of band.
+/**
+ * @brief Get the 20 MHz channel of a frequency.
+ *
+ * @param[in] freq_mhz Frequency in MHz.
+ * @param[in] band Band.
+ * @return 20 MHz channel of freq_mhz in band; 0 when freq_mhz is no channel center of band.
+ */
 uint8_t channel_of_freq(uint32_t freq_mhz, eFreqType band)
 {
     switch (band) {

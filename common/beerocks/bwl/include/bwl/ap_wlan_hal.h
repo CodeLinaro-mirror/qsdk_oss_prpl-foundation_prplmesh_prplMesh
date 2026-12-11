@@ -503,7 +503,7 @@ public:
      * Backends that set the DPP role on fronthaul BSSs override this to also
      * update the BSSs that already exist.
      *
-     * @param enable true when DPP onboarding is enabled.
+     * @param[in] enable true when DPP onboarding is enabled.
      * @return true on success, false otherwise.
      */
     virtual bool set_dpp_onboarding(bool enable)
