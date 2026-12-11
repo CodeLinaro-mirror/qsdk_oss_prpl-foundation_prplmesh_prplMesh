@@ -9,10 +9,11 @@
 
 #include <gtest/gtest.h>
 
-#include <openssl/ec.h>
-#include <openssl/obj_mac.h>
+#include <mapf/common/dpp_uri.h>
+#include <mapf/common/ec_key.h>
+
+#include <openssl/evp.h>
 #include <openssl/sha.h>
-#include <openssl/x509.h>
 
 #include <cctype>
 #include <cerrno>
@@ -25,6 +26,8 @@
 #include <unistd.h>
 
 using namespace beerocks::dpp_enrollee;
+using mapf::crypto::EcCurve;
+using mapf::crypto::EcKey;
 
 namespace {
 enum class IoFault { NONE, FCHMOD, FILE_SYNC, DIRECTORY_SYNC };
@@ -110,34 +113,18 @@ protected:
     std::string m_path;
 };
 
-std::vector<uint8_t> uncompressed_spki(EVP_PKEY *key)
+std::vector<uint8_t> uncompressed_spki(const EcKey &key)
 {
-    const int len = i2d_PUBKEY(key, nullptr);
-    std::vector<uint8_t> der(len > 0 ? static_cast<size_t>(len) : 0);
-    unsigned char *ptr = der.data();
-    if (len <= 0 || i2d_PUBKEY(key, &ptr) != len) {
-        der.clear();
-    }
-    return der;
+    std::vector<uint8_t> der;
+    return key.public_der(EcKey::PointFormat::Uncompressed, der) ? der : std::vector<uint8_t>();
 }
 
 // RFC 5915 hex of a valid EC key on a curve other than P-256.
 std::string p384_key_hex()
 {
-#if OPENSSL_VERSION_NUMBER < 0x30000000L
-    EC_KEY *ec_key = EC_KEY_new_by_curve_name(NID_secp384r1);
-    EvpPkeyPtr key(EVP_PKEY_new());
-    if (!ec_key || EC_KEY_generate_key(ec_key) != 1 || !key ||
-        EVP_PKEY_set1_EC_KEY(key.get(), ec_key) != 1) {
-        EC_KEY_free(ec_key);
-        return std::string();
-    }
-    EC_KEY_free(ec_key);
-#else
-    EvpPkeyPtr key(EVP_EC_gen("P-384"));
-#endif
+    EcKey key;
     std::string hex;
-    return (key && encode_private_key_hex(key.get(), hex)) ? hex : std::string();
+    return (EcKey::generate(EcCurve::P384, key) && key.private_hex(hex)) ? hex : std::string();
 }
 
 } // namespace
@@ -246,10 +233,10 @@ TEST_F(DppEnrolleeKeyStoreTest, NonDirectoryParentIsReadError)
 
 TEST_F(DppEnrolleeKeyStoreTest, PermissionRepairFailureDoesNotLoadOrReplace)
 {
-    EvpPkeyPtr key;
+    EcKey key;
     std::string hex;
-    ASSERT_TRUE(generate_p256_key(key));
-    ASSERT_TRUE(encode_private_key_hex(key.get(), hex));
+    ASSERT_TRUE(EcKey::generate(EcCurve::P256, key));
+    ASSERT_TRUE(key.private_hex(hex));
     const auto valid = build_store_content(hex);
     for (const auto &content : {valid, std::string("invalid")}) {
         write_file(content, 0644);
@@ -329,10 +316,10 @@ TEST_F(DppEnrolleeKeyStoreTest, EmptyPathIsInvalid)
 
 TEST_F(DppEnrolleeKeyStoreTest, ValidStoreWithLoosePermissionsIsTightened)
 {
-    EvpPkeyPtr key;
+    EcKey key;
     std::string hex;
-    ASSERT_TRUE(generate_p256_key(key));
-    ASSERT_TRUE(encode_private_key_hex(key.get(), hex));
+    ASSERT_TRUE(EcKey::generate(EcCurve::P256, key));
+    ASSERT_TRUE(key.private_hex(hex));
     write_file("# comment\n[dpp_enrollee_keys]\n  bootstrap_key = " + hex + "  \n", 0644);
     DppEnrolleeKeyStore store(m_path);
     std::string msg;
@@ -375,52 +362,40 @@ TEST_F(DppEnrolleeKeyStoreTest, PkhashIsSha256OfCompressedSpki)
     EXPECT_EQ(store.pkhash_hex(), expected);
 
     // OpenSSL must decode the hand-built compressed DER to the same key.
-    const unsigned char *ptr = der.data();
-    EvpPkeyPtr decoded(d2i_PUBKEY(nullptr, &ptr, static_cast<long>(der.size())));
-    ASSERT_TRUE(decoded);
+    EcKey decoded;
+    ASSERT_TRUE(EcKey::from_public_der(der.data(), der.size(), decoded));
     std::vector<uint8_t> again;
-    ASSERT_TRUE(compressed_public_key_der(decoded.get(), again));
+    ASSERT_TRUE(decoded.public_der(EcKey::PointFormat::Compressed, again));
     EXPECT_EQ(again, der);
 }
 
+// K: may carry the key in either point encoding.
 TEST_F(DppEnrolleeKeyStoreTest, PublicKeyComparedByValueNotEncoding)
 {
     DppEnrolleeKeyStore store(m_path);
     std::string msg;
     ASSERT_TRUE(is_success(store.load_or_create(msg))) << msg;
-    std::string hex;
-    ASSERT_TRUE(store.get_private_key_hex(hex));
-    EvpPkeyPtr same;
-    ASSERT_TRUE(parse_private_key_hex(hex, same));
+    auto uri_with_der = [](std::vector<uint8_t> der) {
+        mapf::dpp::BootstrapUri uri;
+        uri.set_public_key_der(std::move(der));
+        return uri.to_string();
+    };
 
-    const auto uncompressed = uncompressed_spki(same.get());
+    const auto uncompressed = uncompressed_spki(store.key());
     ASSERT_EQ(uncompressed.size(), 91u);
-    EXPECT_TRUE(store.matches_public_key_der(uncompressed));
-    EXPECT_TRUE(store.matches_public_key_der(store.public_key_der()));
+    EXPECT_TRUE(store.matches(uri_with_der(uncompressed)));
+    EXPECT_TRUE(store.matches(uri_with_der(store.public_key_der())));
 
-    EvpPkeyPtr other;
-    ASSERT_TRUE(generate_p256_key(other));
-    EXPECT_FALSE(store.matches_public_key_der(uncompressed_spki(other.get())));
-    EXPECT_FALSE(store.matches_public_key_der({0x30, 0x00}));
+    EcKey other;
+    ASSERT_TRUE(EcKey::generate(EcCurve::P256, other));
+    EXPECT_FALSE(store.matches(uri_with_der(uncompressed_spki(other))));
+    EXPECT_FALSE(store.matches(uri_with_der({0x30, 0x00})));
     auto trailing = uncompressed;
     trailing.push_back(0x00);
-    EXPECT_FALSE(store.matches_public_key_der(trailing));
-}
+    EXPECT_FALSE(store.matches(uri_with_der(trailing)));
 
-TEST(DppEnrolleeKeyHelpers, ParseRejectsTrailingBytesAndAcceptsUppercase)
-{
-    EvpPkeyPtr key;
-    std::string hex;
-    ASSERT_TRUE(generate_p256_key(key));
-    ASSERT_TRUE(encode_private_key_hex(key.get(), hex));
-    EvpPkeyPtr parsed;
-    EXPECT_FALSE(parse_private_key_hex(hex + "00", parsed));
-    EXPECT_FALSE(parse_private_key_hex("", parsed));
-    std::string upper = hex;
-    for (auto &ch : upper) {
-        ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-    }
-    EXPECT_TRUE(parse_private_key_hex(upper, parsed));
+    DppEnrolleeKeyStore unloaded(m_path);
+    EXPECT_FALSE(unloaded.matches(store.bootstrap_uri()));
 }
 
 namespace {
@@ -455,6 +430,21 @@ std::string base64(const std::vector<uint8_t> &data)
 }
 
 std::string uri_with_key(const std::string &key) { return "DPP:V:3;K:" + key + ";;"; }
+
+// Compressed SPKI of the K: key of uri, as the Agent compares it.
+bool decode_uri_public_key(const std::string &uri, std::vector<uint8_t> &der)
+{
+    der.clear();
+    mapf::dpp::BootstrapUri parsed;
+    std::string error;
+    EcKey key;
+    if (!mapf::dpp::BootstrapUri::parse(uri, parsed, error) || !parsed.public_key(key) ||
+        !key.public_der(EcKey::PointFormat::Compressed, der)) {
+        der.clear();
+        return false;
+    }
+    return true;
+}
 } // namespace
 
 TEST(DppEnrolleeUriKey, DecodesDeviceUriWithStandardBase64)
@@ -474,14 +464,14 @@ TEST_F(DppEnrolleeKeyStoreTest, UriMatchesOwnKeyPaddedUnpaddedAndUrlSafe)
     const std::string padded = base64(store.public_key_der());
     ASSERT_EQ(padded.size(), 80u);
     ASSERT_EQ(padded.back(), '=');
-    EXPECT_TRUE(uri_matches_key(uri_with_key(padded), store));
-    EXPECT_TRUE(uri_matches_key("DPP:C:81/6;V:3;K:" + padded + ";;", store));
+    EXPECT_TRUE(store.matches(uri_with_key(padded)));
+    EXPECT_TRUE(store.matches("DPP:C:81/6;V:3;K:" + padded + ";;"));
 
     std::string unpadded = padded;
     while (!unpadded.empty() && unpadded.back() == '=') {
         unpadded.pop_back();
     }
-    EXPECT_TRUE(uri_matches_key(uri_with_key(unpadded), store));
+    EXPECT_TRUE(store.matches(uri_with_key(unpadded)));
 
     std::string url_safe = unpadded;
     for (auto &c : url_safe) {
@@ -491,10 +481,10 @@ TEST_F(DppEnrolleeKeyStoreTest, UriMatchesOwnKeyPaddedUnpaddedAndUrlSafe)
             c = '_';
         }
     }
-    EXPECT_TRUE(uri_matches_key(uri_with_key(url_safe), store));
+    EXPECT_TRUE(store.matches(uri_with_key(url_safe)));
 
     // A valid URI with another key must not match.
-    EXPECT_FALSE(uri_matches_key(kDeviceUri, store));
+    EXPECT_FALSE(store.matches(kDeviceUri));
 }
 
 TEST_F(DppEnrolleeKeyStoreTest, BuildBootstrapUriCarriesOwnKey)
@@ -503,12 +493,13 @@ TEST_F(DppEnrolleeKeyStoreTest, BuildBootstrapUriCarriesOwnKey)
     std::string msg;
     ASSERT_TRUE(is_success(store.load_or_create(msg))) << msg;
 
-    const std::string uri = build_bootstrap_uri(store.public_key_der());
+    const std::string uri = store.bootstrap_uri();
     EXPECT_EQ(uri, "DPP:V:2;K:" + base64(store.public_key_der()) + ";;");
     EXPECT_EQ(uri.size(), std::string("DPP:V:2;K:;;").size() + 80u);
-    EXPECT_TRUE(uri_matches_key(uri, store));
+    EXPECT_TRUE(store.matches(uri));
 
-    EXPECT_TRUE(build_bootstrap_uri({}).empty());
+    DppEnrolleeKeyStore unloaded(m_path);
+    EXPECT_TRUE(unloaded.bootstrap_uri().empty());
 }
 
 TEST(DppEnrolleeUriKey, RejectsMalformedUris)

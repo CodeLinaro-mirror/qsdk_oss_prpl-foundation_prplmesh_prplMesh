@@ -45,7 +45,7 @@ endif()
 add_executable(${PROJECT_NAME} ${beerocks_agent_sources})
 target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 set_target_properties(${PROJECT_NAME} PROPERTIES LINK_FLAGS "-Wl,-z,defs")
-target_link_libraries(${PROJECT_NAME} rt dl bcl btl tlvf elpp btlvf bwl bpl nbapi multi_vendor ${LIBS})
+target_link_libraries(${PROJECT_NAME} rt dl bcl btl tlvf elpp btlvf bwl bpl nbapi multi_vendor mapfcommon ${LIBS})
 
 if (ENABLE_NBAPI)
     # Include AMBIORIX in the build
@@ -75,6 +75,8 @@ if (BUILD_TESTS)
         traffic_separation/unit_tests/traffic_separation_utils_test.cpp
         backhaul_manager/unit_tests/dpp_enrollee_keystore_test.cpp
         ${MODULE_PATH}/backhaul_manager/dpp_enrollee_keystore.cpp
+        # Built in so that the fchmod/fsync wrappers below also reach SecureFile.
+        ${CMAKE_SOURCE_DIR}/common/beerocks/bcl/source/beerocks_secure_file.cpp
         backhaul_manager/unit_tests/dpp_enrollee_channel_pair_test.cpp
         ${MODULE_PATH}/backhaul_manager/dpp_enrollee_channel_pair.cpp
         backhaul_manager/unit_tests/dpp_cce_targets_test.cpp
