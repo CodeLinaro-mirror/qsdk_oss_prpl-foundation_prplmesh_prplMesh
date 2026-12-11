@@ -22,8 +22,15 @@ namespace beerocks {
 
 namespace {
 
+/** @brief File mode 0600: read and write for the owner only. */
 constexpr mode_t k_owner_only = S_IRUSR | S_IWUSR;
 
+/**
+ * @brief Overwrite a buffer with zeros through a volatile pointer.
+ *
+ * @param[out] data Buffer to wipe.
+ * @param[in] size Size of data in bytes.
+ */
 void secure_zero(void *data, size_t size)
 {
     auto *bytes = static_cast<volatile unsigned char *>(data);
@@ -32,23 +39,54 @@ void secure_zero(void *data, size_t size)
     }
 }
 
+/**
+ * @brief Build an error message from an errno value.
+ *
+ * @param[in] what Action that failed, e.g. "cannot open".
+ * @param[in] path Path the action was on.
+ * @param[in] err errno value.
+ * @return "<what> <path>: <strerror(err)>".
+ */
 std::string errno_text(const std::string &what, const std::string &path, int err)
 {
     return what + " " + path + ": " + std::strerror(err);
 }
 
-/** Owns a file descriptor and closes it when it goes out of scope. */
+/** @brief Owns a file descriptor and closes it when it goes out of scope. */
 class FdGuard {
 public:
+    /**
+     * @brief Take ownership of a file descriptor.
+     *
+     * @param[in] fd File descriptor. Negative for none.
+     */
     explicit FdGuard(int fd) : m_fd(fd) {}
+
+    /** @brief Close the file descriptor if it is still open. */
     ~FdGuard() { close_now(); }
     FdGuard(const FdGuard &) = delete;
     FdGuard &operator=(const FdGuard &) = delete;
 
+    /**
+     * @brief Get the file descriptor without giving up ownership.
+     *
+     * @return The file descriptor, or a negative value when there is none.
+     */
     int get() const { return m_fd; }
+
+    /**
+     * @brief Check whether the guard holds a file descriptor.
+     *
+     * @return true if it holds one, false otherwise.
+     */
     bool valid() const { return m_fd >= 0; }
 
-    /** Close now. @return false if close() failed (matters after a write). */
+    /**
+     * @brief Close the file descriptor now.
+     *
+     * @return true if it was closed or there was none, false if close() failed
+     * (matters after a write).
+     */
     bool close_now()
     {
         const int fd = m_fd;
@@ -57,17 +95,28 @@ public:
     }
 
 private:
-    int m_fd;
+    int m_fd; ///< Owned file descriptor, negative when there is none
 };
 
-/** @return Directory part of path with a trailing '/', or "./" if there is none. */
+/**
+ * @brief Get the directory part of a path.
+ *
+ * @param[in] path File path.
+ * @return Directory part of path with a trailing '/', or "./" if there is none.
+ */
 std::string parent_dir(const std::string &path)
 {
     const auto slash = path.rfind('/');
     return (slash == std::string::npos) ? std::string("./") : path.substr(0, slash + 1);
 }
 
-/** Create dir (one level, 0755) if it is missing. */
+/**
+ * @brief Create a directory (one level, 0755) if it is missing.
+ *
+ * @param[in] dir Directory path. Its parent must exist.
+ * @param[out] error Reason for the failure; set only on failure.
+ * @return true if dir exists or was created, false otherwise.
+ */
 bool ensure_dir(const std::string &dir, std::string &error)
 {
     struct stat st = {};
@@ -85,7 +134,13 @@ bool ensure_dir(const std::string &dir, std::string &error)
     return true;
 }
 
-/** Write all of content to fd, retrying on EINTR and short writes. */
+/**
+ * @brief Write all of content to fd, retrying on EINTR and short writes.
+ *
+ * @param[in] fd File descriptor open for writing.
+ * @param[in] content Data to write.
+ * @return true if everything was written, false otherwise.
+ */
 bool write_all(int fd, const std::string &content)
 {
     size_t done = 0;

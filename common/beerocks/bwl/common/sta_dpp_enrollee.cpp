@@ -21,6 +21,13 @@ namespace {
 // TODO: support P-384 and higher bootstrapping keys; only P-256 for now.
 const char *const kCurve = "P-256";
 
+/**
+ * @brief Reset a bootstrap result and record why it failed.
+ *
+ * @param[out] result Result to reset; its error is set to reason.
+ * @param[in] reason Reason for the failure.
+ * @return false, so callers can return fail(...) directly.
+ */
 bool fail(sBootstrapResult &result, const char *reason)
 {
     result       = sBootstrapResult();
@@ -28,7 +35,13 @@ bool fail(sBootstrapResult &result, const char *reason)
     return false;
 }
 
-// MHz of a "freq=" value; 0 when empty, not all digits or longer than 5 digits.
+/**
+ * @brief Parse the value of a "freq=" field.
+ *
+ * @param[in] value Field value.
+ * @return Frequency in MHz, or 0 when value is empty, not all digits or
+ * longer than 5 digits.
+ */
 uint32_t parse_freq(const std::string &value)
 {
     if (value.empty() || value.size() > 5) {

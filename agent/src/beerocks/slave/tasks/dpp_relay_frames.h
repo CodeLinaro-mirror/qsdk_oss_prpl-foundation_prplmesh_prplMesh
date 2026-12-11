@@ -42,19 +42,26 @@ constexpr uint8_t DPP_PA_PRESENCE_ANNOUNCEMENT = 0x0D;
 constexpr size_t DPP_BOOTSTRAP_KEY_HASH_LEN = 32;
 
 /**
- * @brief Find the Responder Bootstrapping Key Hash in DPP attributes
- * ([ID LE16][Length LE16][Value] entries).
+ * @brief Find the Responder Bootstrapping Key Hash in DPP attributes.
  *
+ * The attributes are [ID LE16][Length LE16][Value] entries.
+ *
+ * @param[in]  attrs     First DPP attribute.
+ * @param[in]  attrs_len Length of the attributes in bytes.
+ * @param[out] hash      The key hash, when found.
  * @return false if absent or an attribute overruns attrs_len.
  */
 bool find_bootstrap_key_hash(const uint8_t *attrs, size_t attrs_len,
                              uint8_t (&hash)[DPP_BOOTSTRAP_KEY_HASH_LEN]);
 
 /**
- * @brief True for an encapsulated frame that only travels Enrollee -> Controller:
- * GAS Initial/Comeback Request, DPP Authentication Response or Configuration Result.
+ * @brief Check whether an encapsulated frame only travels Enrollee -> Controller.
  *
- * @param frame Encapsulated frame from the Action field (DPP: 0x09 or 0x04 0x09).
+ * Those are GAS Initial/Comeback Request, DPP Authentication Response and Configuration Result.
+ *
+ * @param[in] frame     Encapsulated frame from the Action field (DPP: 0x09 or 0x04 0x09).
+ * @param[in] frame_len Length of the frame in bytes.
+ * @return true for an uplink-only frame, false otherwise (also for a null or short frame).
  */
 bool is_uplink_only_frame(const uint8_t *frame, size_t frame_len);
 

@@ -40,12 +40,16 @@ void set_wps_callback(WpsAutoCb auto_cb);
 using DppOnboardingCb = std::function<void(bool enable)>;
 
 /**
- * @brief Install the EnableDPPOnboarding change callback (nullptr to remove it).
+ * @brief Install the EnableDPPOnboarding change callback.
+ *
+ * @param[in] cb Callback to install, or nullptr to remove it.
  */
 void set_dpp_onboarding_callback(DppOnboardingCb cb);
 
 /**
  * @brief Register the NBAPI event handlers used by the Agent ODL (%populate section).
+ *
+ * @return The event handlers, each with the name that the ODL uses for it.
  */
 std::vector<beerocks::nbapi::sEvents> get_events_list(void);
 

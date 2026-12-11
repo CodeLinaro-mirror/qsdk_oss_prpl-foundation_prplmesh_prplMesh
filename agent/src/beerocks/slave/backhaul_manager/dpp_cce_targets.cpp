@@ -17,6 +17,12 @@ namespace dpp_enrollee {
 
 namespace {
 
+/**
+ * @brief Get the band group of a band.
+ *
+ * @param[in] band Band.
+ * @return FREQ_5G for FREQ_58G, else band.
+ */
 eFreqType band_group_of(eFreqType band)
 {
     return band == eFreqType::FREQ_58G ? eFreqType::FREQ_5G : band;

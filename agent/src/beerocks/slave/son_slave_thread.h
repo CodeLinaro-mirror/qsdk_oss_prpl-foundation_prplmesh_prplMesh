@@ -46,6 +46,12 @@ namespace bpl {
 enum class eErrorCode;
 }
 
+/**
+ * @brief Main thread of the Agent.
+ *
+ * Handles the CMDUs from the Controller and the backhaul manager, runs the Agent tasks in
+ * m_task_pool and owns m_dpp_agent_task, for which it implements DppAgentTaskContext.
+ */
 class slave_thread final : public EventLoopThread, public DppAgentTaskContext {
 
 public:
@@ -84,7 +90,7 @@ public:
      * Thread safe: may be called from the NBAPI (main) thread. The Agent thread applies the
      * value at its next FSM iteration (see apply_pending_dpp_onboarding_change()).
      *
-     * @param enable New EnableDPPOnboarding value.
+     * @param[in] enable New EnableDPPOnboarding value.
      */
     void request_dpp_onboarding_change(bool enable);
 
@@ -284,23 +290,63 @@ private:
     bool monitor_heartbeat_check(const std::string &fronthaul_iface);
     bool ap_manager_heartbeat_check(const std::string &fronthaul_iface);
 
+    /**
+     * @brief Dispatch a relay HAL event to m_dpp_agent_task.
+     *
+     * Handles the DPP frame, chirp, presence and relay client connected/disconnected events.
+     *
+     * @param[in] event_ptr Event from m_slave_wlan_hal.
+     * @return false for a null event or an unhandled event type, true otherwise.
+     */
     bool hal_event_handler(bwl::base_wlan_hal::hal_event_ptr_t event_ptr);
+
+    /**
+     * @brief Add the relay HAL event file descriptors to the event loop.
+     *
+     * Read, disconnect and error on any of them schedule a relay recovery (see
+     * schedule_dpp_relay_recovery()). There is no polling fallback.
+     *
+     * @return false if no external event fd is valid or a registration failed.
+     */
     bool register_event_handlers();
+
+    /**
+     * @brief Add one relay HAL external event file descriptor to the event loop.
+     *
+     * @param[in] fd External event file descriptor.
+     * @return false if the registration failed.
+     */
     bool register_ext_events_handlers(int fd);
+
+    /** @brief Remove the relay HAL file descriptors from the event loop and reset them. */
     void clear_event_handlers();
     /**
      * @brief Start the DPP-over-TCP relay. The caller guarantees STATE_OPERATIONAL.
      * @return true if the relay is active after the call, false if disabled or failed.
      */
     bool start_dpp_tcp_relay_server();
+    /**
+     * @brief Check the DPP relay every 2 s in STATE_OPERATIONAL and restart it when needed.
+     *
+     * The restart goes through start_dpp_tcp_relay_server(), which applies the WHM and
+     * configuration gates.
+     */
     void maintain_dpp_tcp_relay();
+
+    /**
+     * @brief Recover the DPP relay after a relay HAL file descriptor failed.
+     *
+     * Called from the HAL callbacks: removes the fd watches now, notifies m_dpp_agent_task
+     * and retries in 2 s. The HAL object stays alive until the callback stack unwinds.
+     */
     void schedule_dpp_relay_recovery();
-    bool m_dpp_relay_recovery_pending = false;
-    std::chrono::steady_clock::time_point m_dpp_relay_check_at{};
+
+    bool m_dpp_relay_recovery_pending = false; ///< Recreate the relay at the next check.
+    std::chrono::steady_clock::time_point m_dpp_relay_check_at{}; ///< Earliest next check.
 
     /**
      * @brief Stop the DPP-over-TCP relay (no-op when it is not armed).
-     * @param reason Logged reason of the stop.
+     * @param[in] reason Logged reason of the stop.
      */
     void stop_dpp_tcp_relay_server(const std::string &reason);
 
@@ -601,24 +647,37 @@ public:
 
     std::shared_ptr<ServicePrioritizationTask> m_service_prioritization_task_configurator;
 
+    /** @brief DPP relay HAL, created by start_dpp_tcp_relay_server(). */
     std::shared_ptr<bwl::slave_wlan_hal> m_slave_wlan_hal;
+    /** @brief External event file descriptors of m_slave_wlan_hal. */
     std::vector<int> slave_hal_ext_events = {beerocks::net::FileDescriptor::invalid_descriptor};
-    int slave_hal_int_events              = beerocks::net::FileDescriptor::invalid_descriptor;
+    /** @brief Internal event file descriptor of m_slave_wlan_hal. */
+    int slave_hal_int_events = beerocks::net::FileDescriptor::invalid_descriptor;
 
     /**
      * @brief DppAgentTaskContext: send a DPP CMDU to the Controller.
+     *
+     * @param[in] cmdu_tx CMDU to send.
+     * @return true on success, false otherwise.
      */
     bool send_dpp_cmdu_to_controller(ieee1905_1::CmduMessageTx &cmdu_tx) override;
 
     /**
      * @brief DppAgentTaskContext: send a frame to hostapd via the DPP-over-TCP relay owned
      * by m_slave_wlan_hal (see bwl::slave_wlan_hal::dpp_send_frame()).
+     *
+     * @param[in] tcp_type  TCP type byte of the frame.
+     * @param[in] frame     Frame body.
+     * @param[in] frame_len Length of the frame body in bytes.
+     * @return false if the relay HAL is not started or the send failed, true otherwise.
      */
     bool send_dpp_frame_to_hostapd(uint8_t tcp_type, const uint8_t *frame,
                                    size_t frame_len) override;
 
     /**
      * @brief DppAgentTaskContext: Controller AL MAC from the Agent database.
+     *
+     * @return the Controller bridge MAC, or ZERO_MAC while it is unknown.
      */
     sMacAddr get_dpp_controller_mac() const override;
 

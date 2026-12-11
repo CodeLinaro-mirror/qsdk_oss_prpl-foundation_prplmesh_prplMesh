@@ -289,7 +289,7 @@ TEST_F(DppEnrolleeChirpCampaignTest, spent_cycle_returns_to_watch)
     const int passes = m_campaign->DPP_CHIRP_PASSES_PER_CYCLE;
     for (int pass = 1; pass <= passes; ++pass) {
         ASSERT_EQ(state(), State::PASS) << "pass " << pass;
-        // DPP-CHIRP-STOPPED: the supplicant chirp already ended, no StopChirp.
+        // DPP-CHIRP-STOPPED: the supplicant chirp already ended, no StopActiveChirp.
         m_campaign->handle_enrollee_event(kIface, Event::CHIRP_STOPPED, 0);
         if (pass < passes) {
             ASSERT_EQ(state(), State::PAUSE);

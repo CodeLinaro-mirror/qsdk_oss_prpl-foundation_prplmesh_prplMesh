@@ -27,6 +27,8 @@ private:
      *
      * Controller decides CCE advertise/withdraw; the Agent applies it on
      * fronthaul beacons via ap_manager / HAL.
+     *
+     * @param[in] cmdu_rx Received DPP CCE Indication CMDU.
      */
     void handle_dpp_cce_indication(ieee1905_1::CmduMessageRx &cmdu_rx);
 
@@ -34,7 +36,7 @@ private:
      * @brief Send an Error Response with a Profile-2 Error Code TLV, Reason Code 0x0D
      * (EasyMesh 5.3.4), for a CCE ENABLE received while EnableDPPOnboarding=0.
      *
-     * @param mid Message ID of the DPP CCE Indication, for logging.
+     * @param[in] mid Message ID of the DPP CCE Indication, for logging.
      */
     void send_dpp_onboarding_not_supported_error(uint16_t mid);
 };

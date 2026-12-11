@@ -43,8 +43,17 @@ public:
     bool connect(const std::string &amxb_backend = {AMBIORIX_WBAPI_BACKEND_PATH},
                  const std::string &bus_uri      = {AMBIORIX_WBAPI_BUS_URI});
 
-    // Dedicated connection: caller owns its FD loop and must remove handlers before
-    // destroying this client. Never replaces the manager's shared connection.
+    /**
+     * @brief Open a dedicated connection to an ambiorix backend.
+     *
+     * The caller owns its FD loop and must remove the handlers before
+     * destroying this client. It never replaces the manager's shared
+     * connection.
+     *
+     * @param[in] amxb_backend Path to the ambiorix backend.
+     * @param[in] bus_uri Path to the bus in URI form.
+     * @return true on success, false otherwise.
+     */
     bool connect_private(const std::string &amxb_backend, const std::string &bus_uri);
 
     /**

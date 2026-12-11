@@ -20,11 +20,27 @@ namespace nl80211 {
  */
 class slave_wlan_hal_nl80211 : public base_wlan_hal_nl80211, public virtual slave_wlan_hal {
 public:
+    /**
+     * @brief Create the slave HAL of @p iface_name.
+     *
+     * @param[in] iface_name Interface name.
+     * @param[in] callback   Callback for HAL events.
+     * @param[in] hal_conf   HAL configuration.
+     */
     slave_wlan_hal_nl80211(const std::string &iface_name, hal_event_cb_t callback,
                            const bwl::hal_conf_t &hal_conf);
+
+    /** @brief Destroy the slave HAL. */
     virtual ~slave_wlan_hal_nl80211() = default;
 
 protected:
+    /**
+     * @brief Ignore an NL80211 event; the slave HAL handles none.
+     *
+     * @param[in] event Parsed event.
+     *
+     * @return true.
+     */
     virtual bool process_nl80211_event(parsed_obj_map_t &event) override;
 };
 

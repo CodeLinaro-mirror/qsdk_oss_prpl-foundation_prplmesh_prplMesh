@@ -22,9 +22,20 @@ constexpr size_t k_max_key_text    = 2048;
 constexpr size_t k_max_key_der     = 1024;
 constexpr size_t k_max_host_length = 255;
 
+/**
+ * @brief Check for the whitespace that parse() trims around a URI.
+ *
+ * @param[in] ch Character to check.
+ * @return true for space, tab, CR and LF, false otherwise.
+ */
 bool is_space(char ch) { return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n'; }
 
-/** Printable ASCII without ';', as allowed in I: and H:. */
+/**
+ * @brief Check that a value is valid I: or H: text.
+ *
+ * @param[in] value Text to check.
+ * @return true if value is printable ASCII without ';', false otherwise.
+ */
 bool is_field_text(const std::string &value)
 {
     for (const unsigned char ch : value) {
@@ -35,6 +46,12 @@ bool is_field_text(const std::string &value)
     return true;
 }
 
+/**
+ * @brief Map a hex digit to its value.
+ *
+ * @param[in] ch Hex digit, upper or lower case.
+ * @return The value, or -1 when ch is not a hex digit.
+ */
 int hex_value(char ch)
 {
     if (ch >= '0' && ch <= '9') {
@@ -49,7 +66,14 @@ int hex_value(char ch)
     return -1;
 }
 
-/** Decimal number of 1 to 3 digits in [min_value, 255]. */
+/**
+ * @brief Parse a decimal number of 1 to 3 digits in [min_value, 255].
+ *
+ * @param[in] text Digits to parse. No sign or whitespace.
+ * @param[in] min_value Smallest accepted value.
+ * @param[out] out Parsed value. Unchanged on failure.
+ * @return true on success, false otherwise.
+ */
 bool parse_number(const std::string &text, unsigned min_value, uint8_t &out)
 {
     if (text.empty() || text.size() > 3) {
@@ -68,9 +92,18 @@ bool parse_number(const std::string &text, unsigned min_value, uint8_t &out)
     out = static_cast<uint8_t>(value);
     return true;
 }
+
 /**
- * C: value: "<op>/<ch>[,<ch>|,<op>/<ch>]...". A bare channel uses the operating
- * class of the previous entry.
+ * @brief Parse a C: value.
+ *
+ * Format: "<op>/<ch>[,<ch>|,<op>/<ch>]...". A bare channel uses the operating
+ * class of the previous entry. Duplicate pairs are rejected.
+ *
+ * @param[in] value C: value to parse.
+ * @param[out] out Operating class / channel pairs. Cleared first, may be
+ * partly filled on failure.
+ * @param[out] error Reason for the failure. Unchanged on success.
+ * @return true on success, false otherwise.
  */
 bool parse_channels(const std::string &value, std::vector<BootstrapChannel> &out,
                     std::string &error)
@@ -118,7 +151,13 @@ bool parse_channels(const std::string &value, std::vector<BootstrapChannel> &out
     return true;
 }
 
-/** M: value: exactly 12 hex digits without separators. */
+/**
+ * @brief Parse an M: value: exactly 12 hex digits without separators.
+ *
+ * @param[in] value M: value to parse.
+ * @param[out] out MAC address. May be partly written on failure.
+ * @return true on success, false otherwise.
+ */
 bool parse_mac(const std::string &value, std::array<uint8_t, 6> &out)
 {
     if (value.size() != 2 * out.size()) {
