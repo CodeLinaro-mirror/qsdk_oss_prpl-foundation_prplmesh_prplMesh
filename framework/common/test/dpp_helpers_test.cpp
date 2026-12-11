@@ -50,8 +50,9 @@ std::string text(const std::vector<uint8_t> &data) { return {data.begin(), data.
 
 const EcCurve k_all_curves[] = {EcCurve::P256, EcCurve::P384, EcCurve::P521};
 
+} // namespace
+
 // RFC 4648 section 10 vectors.
-// cppcheck-suppress syntaxError
 TEST(Base64Test, StandardEncodeMatchesRfc4648)
 {
     EXPECT_EQ(base64_encode(nullptr, 0), "");
@@ -72,6 +73,7 @@ TEST(Base64Test, UrlEncodeUsesUrlAlphabetWithoutPadding)
     const auto f = bytes("f");
     EXPECT_EQ(base64url_encode(f.data(), f.size()), "Zg");
 }
+
 TEST(Base64Test, UrlDecodeRoundTrip)
 {
     std::vector<uint8_t> out;
@@ -126,7 +128,9 @@ TEST(SecureClearTest, ClearsStringAndVector)
     mapf::crypto::secure_clear(secret);
     EXPECT_TRUE(secret.empty());
     EXPECT_TRUE(data.empty());
+    EXPECT_EQ(data.capacity(), 0u);
 }
+
 TEST(EcKeyTest, CurveInfo)
 {
     mapf::crypto::EcCurveInfo info{};
@@ -187,6 +191,7 @@ TEST(EcKeyTest, FromPrivateHexRejectsBadInput)
     EXPECT_FALSE(EcKey::from_private_hex(EcCurve::P384, hex, out));        // wrong curve
     EXPECT_FALSE(static_cast<bool>(out));
 }
+
 TEST(EcKeyTest, PublicDerRoundTrip)
 {
     for (const auto curve : k_all_curves) {
@@ -257,6 +262,7 @@ TEST(EcKeyTest, PublicXyRoundTrip)
         EXPECT_FALSE(EcKey::from_public_xy(curve, off_curve.data(), off_curve.size(), out));
     }
 }
+
 TEST(EcKeyTest, PublicKeyHashAndCompare)
 {
     EcKey first;
@@ -304,12 +310,8 @@ TEST(EcKeyTest, EmptyAndReleasedKey)
     EXPECT_TRUE(adopted.has_private_key());
 }
 
-/**
- * @brief Generate a P-256 key pair for a test.
- *
- * @return The new key, or an empty key if generation failed; the test then
- * fails at its first use of the key.
- */
+namespace {
+
 EcKey make_key()
 {
     EcKey key;
@@ -330,6 +332,8 @@ std::string key_text(const EcKey &key)
     key.public_der(EcKey::PointFormat::Compressed, der);
     return base64_encode(der.data(), der.size());
 }
+
+// cppcheck-suppress syntaxError
 TEST(BootstrapUriTest, BuildAndParseRoundTrip)
 {
     const EcKey key = make_key();
@@ -459,3 +463,4 @@ TEST(BootstrapUriTest, SettersValidateInput)
 }
 
 } // namespace
+
