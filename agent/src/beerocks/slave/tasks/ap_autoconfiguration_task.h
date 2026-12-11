@@ -357,7 +357,13 @@ private:
     bool send_ap_bss_configuration_message(const std::string &radio_iface,
                                            const std::vector<sBssConfig> &infos);
 
-    bool send_bsta_mld_configuration_response_message();
+    /**
+     * @brief Send a BSTA_MLD_CONFIGURATION_RESPONSE_MESSAGE to the controller.
+     *
+     * @param mid Message ID of the BSTA_MLD_CONFIGURATION_REQUEST_MESSAGE being answered.
+     * @return true on success, false otherwise.
+     */
+    bool send_bsta_mld_configuration_response_message(uint16_t mid);
 
     bool send_bsta_configuration(const sMacAddr &radio_mac, const sBStaConfig &info);
 
