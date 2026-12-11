@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -214,6 +215,7 @@ TEST(DppEnrolleeChannelList, FullInventoryStaysWithinLimits)
 }
 namespace {
 using Clock = std::chrono::steady_clock;
+using std::chrono::milliseconds;
 using std::chrono::seconds;
 
 // BackhaulManager values: start guard 60 s + 6 s per URI channel, 15 s per chirp, 300 s cap.
@@ -528,7 +530,7 @@ TEST(DppEnrolleeChirpOrder, TwoBandCycleSwitchesBandThenPauses)
     sChirpIteration it;
     auto now = at(0);
     Bands chirped;
-    std::vector<seconds> gaps;
+    std::vector<milliseconds> gaps;
     for (int pass = 0; pass < 4; ++pass) {
         const auto pick = chirp_iteration_pick(it, ifaces, "", now, kPause);
         ASSERT_TRUE(pick.ready);
@@ -544,7 +546,7 @@ TEST(DppEnrolleeChirpOrder, TwoBandCycleSwitchesBandThenPauses)
     }
     EXPECT_EQ(chirped, (Bands{eFreqType::FREQ_5G, eFreqType::FREQ_24G, eFreqType::FREQ_5G,
                               eFreqType::FREQ_24G}));
-    EXPECT_EQ(gaps, (std::vector<seconds>{kBandSwitch, kPause, kBandSwitch}));
+    EXPECT_EQ(gaps, (std::vector<milliseconds>{kBandSwitch, kPause, kBandSwitch}));
 }
 
 TEST(DppEnrolleeChirpOrder, PassEndNames)
@@ -709,21 +711,46 @@ TEST(DppEnrolleeCceChannelList, DropsUnsafeAndForeignChannels)
               eListDecision::NO_LIST);
 }
 
+namespace {
+std::vector<sChirpCycleTarget> cycle_targets(const std::vector<std::string> &ifaces)
+{
+    std::vector<sChirpCycleTarget> targets;
+    for (const auto &iface : ifaces) {
+        sChirpCycleTarget target;
+        target.iface = iface;
+        targets.push_back(target);
+    }
+    return targets;
+}
+} // namespace
+
 TEST(DppEnrolleeChirpCycleMembers, TargetCycleKeepsOnlyTheTarget)
 {
     const std::vector<std::string> ifaces = {"wlan1", "wlan0", "wlan2"};
-    EXPECT_EQ(chirp_cycle_members(ifaces, "wlan0", false), (std::vector<size_t>{1}));
+    EXPECT_EQ(chirp_cycle_members(ifaces, cycle_targets({"wlan0"}), false), (Order{1}));
     // Fallback / schedule cycles, no target or a target that is not a candidate: all bands.
     const std::vector<size_t> all = {0, 1, 2};
-    EXPECT_EQ(chirp_cycle_members(ifaces, "wlan0", true), all);
-    EXPECT_EQ(chirp_cycle_members(ifaces, "", false), all);
-    EXPECT_EQ(chirp_cycle_members(ifaces, "wlan9", false), all);
+    EXPECT_EQ(chirp_cycle_members(ifaces, cycle_targets({"wlan0"}), true), all);
+    EXPECT_EQ(chirp_cycle_members(ifaces, {}, false), all);
+    EXPECT_EQ(chirp_cycle_members(ifaces, cycle_targets({"wlan9"}), false), all);
+}
+
+TEST(DppEnrolleeChirpCycleMembers, AllTargetsInRankOrder)
+{
+    const std::vector<std::string> ifaces = {"wlan1", "wlan0", "wlan2"};
+    // Ranked wlan2 then wlan0: the cycle chirps in rank order, not band order.
+    const auto ranked = cycle_targets({"wlan2", "wlan0"});
+    EXPECT_EQ(chirp_cycle_members(ifaces, ranked, false), (Order{2, 1}));
+    // A target that is not a candidate is skipped.
+    EXPECT_EQ(chirp_cycle_members(ifaces, cycle_targets({"wlan9", "wlan0"}), false), (Order{1}));
 }
 
 TEST(DppEnrolleeChirpCycleMembers, TargetCyclePausesBetweenEveryPass)
 {
     // CCE on wlB only: every pass ends the iteration, so the next one waits the pause.
-    const std::vector<std::string> members = {kAB[chirp_cycle_members(kAB, "wlB", false)[0]]};
+    const auto index = chirp_cycle_members(kAB, cycle_targets({"wlB"}), false);
+    ASSERT_EQ(index.size(), 1u);
+    const std::vector<std::string> members = {kAB[index[0]]};
     sChirpIteration it;
     chirp_iteration_pass_end(it, "wlB", at(0));
     EXPECT_TRUE(chirp_iteration_exhausted(it, members));
@@ -737,13 +764,257 @@ TEST(DppEnrolleeChirpCycleMembers, TargetCyclePausesBetweenEveryPass)
 
 TEST(DppEnrolleeChirpCycleMembers, FallbackCycleStillRotatesBands)
 {
-    ASSERT_EQ(chirp_cycle_members(kAB, "wlB", true).size(), 2u);
+    ASSERT_EQ(chirp_cycle_members(kAB, cycle_targets({"wlB"}), true).size(), 2u);
     sChirpIteration it;
     chirp_iteration_pass_end(it, "wlA", at(0));
     EXPECT_FALSE(chirp_iteration_exhausted(it, kAB));
     const auto pick = chirp_iteration_pick(it, kAB, "", at(2), kPause);
     ASSERT_TRUE(pick.ready);
     EXPECT_EQ(kAB[pick.index], "wlB");
+}
+
+TEST(DppEnrolleeChirpIterationMembers, PrimaryFirstByCyclePasses)
+{
+    // Ranked wlB then wlA, 4 passes each: wlB for passes 0-3, then wlA.
+    const std::vector<std::string> cycle = {"wlB", "wlA"};
+    const auto targets                   = cycle_targets({"wlB", "wlA"});
+    for (int passes = 0; passes < 4; ++passes) {
+        EXPECT_EQ(chirp_iteration_members(cycle, targets, false, passes, 4, {}), (Order{0}));
+    }
+    for (int passes = 4; passes < 8; ++passes) {
+        EXPECT_EQ(chirp_iteration_members(cycle, targets, false, passes, 4, {}), (Order{1}));
+    }
+    // Past the budget (answered restart, bad count): stays on the last target.
+    EXPECT_EQ(chirp_iteration_members(cycle, targets, false, 9, 4, {}), (Order{1}));
+    EXPECT_EQ(chirp_iteration_members(cycle, targets, false, -1, 4, {}), (Order{0}));
+}
+
+TEST(DppEnrolleeChirpIterationMembers, FallbackOrNoTargetKeepsEveryMember)
+{
+    const auto targets = cycle_targets({"wlB"});
+    EXPECT_EQ(chirp_iteration_members(kAB, targets, true, 0, 4, {}), (Order{0, 1}));
+    // Members that are not targets: a target cycle without a target candidate.
+    EXPECT_EQ(chirp_iteration_members(kAB, {}, false, 0, 4, {}), (Order{0, 1}));
+    EXPECT_EQ(chirp_iteration_members(kAB, targets, false, 5, 0, {}), (Order{0, 1}));
+    EXPECT_EQ(chirp_iteration_members({}, targets, false, 0, 4, {}), (Order{}));
+}
+
+TEST(DppEnrolleeChirpIterationMembers, SkippedTargetGivesWayToTheNext)
+{
+    const std::vector<std::string> cycle = {"wlB", "wlA"};
+    const auto targets                   = cycle_targets({"wlB", "wlA"});
+    // wlB refused its starts: wlA chirps in this iteration.
+    EXPECT_EQ(chirp_iteration_members(cycle, targets, false, 0, 4, {"wlB"}), (Order{1}));
+    // Nothing ranked after it is open: retry the current target.
+    EXPECT_EQ(chirp_iteration_members(cycle, targets, false, 0, 4, {"wlB", "wlA"}), (Order{0}));
+    EXPECT_EQ(chirp_iteration_members(cycle, targets, false, 4, 4, {"wlA"}), (Order{1}));
+}
+
+TEST(DppEnrolleeChirpIterationMembers, PrimaryFirstCycleSchedule)
+{
+    // Ranked wlB then wlA, 4 passes each, 11 s passes: wlB four times, then wlA four
+    // times. Same steps as the BackhaulManager: pick, pass, pass end, then the gap of
+    // chirp_gap_after_pass(). Every pass ends its iteration, so every gap is the EC 6.2.3
+    // pause, also on the switch from wlB to wlA: the primary channel is chirped again 30 s
+    // after the pass end. Pass count (8) and pause (30 s) are unchanged.
+    const std::vector<std::string> cycle = {"wlB", "wlA"};
+    const auto targets                   = cycle_targets({"wlB", "wlA"});
+    const int budget                     = chirp_cycle_passes(cycle, targets, 4);
+    ASSERT_EQ(budget, 8);
+    const seconds pass_time(11);
+    sChirpIteration it;
+    std::vector<std::string> order;
+    std::vector<Clock::time_point> starts;
+    std::vector<milliseconds> gaps;
+    auto now = at(0);
+    for (int passes = 0; passes < budget; ++passes) {
+        const auto active = chirp_iteration_members(cycle, targets, false, passes, 4, it.skipped);
+        ASSERT_EQ(active.size(), 1u);
+        const std::vector<std::string> ifaces = {cycle[active[0]]};
+        const auto pick                       = chirp_iteration_pick(it, ifaces, "", now, kPause);
+        ASSERT_TRUE(pick.ready) << "pass " << passes;
+        order.push_back(ifaces[pick.index]);
+        starts.push_back(now);
+        now += pass_time;
+        chirp_iteration_pass_end(it, ifaces[pick.index], now);
+        const bool exhausted = chirp_iteration_exhausted(it, ifaces);
+        EXPECT_TRUE(exhausted);
+        if (passes + 1 < budget) { // the cycle end follows the last pass
+            gaps.push_back(
+                chirp_gap_after_pass(eChirpPassEnd::COMPLETED, exhausted, kBandSwitch, kPause));
+            now += gaps.back();
+        }
+    }
+    EXPECT_EQ(order,
+              (std::vector<std::string>{"wlB", "wlB", "wlB", "wlB", "wlA", "wlA", "wlA", "wlA"}));
+    EXPECT_EQ(gaps, std::vector<milliseconds>(static_cast<size_t>(budget - 1), kPause));
+    for (size_t k = 0; k < starts.size(); ++k) {
+        EXPECT_EQ(starts[k], at(static_cast<int>(k) * 41)) << "pass " << k;
+    }
+}
+
+TEST(DppEnrolleeChirpIterationMembers, RefusedPrimaryDoesNotStallTheCycle)
+{
+    // The primary bSTA refuses its starts and is skipped: the next target chirps instead.
+    const std::vector<std::string> cycle = {"wlB", "wlA"};
+    const auto targets                   = cycle_targets({"wlB", "wlA"});
+    sChirpIteration it;
+    chirp_iteration_skip(it, "wlB");
+    const auto active = chirp_iteration_members(cycle, targets, false, 0, 4, it.skipped);
+    ASSERT_EQ(active, (Order{1}));
+    const std::vector<std::string> ifaces = {cycle[active[0]]};
+    const auto pick                       = chirp_iteration_pick(it, ifaces, "", at(0), kPause);
+    ASSERT_TRUE(pick.ready);
+    EXPECT_EQ(ifaces[pick.index], "wlA");
+}
+
+TEST(DppEnrolleeChirpScanLead, FirstChirpDelayLessMarginOnlyFalls)
+{
+    const milliseconds margin(1500);
+    const seconds max_lead(10);
+    ChirpScanLeads leads;
+    // Dec-03 lab run: first chirp 7.78 s after the pass START.
+    EXPECT_EQ(chirp_scan_lead_update(leads, "wlan1", milliseconds(7780), margin, max_lead),
+              milliseconds(6280));
+    // A longer scan does not raise the lead, a shorter one lowers it.
+    EXPECT_EQ(chirp_scan_lead_update(leads, "wlan1", milliseconds(8500), margin, max_lead),
+              milliseconds(6280));
+    EXPECT_EQ(chirp_scan_lead_update(leads, "wlan1", milliseconds(5000), margin, max_lead),
+              milliseconds(3500));
+    EXPECT_EQ(leads.at("wlan1"), milliseconds(3500));
+    // Clamped to [0, max_lead]; each bSTA keeps its own lead.
+    EXPECT_EQ(chirp_scan_lead_update(leads, "wlan0", milliseconds(30000), margin, max_lead),
+              milliseconds(10000));
+    EXPECT_EQ(chirp_scan_lead_update(leads, "wlan2", milliseconds(400), margin, max_lead),
+              milliseconds(0));
+    EXPECT_EQ(chirp_scan_lead_update(leads, "wlan2", milliseconds(9000), margin, max_lead),
+              milliseconds(0));
+}
+
+TEST(DppEnrolleeChirpScanLead, EffectivePauseUsesTheSmallestLead)
+{
+    const ChirpScanLeads leads = {{"wlA", milliseconds(6780)}, {"wlB", milliseconds(9000)}};
+    EXPECT_EQ(chirp_effective_pause(leads, {"wlB"}, kPause), milliseconds(21000));
+    EXPECT_EQ(chirp_effective_pause(leads, kAB, kPause), milliseconds(23220));
+    // A bSTA without a sample, or no bSTA, keeps the full pause.
+    EXPECT_EQ(chirp_effective_pause(leads, {"wlA", "wlC"}, kPause), milliseconds(30000));
+    EXPECT_EQ(chirp_effective_pause(leads, {}, kPause), milliseconds(30000));
+    EXPECT_EQ(chirp_effective_pause({}, kAB, kPause), milliseconds(30000));
+    // Never below 0.
+    EXPECT_EQ(chirp_effective_pause({{"wlA", milliseconds(45000)}}, {"wlA"}, kPause),
+              milliseconds(0));
+}
+
+TEST(DppEnrolleeChirpScanLead, EarlyStartStillKeepsThePauseBeforeTheFirstChirp)
+{
+    // One target bSTA, a 7.78 s scan before the first chirp of every pass, 11 s of chirps.
+    // Same steps as the BackhaulManager: pick with the effective pause, the first chirp sets
+    // the lead, pass end, then the gap of chirp_gap_after_pass() with the effective pause.
+    const std::vector<std::string> ifaces = {"wlB"};
+    const milliseconds scan(7780);
+    ChirpScanLeads leads;
+    sChirpIteration it;
+    Clock::time_point start = at(0);
+    Clock::time_point last_end{};
+    std::vector<milliseconds> starts; // pass end -> START of the next pass
+    std::vector<milliseconds> pauses; // pass end -> first chirp of the next pass
+    for (int pass = 0; pass < 4; ++pass) {
+        const auto pause = chirp_effective_pause(leads, ifaces, kPause);
+        ASSERT_TRUE(chirp_iteration_pick(it, ifaces, "", start, pause).ready) << "pass " << pass;
+        const auto first_chirp = start + scan;
+        if (pass > 0) {
+            starts.push_back(std::chrono::duration_cast<milliseconds>(start - last_end));
+            pauses.push_back(std::chrono::duration_cast<milliseconds>(first_chirp - last_end));
+        }
+        chirp_scan_lead_update(leads, "wlB", scan, milliseconds(1500), seconds(10));
+        last_end = first_chirp + seconds(11);
+        chirp_iteration_pass_end(it, "wlB", last_end);
+        start = last_end + chirp_gap_after_pass(eChirpPassEnd::COMPLETED,
+                                                chirp_iteration_exhausted(it, ifaces), kBandSwitch,
+                                                chirp_effective_pause(leads, ifaces, kPause));
+    }
+    // START 23.72 s after the pass end instead of 30 s; the first chirp still after 31.5 s.
+    EXPECT_EQ(starts, std::vector<milliseconds>(3, milliseconds(23720)));
+    EXPECT_EQ(pauses, std::vector<milliseconds>(3, milliseconds(31500)));
+    for (const auto &p : pauses) {
+        EXPECT_GE(p, kPause);
+    }
+}
+
+namespace {
+// One bSTA, the given START -> first chirp time per pass, 4 s from the first chirp to the
+// pass end. Returns, for every pass after the first, pass end -> first chirp of the next.
+std::vector<milliseconds> chirp_pauses_with_lead(const std::vector<milliseconds> &scans,
+                                                 milliseconds margin)
+{
+    const std::vector<std::string> ifaces = {"wlB"};
+    ChirpScanLeads leads;
+    sChirpIteration it;
+    Clock::time_point start = at(0);
+    Clock::time_point last_end{};
+    std::vector<milliseconds> pauses;
+    for (size_t pass = 0; pass < scans.size(); ++pass) {
+        const auto pause = chirp_effective_pause(leads, ifaces, kPause);
+        EXPECT_TRUE(chirp_iteration_pick(it, ifaces, "", start, pause).ready) << "pass " << pass;
+        const auto first_chirp = start + scans[pass];
+        if (pass > 0) {
+            pauses.push_back(std::chrono::duration_cast<milliseconds>(first_chirp - last_end));
+        }
+        chirp_scan_lead_update(leads, "wlB", scans[pass], margin, seconds(10));
+        last_end = first_chirp + seconds(4);
+        chirp_iteration_pass_end(it, "wlB", last_end);
+        start = last_end + chirp_gap_after_pass(eChirpPassEnd::COMPLETED,
+                                                chirp_iteration_exhausted(it, ifaces), kBandSwitch,
+                                                chirp_effective_pause(leads, ifaces, kPause));
+    }
+    return pauses;
+}
+} // namespace
+
+TEST(DppEnrolleeChirpScanLead, SlowerFirstScanStaysOutsideThePause)
+{
+    // Dec-03 wlan2: first chirp 5.59 s after START on the first pass, 4.55 s later on. With a
+    // 1 s margin the next first chirp comes 37 ms inside the pause; the Agent margin (1.5 s)
+    // covers that 1.04 s spread.
+    const std::vector<milliseconds> scans = {milliseconds(5590), milliseconds(4553),
+                                             milliseconds(4555)};
+    EXPECT_EQ(chirp_pauses_with_lead(scans, milliseconds(1000)).front(), milliseconds(29963));
+    EXPECT_EQ(chirp_pauses_with_lead(scans, milliseconds(1500)),
+              (std::vector<milliseconds>{milliseconds(30463), milliseconds(31502)}));
+}
+
+TEST(DppEnrolleeChirpScanLead, BandSwitchGapIsUnchanged)
+{
+    const ChirpScanLeads leads = {{"wlA", milliseconds(6780)}, {"wlB", milliseconds(6780)}};
+    const auto pause           = chirp_effective_pause(leads, kAB, kPause);
+    EXPECT_EQ(chirp_gap_after_pass(eChirpPassEnd::COMPLETED, false, kBandSwitch, pause),
+              milliseconds(kBandSwitch));
+    EXPECT_EQ(chirp_gap_after_pass(eChirpPassEnd::COMPLETED, true, kBandSwitch, pause),
+              milliseconds(23220));
+    EXPECT_EQ(chirp_gap_after_pass(eChirpPassEnd::FAILED, false, kBandSwitch, pause),
+              milliseconds(23220));
+}
+
+TEST(DppEnrolleeChirpCyclePasses, PassesPerTargetMember)
+{
+    // Fallback (no target): one budget for the band sweep, as before.
+    EXPECT_EQ(chirp_cycle_passes(kAB, {}, 4), 4);
+    EXPECT_EQ(chirp_cycle_passes({"wlB"}, cycle_targets({"wlB"}), 4), 4);
+    EXPECT_EQ(chirp_cycle_passes(kAB, cycle_targets({"wlB", "wlA"}), 4), 8);
+    // A target that is not a member adds no passes.
+    EXPECT_EQ(chirp_cycle_passes({"wlB"}, cycle_targets({"wlB", "wlA"}), 4), 4);
+}
+
+TEST(DppEnrolleeChirpCycleTarget, FindsTheTargetFreqs)
+{
+    auto targets     = cycle_targets({"wlA", "wlB"});
+    targets[1].freqs = {5180, 5745};
+
+    const auto *target = chirp_cycle_target(targets, "wlB");
+    ASSERT_TRUE(target != nullptr);
+    EXPECT_EQ(target->freqs, (std::vector<uint32_t>{5180, 5745}));
+    EXPECT_TRUE(chirp_cycle_target(targets, "wlC") == nullptr);
+    EXPECT_TRUE(chirp_cycle_target({}, "wlA") == nullptr);
 }
 
 TEST(DppEnrolleeChirpAnsweredRestart, AnsweredLastPassKeepsItsBand)
