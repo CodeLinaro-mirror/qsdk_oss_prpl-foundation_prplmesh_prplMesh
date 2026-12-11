@@ -12,8 +12,6 @@
 #include <easylogging++.h>
 #include <tlvf/tlvftypes.h>
 
-#include <openssl/crypto.h>
-
 #include <algorithm>
 #include <utility>
 
@@ -313,10 +311,8 @@ uint32_t DppEnrolleeChirpCampaign::dpp_cycle_bootstrap_id(const sDppChirpCandida
         }
         bwl::sta_dpp::sBootstrapResult result;
         const bool registered = m_host.bootstrap_gen(iface, key.value, scoped.chan_list, result);
-        if (!key.value.empty())
-            OPENSSL_cleanse(&key.value[0], key.value.size());
-        key.value.clear();
-        if (!registered || !result.ok || !uri_matches_key(result.uri, m_key_store)) {
+        mapf::crypto::secure_clear(key.value);
+        if (!registered || !result.ok || !m_key_store.matches(result.uri)) {
             return false;
         }
         id  = result.id;
