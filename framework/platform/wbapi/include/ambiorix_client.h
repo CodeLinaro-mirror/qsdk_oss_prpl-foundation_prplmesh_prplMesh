@@ -146,13 +146,15 @@ public:
                       int &instance_id);
 
     /**
-     * @brief remove instance.
+     * @brief remove one or more instances.
      *
-     * @param[in] object_path: relative path to object.
-     * @param[in] instance_id: the instance id.
-     * @return True on success and false otherwise.
+     * @param[in] path: full path of one instance, for example
+     * "Device.WiFi.EndPoint.2.Profile.24.", or a search path with a wildcard or a
+     * filter, for example "Device.WiFi.EndPoint.2.Profile.*.". A search path
+     * deletes every instance it matches.
+     * @return True on success, false on failure, also when the path matches no instance.
     */
-    bool remove_instance(const std::string &object_path, int instance_id);
+    bool remove_instances(const std::string &path);
 
     /**
      * @brief invokes a data model function.

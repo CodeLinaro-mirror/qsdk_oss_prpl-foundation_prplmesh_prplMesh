@@ -110,10 +110,10 @@ bool AmbiorixClient::add_instance(const std::string &object_path, AmbiorixVarian
     return (m_connection && m_connection->add_instance(object_path, object_data, instance_id));
 }
 
-bool AmbiorixClient::remove_instance(const std::string &object_path, int instance_id)
+bool AmbiorixClient::remove_instances(const std::string &path)
 {
     AmxGuard guard;
-    return (m_connection && m_connection->remove_instance(object_path, instance_id));
+    return (m_connection && m_connection->remove_instances(path));
 }
 
 bool AmbiorixClient::call(const std::string &object_path, const char *method, AmbiorixVariant &args,

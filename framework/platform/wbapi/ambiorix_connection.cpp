@@ -196,15 +196,15 @@ bool AmbiorixConnection::add_instance(const std::string &object_path, AmbiorixVa
     return success;
 }
 
-bool AmbiorixConnection::remove_instance(const std::string &object_path, int instance_id)
+bool AmbiorixConnection::remove_instances(const std::string &path)
 {
     AmxGuard guard;
     const std::lock_guard<std::recursive_mutex> lock(m_mutex);
     AmbiorixVariant result;
-    int ret = amxb_del(m_bus_ctx, object_path.c_str(), instance_id, NULL, get_amxc_var_ptr(result),
-                       AMX_CL_DEF_TIMEOUT);
-    LOG_IF(ret != AMXB_STATUS_OK, ERROR)
-        << "remove instance [" << object_path << "." << std::to_string(instance_id) << "] failed";
+    // An instance path or a search path takes index 0 and no name.
+    int ret =
+        amxb_del(m_bus_ctx, path.c_str(), 0, NULL, get_amxc_var_ptr(result), AMX_CL_DEF_TIMEOUT);
+    LOG_IF(ret != AMXB_STATUS_OK, ERROR) << "amxb_del [" << path << "] failed, ret=" << ret;
     return (ret == AMXB_STATUS_OK);
 }
 

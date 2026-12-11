@@ -139,13 +139,20 @@ public:
                       int &instance_id);
 
     /**
-     * @brief Remove instance.
+     * @brief Remove one or more instances.
      *
-     * @param[in] object_path: relative path to object.
-     * @param[in] instance_id: the instance id to be deleted.
-     * @return True on success and false otherwise.
+     * The instances are addressed by the path only: no separate index or name
+     * is sent, because a USP backend may drop them and target the table instead.
+     *
+     * @param[in] path: either the full path of one instance, for example
+     * "Device.WiFi.EndPoint.2.Profile.24.", or a search path with a wildcard
+     * or a filter, for example "Device.WiFi.EndPoint.2.Profile.*." or
+     * "Device.WiFi.EndPoint.2.Profile.[Alias=='wps'].". A search path deletes
+     * every instance it matches.
+     * @return True on success, false on failure, also when the path matches
+     * no instance.
      */
-    bool remove_instance(const std::string &object_path, int instance_id);
+    bool remove_instances(const std::string &path);
 
     /**
      * @brief Invoke a data model function.

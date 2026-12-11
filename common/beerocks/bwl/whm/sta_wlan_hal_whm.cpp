@@ -775,14 +775,9 @@ int sta_wlan_hal_whm::find_profile_by_alias(const std::string &alias)
 
 bool sta_wlan_hal_whm::remove_profile(int profile_id)
 {
-    // Path example: WiFi.EndPoint.[IntfName == 'wlan0'].Profile+
-    std::string profiles_path = m_ep_path + "Profile.";
-
-    bool ret = m_ambiorix_cl.remove_instance(profiles_path, profile_id);
-    if (!ret) {
-        LOG(ERROR) << "Failed to remove profile instance with id:" << profile_id;
-    }
-    return ret;
+    // Path example: Device.WiFi.EndPoint.1.Profile.2.
+    return m_ambiorix_cl.remove_instances(m_ep_path + "Profile." + std::to_string(profile_id) +
+                                          ".");
 }
 
 bool sta_wlan_hal_whm::clear_persistent_profiles()
@@ -797,15 +792,14 @@ bool sta_wlan_hal_whm::clear_persistent_profiles()
 
     bool success = true;
     for (const auto &profile_path : profile_paths) {
-        const auto profile_id = wbapi_utils::get_object_id(profile_path);
-        if (profile_id <= 0) {
-            LOG(ERROR) << "Failed to get profile id from " << profile_path;
+        if (wbapi_utils::get_object_id(profile_path) <= 0) {
+            LOG(ERROR) << "Not a profile instance path: " << profile_path;
             success = false;
             continue;
         }
 
         LOG(DEBUG) << "Removing persistent profile " << profile_path;
-        success = remove_profile(profile_id) && success;
+        success = m_ambiorix_cl.remove_instances(profile_path) && success;
     }
 
     return success;
