@@ -83,6 +83,7 @@ if (BUILD_TESTS)
         ${MODULE_PATH}/tasks/dpp_relay_frames.cpp
         tasks/unit_tests/dpp_agent_task_test.cpp
         ${MODULE_PATH}/tasks/dpp_agent_task.cpp
+        tasks/unit_tests/dpp_cce_forward_test.cpp
         ${MODULE_PATH}/gate/1905_beacon_query_to_vs.cpp
         ${MODULE_PATH}/gate/vs_beacon_response_to_1905.cpp
     )

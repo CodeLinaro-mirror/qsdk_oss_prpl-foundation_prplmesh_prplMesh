@@ -156,19 +156,27 @@ bool slave_wlan_hal_whm::refresh_dpp_relay()
 
 void slave_wlan_hal_whm::on_dpp_ambiorix_event(AmbiorixVariant &event_data)
 {
-    // DppFrameReceived carries only {frame, tcpType}. The client connection state comes from
-    // polling DPPRelay.ClientConnected in refresh_dpp_relay().
+    // DppFrameReceived carries only {frame, tcpType}. A received frame proves the relay client is
+    // connected. Disconnects come from polling DPPRelay.ClientConnected in refresh_dpp_relay()
+    // or from a failed SendDppFrame.
     std::string frame_hex;
     uint8_t tcp_type = 0;
     if (!event_data.read_child(frame_hex, "frame") || !event_data.read_child(tcp_type, "tcpType")) {
         return;
     }
 
-    // hex_to_bytes() silently truncates an odd trailing nibble; never relay a corrupt frame.
-    if (frame_hex.empty() || frame_hex.size() % 2 != 0) {
-        LOG(WARNING) << "DPP: dropping DppFrameReceived with bad frame hex length "
-                     << frame_hex.size() << " (tcpType=" << int(tcp_type) << ")";
+    // hex_to_bytes() silently truncates an odd trailing nibble and decodes a non-hex digit as 0;
+    // never relay a corrupt frame.
+    if (frame_hex.empty() || frame_hex.size() % 2 != 0 ||
+        !string_utils::has_only_hex_digits(frame_hex)) {
+        LOG(WARNING) << "DPP: dropping DppFrameReceived with bad frame hex (length "
+                     << frame_hex.size() << ", tcpType=" << int(tcp_type) << ")";
         return;
+    }
+    // Report Connected before the frame, so the Agent flushes its queued downlink frames without
+    // waiting up to 2 s for the next poll.
+    if (!m_dpp_client_connected.exchange(true)) {
+        event_queue_push(Event::Dpp_Client_Connected);
     }
     auto frame = string_utils::hex_to_bytes<std::vector<uint8_t>>(frame_hex);
     event_queue_push(Event::Dpp_Frame_Received,
@@ -200,18 +208,26 @@ void slave_wlan_hal_whm::on_ap_wpa_ctrl_event(AmbiorixVariant &event_data)
         return;
     }
 
+    // mac_from_string() also takes bare hex, a misplaced ':' or a sign, and decodes
+    // "-0:00:00:00:00:01" as ff:ff:ff:ff:ff:ff. Require the xx:xx:xx:xx:xx:xx form, and a
+    // unicast address: an Enrollee chirps from its own MAC.
     sDppChirpEvent chirp{};
-    chirp.enrollee_mac = tlvf::mac_from_string(src_it->second);
+    if (beerocks::net::network_utils::is_valid_mac(src_it->second)) {
+        chirp.enrollee_mac = tlvf::mac_from_string(src_it->second);
+    }
     if (std::memcmp(chirp.enrollee_mac.oct, beerocks::net::network_utils::ZERO_MAC.oct,
-                    sizeof(chirp.enrollee_mac.oct)) == 0) {
+                    sizeof(chirp.enrollee_mac.oct)) == 0 ||
+        (chirp.enrollee_mac.oct[0] & 0x01) != 0) {
         LOG(WARNING) << "DPP-CHIRP-RX has no usable src: " << src_it->second;
         return;
     }
 
-    // Check the hex length: hex_to_bytes() maps 63 digits to 32 bytes too.
-    if (hash_it->second.size() != 2 * sizeof(chirp.hash)) {
-        LOG(WARNING) << "DPP-CHIRP-RX hash hex length " << hash_it->second.size() << " from "
-                     << hash_it->second;
+    // Check the hex: hex_to_bytes() maps 63 digits to 32 bytes too, and decodes a non-hex digit
+    // as 0, which would forward a wrong hash.
+    if (hash_it->second.size() != 2 * sizeof(chirp.hash) ||
+        !string_utils::has_only_hex_digits(hash_it->second)) {
+        LOG(WARNING) << "DPP-CHIRP-RX bad hash hex (length " << hash_it->second.size()
+                     << "): " << hash_it->second;
         return;
     }
     auto hash_bytes = string_utils::hex_to_bytes<std::vector<uint8_t>>(hash_it->second);
@@ -243,7 +259,8 @@ void slave_wlan_hal_whm::on_ap_dpp_rx_event(AmbiorixVariant &event_data,
 
 bool slave_wlan_hal_whm::dpp_send_frame(uint8_t tcp_type, const uint8_t *frame, size_t frame_len)
 {
-    // Connection state is polled by the Agent every 2s; recovery is never done in here.
+    // Connection state comes from the Agent's 2 s poll and from received frames; recovery is never
+    // done in here.
     if (m_dpp_path.empty() || !m_dpp_client_connected) {
         return false;
     }
