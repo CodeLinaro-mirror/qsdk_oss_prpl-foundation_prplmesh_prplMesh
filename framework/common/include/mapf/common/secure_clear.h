@@ -53,14 +53,21 @@ template <class Alloc> void secure_clear(std::vector<uint8_t, Alloc> &secret)
  */
 template <class T> class SecureClearGuard {
 public:
+    /**
+     * @brief Guard a secret.
+     *
+     * @param[in] secret Secret to wipe on destruction. Must outlive the guard.
+     */
     explicit SecureClearGuard(T &secret) : m_secret(secret) {}
+
+    /** @brief Wipe the guarded secret with secure_clear(). */
     ~SecureClearGuard() { secure_clear(m_secret); }
 
     SecureClearGuard(const SecureClearGuard &) = delete;
     SecureClearGuard &operator=(const SecureClearGuard &) = delete;
 
 private:
-    T &m_secret;
+    T &m_secret; ///< Guarded secret
 };
 
 } // namespace crypto

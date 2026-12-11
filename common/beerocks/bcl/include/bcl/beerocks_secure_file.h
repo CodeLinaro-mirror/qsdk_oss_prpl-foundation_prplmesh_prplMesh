@@ -38,9 +38,10 @@ void secure_wipe(std::string &secret);
  */
 class SecureFile {
 public:
-    /** Default size limit for read(). */
+    /** @brief Default size limit for read(). */
     static constexpr size_t k_default_max_size = 64 * 1024;
 
+    /** @brief Result of read(). */
     enum class eReadResult : uint8_t {
         OK,        ///< content holds the whole file
         NOT_FOUND, ///< the file does not exist
@@ -49,12 +50,18 @@ public:
     };
 
     /**
+     * @brief Create a handle for a file. Nothing is opened or created yet.
+     *
      * @param[in] path File path.
      * @param[in] max_size Largest file that read() accepts.
      */
     explicit SecureFile(std::string path, size_t max_size = k_default_max_size);
 
-    /** @return The file path. */
+    /**
+     * @brief Get the file path.
+     *
+     * @return The file path.
+     */
     const std::string &path() const { return m_path; }
 
     /**
@@ -90,11 +97,16 @@ public:
     bool remove(std::string &error) const;
 
 private:
-    std::string m_path;
-    size_t m_max_size;
+    std::string m_path; ///< File path
+    size_t m_max_size;  ///< Largest file that read() accepts, in bytes
 };
 
-/** @return Name of the read result, for logs. */
+/**
+ * @brief Get the name of a read result, for logs.
+ *
+ * @param[in] result Read result.
+ * @return Name of the read result, or "UNKNOWN" for an unknown value.
+ */
 const char *to_string(SecureFile::eReadResult result);
 
 } // namespace beerocks

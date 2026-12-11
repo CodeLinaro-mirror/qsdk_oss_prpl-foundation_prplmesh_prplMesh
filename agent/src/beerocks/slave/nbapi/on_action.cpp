@@ -33,6 +33,11 @@ void set_dpp_onboarding_callback(DppOnboardingCb cb) { g_dpp_onboarding_cb = std
  *
  * Example:
  *   ubus-cli "X_PRPLWARE-COM_Agent.Configuration.EnableDPPOnboarding=0"
+ *
+ * @param[in] sig_name Event name (unused).
+ * @param[in] data Event data; holds the new value in
+ * "parameters.EnableDPPOnboarding.to".
+ * @param[in] priv Private data of the subscription (unused).
  */
 static void event_dpp_onboarding_changed(const char *const sig_name, const amxc_var_t *const data,
                                          void *const priv)

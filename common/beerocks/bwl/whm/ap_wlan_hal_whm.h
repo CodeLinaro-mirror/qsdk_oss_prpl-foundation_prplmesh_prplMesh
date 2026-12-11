@@ -309,6 +309,8 @@ private:
     /**
      * @brief Whether the fronthaul DPP relay, and with it the CCE, is armed:
      * EnableDPPOnboarding and the latest DPP CCE Indication.
+     *
+     * @return true when both are set, false otherwise.
      */
     bool dpp_relay_enabled() const;
 
@@ -322,7 +324,7 @@ private:
      */
     bool apply_dpp_relay_state();
 
-    // Latest DPP CCE Indication. true until the Controller sends a DISABLE.
+    /// Latest DPP CCE Indication. true until the Controller sends a DISABLE.
     bool m_advertise_cce = true;
 };
 

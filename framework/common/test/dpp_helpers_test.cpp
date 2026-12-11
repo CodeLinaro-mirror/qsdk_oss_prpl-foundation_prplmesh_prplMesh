@@ -32,8 +32,20 @@ using mapf::encoding::base64url_encode;
 
 namespace {
 
+/**
+ * @brief Convert a string to its bytes.
+ *
+ * @param[in] str String to convert.
+ * @return The characters of str as bytes, without a terminating NUL.
+ */
 std::vector<uint8_t> bytes(const std::string &str) { return {str.begin(), str.end()}; }
 
+/**
+ * @brief Convert bytes to a string.
+ *
+ * @param[in] data Bytes to convert.
+ * @return A string with the bytes of data as its characters.
+ */
 std::string text(const std::vector<uint8_t> &data) { return {data.begin(), data.end()}; }
 
 const EcCurve k_all_curves[] = {EcCurve::P256, EcCurve::P384, EcCurve::P521};
@@ -292,6 +304,12 @@ TEST(EcKeyTest, EmptyAndReleasedKey)
     EXPECT_TRUE(adopted.has_private_key());
 }
 
+/**
+ * @brief Generate a P-256 key pair for a test.
+ *
+ * @return The new key, or an empty key if generation failed; the test then
+ * fails at its first use of the key.
+ */
 EcKey make_key()
 {
     EcKey key;
@@ -299,6 +317,13 @@ EcKey make_key()
     return key;
 }
 
+/**
+ * @brief Encode the public key as it appears in the K: field of a DPP URI.
+ *
+ * @param[in] key Key to encode.
+ * @return Base64 of the DER public key with a compressed point, or "" if
+ * the key cannot be exported.
+ */
 std::string key_text(const EcKey &key)
 {
     std::vector<uint8_t> der;

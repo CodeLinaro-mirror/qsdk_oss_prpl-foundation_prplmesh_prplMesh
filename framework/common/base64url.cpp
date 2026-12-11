@@ -18,6 +18,15 @@ constexpr char k_std_alphabet[] =
 constexpr char k_url_alphabet[] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
+/**
+ * @brief Encode bytes with a base64 alphabet.
+ *
+ * @param[in] data Bytes to encode. May be null when len is 0.
+ * @param[in] len Number of bytes.
+ * @param[in] alphabet 64-character alphabet to use.
+ * @param[in] pad true to append '=' padding to a multiple of 4 characters.
+ * @return The encoded text. Empty when there is no data.
+ */
 std::string encode(const uint8_t *data, size_t len, const char *alphabet, bool pad)
 {
     std::string out;
@@ -56,6 +65,9 @@ std::string encode(const uint8_t *data, size_t len, const char *alphabet, bool p
 /**
  * @brief Map a base64 character to its 6-bit value.
  *
+ * @param[in] ch Character to map.
+ * @param[in] accept_std true to accept '+' and '/' (standard alphabet).
+ * @param[in] accept_url true to accept '-' and '_' (URL-safe alphabet).
  * @return The value, or -1 when the character is not in an accepted alphabet.
  */
 int sextet(char ch, bool accept_std, bool accept_url)
@@ -77,11 +89,20 @@ int sextet(char ch, bool accept_std, bool accept_url)
     }
     return -1;
 }
+
 /**
  * @brief Decode the first data_len characters of text.
  *
  * Rejects characters outside the accepted alphabets, a length of 1 modulo 4
  * and non-zero bits left over after the last full byte.
+ *
+ * @param[in] text Text to decode. Only the first data_len characters are read
+ * and they must not contain padding.
+ * @param[in] data_len Number of characters of text to decode.
+ * @param[in] accept_std true to accept '+' and '/' (standard alphabet).
+ * @param[in] accept_url true to accept '-' and '_' (URL-safe alphabet).
+ * @param[out] out Decoded bytes. Empty on failure.
+ * @return true on success, false otherwise.
  */
 bool decode(const std::string &text, size_t data_len, bool accept_std, bool accept_url,
             std::vector<uint8_t> &out)

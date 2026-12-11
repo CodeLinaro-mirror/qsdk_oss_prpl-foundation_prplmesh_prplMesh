@@ -774,9 +774,19 @@ bool sta_wlan_hal_whm::get_mld_link_local_mac(std::string &out_mac_str)
 
 namespace {
 
-// Endpoint DPP access over Ambiorix. Never logs the key; never writes DPP Enable or Role.
+/**
+ * @brief Endpoint DPP access over Ambiorix.
+ *
+ * Never logs the key; never writes DPP Enable or Role.
+ */
 class WhmEndpointDppBus : public sta_dpp::EndpointDppBus {
 public:
+    /**
+     * @brief Construct the bus on one EndPoint.
+     *
+     * @param[in] cl Ambiorix client used for every access.
+     * @param[in] ep_path EndPoint object path, ending with ".".
+     */
     WhmEndpointDppBus(AmbiorixClient &cl, const std::string &ep_path)
         : m_cl(cl), m_ep_path(ep_path), m_dpp_path(ep_path + "DPP.")
     {
@@ -833,7 +843,16 @@ public:
         return true;
     }
 
-    // Object path of the one GeneratedURI row that holds the bootstrap ID (for Chirp()).
+    /**
+     * @brief Find the object path of the one GeneratedURI row that holds a bootstrap ID.
+     *
+     * Used to call Chirp() on that row.
+     *
+     * @param[in] id Bootstrap ID to look for.
+     * @param[out] path Row object path, empty on failure.
+     * @param[out] reason Why no path was found, empty on success.
+     * @return True when exactly one readable row holds the ID.
+     */
     bool find_generated_uri_path(uint32_t id, std::string &path, const char *&reason)
     {
         path.clear();
@@ -865,14 +884,24 @@ public:
     }
 
 private:
-    AmbiorixClient &m_cl;
-    std::string m_ep_path;
-    std::string m_dpp_path;
+    AmbiorixClient &m_cl;   ///< Ambiorix client used for every access.
+    std::string m_ep_path;  ///< EndPoint object path.
+    std::string m_dpp_path; ///< EndPoint DPP object path.
 };
 
-// EndPoint Profile table over Ambiorix. pWHM has no ProfileNumberOfEntries: enumerate instances.
+/**
+ * @brief EndPoint Profile table over Ambiorix.
+ *
+ * pWHM has no ProfileNumberOfEntries: the instances are enumerated.
+ */
 class WhmProfileTableBus : public sta_dpp::ProfileTableBus {
 public:
+    /**
+     * @brief Construct the bus on the Profile table of one EndPoint.
+     *
+     * @param[in] cl Ambiorix client used for every access.
+     * @param[in] ep_path EndPoint object path, ending with ".".
+     */
     WhmProfileTableBus(AmbiorixClient &cl, const std::string &ep_path)
         : m_cl(cl), m_ep_path(ep_path)
     {
@@ -901,13 +930,19 @@ public:
     }
 
 private:
-    AmbiorixClient &m_cl;
-    std::string m_ep_path;
+    AmbiorixClient &m_cl;  ///< Ambiorix client used for every access.
+    std::string m_ep_path; ///< EndPoint object path.
 };
 
-// Radio scan access for the CCE watcher. Has no stopScan on purpose.
+/** @brief Radio scan access for the CCE watcher. Has no stopScan on purpose. */
 class WhmCceScanBus : public sta_dpp::CceScanBus {
 public:
+    /**
+     * @brief Construct the bus on one radio.
+     *
+     * @param[in] cl Ambiorix client used for every access.
+     * @param[in] radio_path Radio object path, ending with ".".
+     */
     WhmCceScanBus(AmbiorixClient &cl, const std::string &radio_path)
         : m_cl(cl), m_radio_path(radio_path)
     {
@@ -927,8 +962,8 @@ public:
     }
 
 private:
-    AmbiorixClient &m_cl;
-    std::string m_radio_path;
+    AmbiorixClient &m_cl;     ///< Ambiorix client used for every access.
+    std::string m_radio_path; ///< Radio object path.
 };
 
 } // namespace
