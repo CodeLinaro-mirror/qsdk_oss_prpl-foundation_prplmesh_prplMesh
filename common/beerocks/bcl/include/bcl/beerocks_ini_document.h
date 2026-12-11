@@ -26,7 +26,7 @@ class IniDocument {
 public:
     IniDocument() = default;
     ~IniDocument();
-    IniDocument(const IniDocument &)            = delete;
+    IniDocument(const IniDocument &) = delete;
     IniDocument &operator=(const IniDocument &) = delete;
     IniDocument(IniDocument &&other) noexcept;
     IniDocument &operator=(IniDocument &&other) noexcept;
