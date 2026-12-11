@@ -10,7 +10,7 @@
 #include "dpp/dpp_gas.h"
 #include "dpp/dpp_internal.h"
 #include "dpp/dpp_secure_clear.h"
-#include <bcl/beerocks_string_utils.h>
+#include <mapf/common/base64url.h>
 #include <mapf/common/encryption.h>
 
 #include <json-c/json.h>
@@ -84,15 +84,16 @@ bool DppConfiguratorSession::start(const std::string &peer_bootstrap_public_key,
     auth_request_frame.clear();
     error.clear();
 
-    std::string bootstrap_der;
+    // Accepts base64url or standard base64, with or without padding.
+    std::vector<uint8_t> bootstrap_der;
     if (peer_bootstrap_public_key.empty() ||
-        !beerocks::string_utils::base64_url_decode(peer_bootstrap_public_key, bootstrap_der)) {
+        !mapf::encoding::base64_decode_lenient(peer_bootstrap_public_key, bootstrap_der) ||
+        bootstrap_der.empty()) {
         error = "Invalid DPP bootstrap public key";
         return false;
     }
 
-    if (!parse_ec_pubkey_der(reinterpret_cast<const uint8_t *>(bootstrap_der.data()),
-                             bootstrap_der.size(), m_peer_bootstrap_key)) {
+    if (!parse_ec_pubkey_der(bootstrap_der.data(), bootstrap_der.size(), m_peer_bootstrap_key)) {
         error = "Failed parsing DPP bootstrap public key";
         return false;
     }
@@ -104,8 +105,7 @@ bool DppConfiguratorSession::start(const std::string &peer_bootstrap_public_key,
     }
 
     m_peer_bootstrap_hash.resize(SHA256_DIGEST_LENGTH);
-    SHA256(reinterpret_cast<const uint8_t *>(bootstrap_der.data()), bootstrap_der.size(),
-           m_peer_bootstrap_hash.data());
+    SHA256(bootstrap_der.data(), bootstrap_der.size(), m_peer_bootstrap_hash.data());
 
     // Enrollee wpa_supplicant requires Initiator Bootstrap Key Hash (0x1001) on
     // Auth Request ("DPP-FAIL Missing or invalid required Initiator Bootstrapping
