@@ -56,7 +56,7 @@ public:
     explicit SecureClearGuard(T &secret) : m_secret(secret) {}
     ~SecureClearGuard() { secure_clear(m_secret); }
 
-    SecureClearGuard(const SecureClearGuard &)            = delete;
+    SecureClearGuard(const SecureClearGuard &) = delete;
     SecureClearGuard &operator=(const SecureClearGuard &) = delete;
 
 private:

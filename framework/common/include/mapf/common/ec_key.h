@@ -97,9 +97,9 @@ public:
      */
     explicit EcKey(EvpPkeyPtr key);
 
-    EcKey(EcKey &&)                 = default;
-    EcKey &operator=(EcKey &&)      = default;
-    EcKey(const EcKey &)            = delete;
+    EcKey(EcKey &&) = default;
+    EcKey &operator=(EcKey &&) = default;
+    EcKey(const EcKey &)       = delete;
     EcKey &operator=(const EcKey &) = delete;
 
     /** @brief Generate a new key pair on curve. */
