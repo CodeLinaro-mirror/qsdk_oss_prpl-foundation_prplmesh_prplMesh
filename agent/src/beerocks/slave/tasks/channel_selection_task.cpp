@@ -2955,7 +2955,7 @@ void ChannelSelectionTask::send_operating_channel_report_if_ready()
 
     // reset context
     m_pending_selection.mid = 0;
-    for (auto it : m_pending_selection.requests) {
+    for (auto &it : m_pending_selection.requests) {
         it.second.chan_sel_state = eRadioChanSwitchState::INVALID;
     }
 }
