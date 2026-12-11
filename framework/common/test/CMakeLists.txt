@@ -24,7 +24,7 @@ if(BUILD_TESTS)
     install(TARGETS ${TEST_NAME} DESTINATION tests)
     add_test(NAME ${TEST_NAME} COMMAND $<TARGET_FILE:${TEST_NAME}>)
 
-    # DPP helper tests (EcKey, base64url)
+    # DPP helper tests (EcKey, base64url, BootstrapUri)
     set(TEST_NAME mapf_common_dpp_tests)
     add_executable(${TEST_NAME}
         dpp_helpers_test.cpp
