@@ -13,6 +13,7 @@
 #if defined(USE_PRPLMESH_WHM)
 #include "dpp_cce_targets.h"
 #include "dpp_enrollee_channel_pair.h"
+#include "dpp_enrollee_chirp_campaign.h"
 #include "dpp_enrollee_keystore.h"
 #endif
 #include "fdb_monitor.h"
@@ -284,8 +285,8 @@ private:
      */
     bool dpp_chirp_holds_wait_wps(std::chrono::steady_clock::time_point expired_at);
     /**
-     * @brief Stop the chirp the campaign owns (see owned_dpp_chirp_iface()) through the HAL
-     * of its bSTA. Call it before that HAL is reset or when the DPP intent ends.
+     * @brief Stop the chirp the campaign owns (see DppEnrolleeChirpCampaign::owned_iface())
+     * through the HAL of its bSTA. Call it before that HAL is reset or when the DPP intent ends.
      * Best effort and idempotent: without an owned chirp nothing is sent. No pass is counted;
      * the stopped bSTA counts for the EC 6.2.3 pause and chirps first again once allowed.
      * Events of the stopped pass are ignored because no pass runs.
@@ -293,126 +294,47 @@ private:
      */
     void stop_owned_dpp_chirp(const char *reason);
 #if defined(USE_PRPLMESH_WHM)
-    /** bSTA whose supplicant chirp the campaign owns, "" when none. */
-    std::string owned_dpp_chirp_iface() const;
     uint64_t m_dpp_attachment_generation = 0;
-    struct DppBootstrapCache : bwl::sta_dpp::sBootstrapRegistration {
-        std::chrono::steady_clock::time_point retry_after{};
-        std::chrono::steady_clock::time_point next_validate{};
-    };
     dpp_enrollee::DppEnrolleeKeyStore m_dpp_key_store{
         dpp_enrollee::DppEnrolleeKeyStore::default_path()};
-    std::map<std::string, DppBootstrapCache> m_dpp_bootstraps;
-    // Same key, CCE channels as URI list: chirped by a target cycle, see dpp_cycle_bootstrap_id().
-    // The BWL has no bootstrap remove call, so a changed list leaves the old ID in pWHM.
-    std::map<std::string, DppBootstrapCache> m_dpp_cce_bootstraps;
+    std::map<std::string, dpp_enrollee::DppBootstrapCache> m_dpp_bootstraps;
     bool m_dpp_key_io_disabled = false;
     std::chrono::steady_clock::time_point m_dpp_next_check{};
     // Set by prepare_dpp_enrollee(): every bSTA is operational and has no enabled profile.
     bool m_dpp_agent_unconfigured = false;
 
+    /** The view of the chirp campaign on this Agent: AgentDB, bSTA HALs and bootstraps. */
+    class DppChirpHostAdapter : public dpp_enrollee::DppChirpHost {
+    public:
+        explicit DppChirpHostAdapter(BackhaulManager &owner) : m_owner(owner) {}
+        bool chirp_allowed() const override;
+        bool agent_unconfigured() const override;
+        std::vector<dpp_enrollee::sChirpBsta> chirp_bstas() const override;
+        bool chirp_radio(const std::string &sta_iface, beerocks::eFreqType &band,
+                         dpp_enrollee::ChannelDfsMap &channels) const override;
+        beerocks::eFreqType preferred_band() const override;
+        const dpp_enrollee::DppBootstrapCache *
+        main_bootstrap(const std::string &sta_iface) const override;
+        bool chirp_start(const std::string &sta_iface, uint32_t id) override;
+        dpp_enrollee::eChirpStopResult chirp_stop(const std::string &sta_iface) override;
+        bool request_cce_scan(const std::string &sta_iface) override;
+        void read_scan_results(const std::string &sta_iface,
+                               std::vector<bwl::sScanResult> &results) override;
+        bwl::sta_dpp::eBootstrapValidation validate_bootstrap(const std::string &sta_iface,
+                                                              uint32_t id, const std::string &uri,
+                                                              std::string &reason) override;
+        bool bootstrap_gen(const std::string &sta_iface, const std::string &key_hex,
+                           const std::string &chan_list,
+                           bwl::sta_dpp::sBootstrapResult &result) override;
+
+    private:
+        /** HAL of the bSTA sta_iface, nullptr when none. */
+        std::shared_ptr<bwl::sta_wlan_hal> sta_hal(const std::string &sta_iface) const;
+        BackhaulManager &m_owner;
+    };
+    DppChirpHostAdapter m_dpp_chirp_host{*this};
     // Auto chirp: one bounded campaign per Agent process, kept in memory (survives RESTART).
-    // WATCH first: a ready CCE target or a due fallback starts one cycle of passes, and
-    // every cycle ends back in WATCH.
-    enum class eDppChirpState { IDLE, PASS, PAUSE, EXCHANGE, WATCH, DONE };
-    struct sDppChirpCampaign {
-        eDppChirpState state = eDppChirpState::IDLE;
-        std::string iface; // bSTA of the running pass or exchange
-        int passes = 0;    // completed passes in the current cycle
-        // The running cycle (the existing chirp): a fallback on the URI channels
-        // (trigger=schedule) or a CCE target cycle on the bSTAs of targets (trigger=cce).
-        bool fallback_cycle = false;
-        // Target bSTAs in rank order, each with its CCE frequencies (the URI list of its
-        // passes). Empty in a fallback cycle.
-        std::vector<dpp_enrollee::sChirpCycleTarget> targets;
-        // Target cycles started after an answered last pass since the last WATCH start.
-        unsigned answered_restarts = 0;
-        dpp_enrollee::sWatchCadence cadence;   // fast watch rounds until fast_until
-        dpp_enrollee::sFallbackTimer fallback; // armed at the first eligible bSTA
-        int chirps = 0;                        // chirps sent (DPP-TX type=13) in the running pass
-        // EC 6.2.3 iteration over the bSTAs: picks the bSTA, enforces the pause.
-        dpp_enrollee::sChirpIteration iteration;
-        // bSTAs of the running cycle at the last pass start (its target bSTAs in rank order,
-        // or every candidate in a fallback cycle): the pass budget of the cycle.
-        std::vector<std::string> cycle_ifaces;
-        // bSTAs of the current iteration at the last pass start, chirp order: one target bSTA
-        // in a CCE target cycle (primary first), every candidate in a fallback cycle.
-        std::vector<std::string> iteration_ifaces;
-        int start_failures = 0;
-        // Answered or stopped bSTA: chirps first once the iteration allows it.
-        std::string retry_iface;
-        std::chrono::steady_clock::time_point deadline{};
-        std::chrono::steady_clock::time_point pass_start{};
-        // Pass end the running pass must keep the EC 6.2.3 pause after, checked at its first
-        // chirp; {} for a pass after a band switch or the first pass (nothing to check).
-        std::chrono::steady_clock::time_point pause_from{};
-        // Per bSTA: how much before the pause end a pass may start (supplicant scan time before
-        // the first chirp, less a margin). Kept for the Agent lifetime, only lowered.
-        dpp_enrollee::ChirpScanLeads scan_leads;
-        // End of the WAIT_WPS hold in PAUSE: set for the pause between two passes of a cycle,
-        // cleared in WATCH.
-        std::chrono::steady_clock::time_point hold_until{};
-        // The last WATCH round requested a CCE scan on at least one bSTA: WATCH holds the
-        // WAIT_WPS restart, which would drop the bSTA and its scan results, until the next round.
-        bool watch_scanning = false;
-        // CCE scans the last WATCH round started. When all of them have ended, the round
-        // results are read at once (early read) instead of at the next round.
-        dpp_enrollee::sWatchScanRound watch_scans;
-        // Deadline of the next regular WATCH round. An early read keeps it, so the scan
-        // cadence does not change.
-        std::chrono::steady_clock::time_point watch_next_round{};
-        bool watch_early_read = false;
-        // Per bSTA, the HAL attachment generation of its last CCE scan read that WATCH
-        // requested; a reattach makes the read stale.
-        std::map<std::string, uint64_t> watch_scan_read;
-        // A ready CCE target waits for unread radios until this time; {} = no wait running.
-        std::chrono::steady_clock::time_point decide_by{};
-        // DPP-CONF-RECEIVED seen in the running exchange.
-        bool conf_received = false;
-        // Set when a received configuration never led to Connected: WAIT_WPS restarts the bSTA.
-        bool restart_bsta = false;
-        // Auth Request seen (DPP-RX type=0), no AUTH-SUCCESS yet. wpa_supplicant reports it
-        // before its own key check: the campaign is kept here and restored when the request
-        // is dropped as not for this Enrollee (AUTH_REQUEST_IGNORED).
-        bool auth_pending              = false;
-        eDppChirpState auth_prev_state = eDppChirpState::IDLE;
-        std::string auth_prev_iface;
-        std::chrono::steady_clock::time_point auth_prev_deadline{};
-    } m_dpp_chirp;
-    // WAIT_WPS expiry whose deferral was logged; each WAIT_WPS entry arms a new expiry.
-    std::chrono::steady_clock::time_point m_dpp_hold_logged_for{};
-    /**
-     * @brief End the current chirp pass and schedule the next one (or end the cycle).
-     * @param end Why the pass ended; selects the gap before the next pass and is logged.
-     * @param stop_supplicant_chirp Send DPP StopChirp to the pass iface first; false when the
-     *        supplicant already reported DPP-CHIRP-STOPPED.
-     */
-    void end_dpp_chirp_pass(dpp_enrollee::eChirpPassEnd end, bool stop_supplicant_chirp);
-    /**
-     * @brief Apply a DPP Enrollee event of iface to the campaign. Only the bSTA of the running
-     * pass or exchange changes it; freq is the DPP-TX frequency in MHz, 0 when absent.
-     */
-    void handle_dpp_enrollee_event(const std::string &iface, bwl::sta_dpp::eEnrolleeEvent type,
-                                   uint32_t freq);
-    /** The CCE scan of the bSTA iface ended; ok is false on a scan error. */
-    void handle_dpp_cce_scan_done(const std::string &iface, bool ok);
-    static const char *dpp_chirp_state_name(eDppChirpState state);
-    /** Chirp-safe check of a chirp sent on freq (MHz) by sta_iface; unknown radio is unsafe. */
-    bool dpp_chirp_freq_safe(const std::string &sta_iface, uint32_t freq);
-    /** EC 6.2.3 pause before the next iteration on ifaces, less their scan lead. */
-    std::chrono::milliseconds dpp_chirp_pause(const std::vector<std::string> &ifaces) const;
-    // WATCH round counters for the round log; kept across RESTART.
-    dpp_enrollee::sWatchRoundStats m_dpp_watch_stats;
-    // Chirp-safe channels last logged per sta_iface; the log shows on target which channels
-    // (6 GHz included) the AgentDB map lists as chirp-safe.
-    std::map<std::string, std::string> m_dpp_chirp_safe_logged;
-    // Draws the fallback jitter.
-    std::mt19937 m_dpp_jitter_rng{std::random_device{}()};
-    /** End the running cycle: back off its CCE target or step the fallback timer,
-     *  boost the watch cadence and return to WATCH at once. */
-    void end_dpp_retry_cycle(const char *reason);
-    /** CCE target state per bSTA, updated by each WATCH read. */
-    std::map<std::string, dpp_enrollee::sCceTargetState> m_dpp_cce_targets;
+    dpp_enrollee::DppEnrolleeChirpCampaign m_dpp_chirp{m_dpp_chirp_host, m_dpp_key_store};
 #endif
     bool backhaul_fsm_main(bool &skip_select);
     bool backhaul_fsm_wired(bool &skip_select);
@@ -661,53 +583,7 @@ private:
     const int RSSI_POLL_INTERVAL_MS                  = 1000;
     const int STATE_WAIT_ENABLE_TIMEOUT_SECONDS      = 600;
     const int STATE_WAIT_WPS_TIMEOUT_SECONDS         = 120;
-#if defined(USE_PRPLMESH_WHM)
-    // DPP auto chirp. No data model switch: enabled whenever the bootstrap is READY.
-    const bool DPP_AUTO_CHIRP_ENABLED         = true;
-    const int DPP_CHIRP_PAUSE_SECONDS         = 30; // after each band iteration (EC 6.2.3)
-    const int DPP_CHIRP_BAND_SWITCH_SECONDS   = 2;  // between the bands of one iteration
-    const int DPP_CHIRP_PASSES_PER_CYCLE      = 4;
-    const int DPP_CHIRP_PASS_WATCHDOG_SECONDS = 60; // pass start guard (lost DPP-CHIRP-STOPPED)
-    const int DPP_CHIRP_SECS_PER_URI_CHANNEL  = 6;  // added to the start guard per URI channel
-    const int DPP_CHIRP_TX_PROGRESS_SECONDS   = 15; // guard after each chirp sent (DPP-TX)
-    const int DPP_CHIRP_PASS_MAX_SECONDS      = 300;
-    const int DPP_CHIRP_AUTH_WAIT_SECONDS     = 10; // DPP-RX type=0 -> AUTH-SUCCESS
-    const int DPP_CHIRP_EXCHANGE_WAIT_SECONDS = 60; // AUTH/CONF -> Connected
-    const int DPP_CHIRP_RETRY_SECONDS         = 10; // chirp RPC refused
-    const int DPP_CHIRP_RECHECK_SECONDS       = 2;  // not eligible yet
-    const int DPP_CHIRP_EP_SETTLE_SECONDS     = 20; // HAL attach -> first chirp
-    const int DPP_CHIRP_HOLD_GRACE_SECONDS    = 12; // WAIT_WPS hold slack: RETRY + RECHECK
-    // A pass starts up to the scan lead of its bSTA before the pause ends: the supplicant scan
-    // delay before its first chirp, less the margin, at most the max. See dpp_chirp_pause().
-    const int DPP_CHIRP_SCAN_LEAD_MARGIN_MS   = 1500;
-    const int DPP_CHIRP_SCAN_LEAD_MAX_SECONDS = 10;
-    // WAIT_WPS hold cap after the timeout expired; one cycle holds at most about 1340 s, WATCH
-    // holds round after round until this cap.
-    const int DPP_CHIRP_HOLD_MAX_SECONDS = 1800;
-    // Refused chirp starts before the next bSTA in band order gets the pass.
-    const int DPP_CHIRP_START_FAILURES_BEFORE_SKIP = 2;
-    // CCE watch first: every cycle is a CCE target or a fallback cycle.
-    const int DPP_CHIRP_WATCH_INTERVAL_SECONDS      = 60;  // fast rounds, one scan per radio
-    const int DPP_CHIRP_WATCH_FIRST_READ_SECONDS    = 10;  // scan time: first scan read early
-    const int DPP_CHIRP_WATCH_SLOW_INTERVAL_SECONDS = 120; // outside the fast window
-    const int DPP_CHIRP_WATCH_FAST_WINDOW_SECONDS   = 600; // after READY, a rise or a failed cycle
-    const int DPP_CHIRP_CCE_FRESH_SECONDS           = 120; // CCE seen at most this long ago
-    // A ready CCE target waits for a CCE scan read of every radio at most one EndPoint settle
-    // plus one first scan read.
-    const int DPP_CHIRP_WATCH_DECIDE_MAX_SECONDS =
-        DPP_CHIRP_EP_SETTLE_SECONDS + DPP_CHIRP_WATCH_FIRST_READ_SECONDS;
-    // CCE frequencies of a target (each target of a cycle): logged, and the URI list of its
-    // target cycle passes.
-    const size_t DPP_CHIRP_TARGET_MAX_FREQS = 8;
-    // Target cycles started right after an answered last pass, per WATCH start.
-    const unsigned DPP_CHIRP_ANSWERED_RESTARTS_MAX = 2;
-    const int DPP_CHIRP_FALLBACK_FIRST_SECONDS     = 180; // READY to the first fallback
-    const int DPP_CHIRP_COOLDOWN_JITTER_SECONDS    = 60;  // 0..60 s added to a fallback step
-    // Fallback timer after each failed fallback; the last step repeats.
-    const std::vector<int> DPP_CHIRP_RETRY_COOLDOWN_SECONDS = {600, 1200, 1800};
-    // Backoff of a CCE target after each failed target cycle; the last step repeats.
-    const std::vector<int> DPP_CHIRP_TARGET_BACKOFF_SECONDS = {120, 240, 480};
-#endif
+
     const int AP_BLACK_LIST_TIMEOUT_SECONDS           = 120;
     const int AP_BLACK_LIST_FAILED_ATTEMPTS_THRESHOLD = 2;
     const int INTERFACE_BRING_UP_TIMEOUT_SECONDS      = 600;
@@ -800,53 +676,6 @@ public:
         int sta_hal_int_events              = beerocks::net::FileDescriptor::invalid_descriptor;
     };
 
-#if defined(USE_PRPLMESH_WHM)
-    // A bSTA that may chirp now: HAL operational, bootstrap ID registered in the current HAL
-    // attachment and validated, settle time over.
-    struct sDppChirpCandidate {
-        std::shared_ptr<sRadioInfo> info;
-        const DppBootstrapCache *bootstrap = nullptr;
-        eFreqType band                     = eFreqType::FREQ_UNKNOWN;
-        dpp_enrollee::ChannelDfsMap channels;
-    };
-    // A bSTA in its EndPoint settle time: not a chirp candidate yet, but a ready CCE target
-    // waits for its CCE scan read.
-    struct sDppSettlingRadio {
-        std::string iface;
-        std::chrono::steady_clock::time_point not_before;
-    };
-    /** Attached bSTAs still in their EndPoint settle time (bootstrap ID not needed). */
-    std::vector<sDppSettlingRadio> dpp_settling_radios(std::chrono::steady_clock::time_point now);
-    /** Candidates in chirp order: preferred backhaul band first, then 5, 2.4 and 6 GHz. */
-    std::vector<sDppChirpCandidate> dpp_chirp_candidates(std::chrono::steady_clock::time_point now);
-    /** Read the scan results of a candidate (starts no scan) and return its CCE target. */
-    dpp_enrollee::sCceTarget read_dpp_cce_target(const sDppChirpCandidate &candidate,
-                                                 std::chrono::steady_clock::time_point now);
-    /**
-     * A ready CCE target waits until every radio, settling ones included, has a CCE scan read,
-     * at most until decide_by. True on wait, with wake set to the next useful round.
-     */
-    bool dpp_watch_target_wait(const std::vector<sDppChirpCandidate> &candidates,
-                               std::chrono::steady_clock::time_point now,
-                               std::chrono::steady_clock::time_point &wake);
-    /** One WATCH round: a ready CCE target starts a cycle, else a due fallback, else scan. */
-    void run_dpp_watch_round(const std::vector<sDppChirpCandidate> &candidates,
-                             std::chrono::steady_clock::time_point now);
-    /**
-     * Bootstrap ID a pass on candidate chirps with. A target cycle on its target bSTA uses a
-     * bootstrap of the same key whose URI lists the CCE channels (registered or validated
-     * here); any other pass, or any failure, uses the main bootstrap.
-     * @param[out] chan_list URI channel list of the returned ID.
-     */
-    uint32_t dpp_cycle_bootstrap_id(const sDppChirpCandidate &candidate,
-                                    std::chrono::steady_clock::time_point now,
-                                    std::string &chan_list);
-    /**
-     * Passes of the running cycle: DPP_CHIRP_PASSES_PER_CYCLE for each target bSTA of the
-     * cycle; DPP_CHIRP_PASSES_PER_CYCLE for a fallback cycle.
-     */
-    int dpp_cycle_passes() const;
-#endif
 private:
     /**
      * The BSSID of the target BSS in an ongoing backhaul steering operation.

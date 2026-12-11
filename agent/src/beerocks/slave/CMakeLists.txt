@@ -79,6 +79,8 @@ if (BUILD_TESTS)
         ${MODULE_PATH}/backhaul_manager/dpp_enrollee_channel_pair.cpp
         backhaul_manager/unit_tests/dpp_cce_targets_test.cpp
         ${MODULE_PATH}/backhaul_manager/dpp_cce_targets.cpp
+        backhaul_manager/unit_tests/dpp_enrollee_chirp_campaign_test.cpp
+        ${MODULE_PATH}/backhaul_manager/dpp_enrollee_chirp_campaign.cpp
         tasks/unit_tests/dpp_relay_frames_test.cpp
         ${MODULE_PATH}/tasks/dpp_relay_frames.cpp
         tasks/unit_tests/dpp_agent_task_test.cpp
