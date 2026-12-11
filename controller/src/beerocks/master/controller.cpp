@@ -632,6 +632,8 @@ bool Controller::handle_cmdu_1905_1_message(uint32_t iface_index, const sMacAddr
         return handle_cmdu_1905_beacon_response(src_mac, cmdu_rx);
     case ieee1905_1::eMessageType::BSTA_MLD_CONFIGURATION_RESPONSE_MESSAGE:
         return handle_cmdu_1905_bsta_mld_configuration_response_message(src_mac, cmdu_rx);
+    case ieee1905_1::eMessageType::CHANNEL_PREFERENCE_REPORT_MESSAGE:
+        return handle_cmdu_1905_channel_preference_report(src_mac, cmdu_rx);
     case ieee1905_1::eMessageType::CHANNEL_SCAN_REPORT_MESSAGE:
         return handle_cmdu_1905_channel_scan_report(src_mac, cmdu_rx);
     case ieee1905_1::eMessageType::CLIENT_STEERING_BTM_REPORT_MESSAGE:
@@ -666,7 +668,6 @@ bool Controller::handle_cmdu_1905_1_message(uint32_t iface_index, const sMacAddr
     case ieee1905_1::eMessageType::LINK_METRIC_RESPONSE_MESSAGE:
     case ieee1905_1::eMessageType::UNASSOCIATED_STA_LINK_METRICS_RESPONSE_MESSAGE:
     case ieee1905_1::eMessageType::CLIENT_CAPABILITY_REPORT_MESSAGE:
-    case ieee1905_1::eMessageType::CHANNEL_PREFERENCE_REPORT_MESSAGE:
     case ieee1905_1::eMessageType::CHANNEL_SELECTION_RESPONSE_MESSAGE:
 
         return true;
@@ -1321,16 +1322,16 @@ static bool add_rsn_parameters_configuration_tlv(
  *
  * Fill a tlvBssAdvancedConfiguration with the infos we stored in the bss confs
  * SSID advertisement will be set according to the hidden_ssid parameter in the bss confs
- * 
+ *
  * @param[in] database reference to the database
  * @param[out] cmdu_tx the message containing the tlv
  * @param[in] agent_mac mac of the agent that sent the autoconfiguration WSC message
  * @param[in] ruid radio uid to match the bss confs to the correct radio
  * @param[in] bss_info_confs list of bss confs to fill
  * @param[in] band radio band to match the bss confs to the correct radio
- * 
+ *
  * @return true on success,false on failure
- * 
+ *
  */
 static bool add_bss_advanced_configuration_tlv(
     db &database, ieee1905_1::CmduMessageTx &cmdu_tx, const sMacAddr &agt_mac, const sMacAddr ruid,
@@ -2050,6 +2051,28 @@ bool Controller::handle_cmdu_1905_client_steering_btm_report_message(
     }
 
     return true;
+}
+
+bool Controller::handle_cmdu_1905_channel_preference_report(const sMacAddr &src_mac,
+                                                            ieee1905_1::CmduMessageRx &cmdu_rx)
+{
+    // Processed and acknowledged by dynamic_channel_selection_r2_task when it is running.
+    // The report must be acknowledged even when that task is disabled (EasyMesh section 8.2.3).
+    if (database.get_dynamic_channel_selection_r2_task_id() > 0) {
+        return true;
+    }
+
+    auto mid = cmdu_rx.getMessageId();
+    LOG(INFO) << "Received CHANNEL_PREFERENCE_REPORT_MESSAGE, mid=" << std::hex << int(mid);
+
+    // build ACK message CMDU
+    auto cmdu_tx_header = cmdu_tx.create(mid, ieee1905_1::eMessageType::ACK_MESSAGE);
+    if (!cmdu_tx_header) {
+        LOG(ERROR) << "cmdu creation of type ACK_MESSAGE, has failed";
+        return false;
+    }
+    LOG(DEBUG) << "sending ACK message back to agent, mid=" << std::hex << int(mid);
+    return son_actions::send_cmdu_to_agent(src_mac, cmdu_tx, database);
 }
 
 bool Controller::handle_cmdu_1905_channel_scan_report(const sMacAddr &src_mac,
