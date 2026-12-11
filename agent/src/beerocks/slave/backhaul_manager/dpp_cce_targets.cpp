@@ -76,6 +76,35 @@ std::chrono::seconds watch_next_read(bool scan_pending, bool scan_started,
     return (scan_started && !scan_pending) ? std::min(interval, first_read) : interval;
 }
 
+bool watch_scan_done(sWatchScanRound &round, const std::string &iface)
+{
+    if (round.requested.count(iface) == 0 || !round.done.insert(iface).second) {
+        return false;
+    }
+    return round.done.size() == round.requested.size();
+}
+
+std::string watch_unread(const std::vector<sWatchRadio> &radios)
+{
+    std::string out;
+    for (const auto &radio : radios) {
+        if (radio.settling || !radio.scan_read) {
+            out += (out.empty() ? "" : ",") + radio.iface;
+        }
+    }
+    return out;
+}
+
+eWatchDecide watch_decide(const std::vector<sWatchRadio> &radios,
+                          std::chrono::steady_clock::time_point now,
+                          std::chrono::steady_clock::time_point decide_by)
+{
+    if (now >= decide_by || watch_unread(radios).empty()) {
+        return eWatchDecide::DECIDE;
+    }
+    return eWatchDecide::WAIT;
+}
+
 void fallback_timer_arm(sFallbackTimer &timer, std::chrono::steady_clock::time_point ready,
                         std::chrono::seconds first)
 {
@@ -133,6 +162,10 @@ sCceTarget cce_target_update(sCceTargetState &state, const std::vector<sCceScanE
             continue;
         }
         ++target.bssids;
+        if (entry.rssi_known && (!target.rssi_known || entry.rssi > target.best_rssi)) {
+            target.rssi_known = true;
+            target.best_rssi  = entry.rssi;
+        }
         const auto it = youngest.find(freq);
         if (it == youngest.end() || entry.seen_ms_ago < it->second) {
             youngest[freq] = entry.seen_ms_ago;
@@ -187,6 +220,31 @@ void cce_target_failed(sCceTargetState &state, std::chrono::steady_clock::time_p
     const auto step = std::chrono::seconds(chirp_retry_cooldown_seconds(steps, state.backoff_step));
     state.next_allowed = now + step;
     ++state.backoff_step;
+}
+
+bool scan_rssi_known(int8_t rssi) { return rssi < 0 && rssi != static_cast<int8_t>(UINT8_MAX); }
+
+std::vector<size_t> cce_target_order(const std::vector<sCceTarget> &targets)
+{
+    std::vector<size_t> order;
+    for (size_t i = 0; i < targets.size(); ++i) {
+        if (targets[i].ready) {
+            order.push_back(i);
+        }
+    }
+    // Stable: equal targets keep the band order.
+    std::stable_sort(order.begin(), order.end(), [&targets](size_t a, size_t b) {
+        const auto &x = targets[a];
+        const auto &y = targets[b];
+        if (x.bssids != y.bssids) {
+            return x.bssids > y.bssids;
+        }
+        if (x.rssi_known != y.rssi_known) {
+            return x.rssi_known;
+        }
+        return x.rssi_known && x.best_rssi > y.best_rssi;
+    });
+    return order;
 }
 
 } // namespace dpp_enrollee

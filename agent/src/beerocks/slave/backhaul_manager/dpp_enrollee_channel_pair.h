@@ -90,14 +90,49 @@ std::string chirp_safe_channels_string(const ChannelDfsMap &channels);
 sChannelListSelection select_cce_channel_list(eFreqType band, const ChannelDfsMap &channels,
                                               const std::vector<uint32_t> &freqs);
 
+/** One target bSTA of a CCE target cycle. */
+struct sChirpCycleTarget {
+    std::string iface;
+    std::vector<uint32_t> freqs; ///< CCE frequencies (MHz): the URI list of its passes.
+};
+
 /**
  * bSTAs of the running cycle, as indices into ifaces (chirp order). A CCE target cycle
- * (not fallback_cycle, target_iface set) whose target is in ifaces chirps on the target only:
- * the CCE was seen on that band, so each pass ends the iteration and the EC 6.2.3 pause
- * follows. A fallback cycle, or a target that is not a candidate now, uses every bSTA.
+ * (not fallback_cycle) chirps on its targets that are in ifaces only, in target (rank) order;
+ * chirp_iteration_members() picks the one of the current iteration. A fallback cycle, or a
+ * target cycle without a target in ifaces, uses every bSTA.
  */
 std::vector<size_t> chirp_cycle_members(const std::vector<std::string> &ifaces,
-                                        const std::string &target_iface, bool fallback_cycle);
+                                        const std::vector<sChirpCycleTarget> &targets,
+                                        bool fallback_cycle);
+
+/** The target of iface in targets; nullptr when iface is not a target. */
+const sChirpCycleTarget *chirp_cycle_target(const std::vector<sChirpCycleTarget> &targets,
+                                            const std::string &iface);
+
+/**
+ * Passes of the running cycle with these member bSTAs: passes_per_target for each member
+ * that is a target, so every target chirps passes_per_target times; passes_per_target when
+ * no member is a target (a fallback cycle sweeps the bands, as before).
+ */
+int chirp_cycle_passes(const std::vector<std::string> &members,
+                       const std::vector<sChirpCycleTarget> &targets, int passes_per_target);
+
+/**
+ * bSTAs of the current iteration, as indices into members (the cycle bSTAs, rank order).
+ * A CCE target cycle chirps primary first: one target per iteration, the one at rank
+ * passes / passes_per_target, so each target chirps passes_per_target passes in a row with
+ * the EC 6.2.3 pause between them and its channel gets the next chirp one pause later. A
+ * Proxy Agent hands over the stored Auth Request on the next chirp (EasyMesh 5.3.4), which
+ * the Configurator retries for about 5 x 10 s only (EC 7.2.3). A target skipped after
+ * refused starts gives way to the next ranked target that is not skipped. passes counts the
+ * completed passes of the cycle. A fallback cycle, or members that are not targets, keeps
+ * every member.
+ */
+std::vector<size_t> chirp_iteration_members(const std::vector<std::string> &members,
+                                            const std::vector<sChirpCycleTarget> &targets,
+                                            bool fallback_cycle, int passes, int passes_per_target,
+                                            const std::set<std::string> &skipped);
 
 /**
  * bSTA of a target cycle that starts right after a spent cycle, "" for none. Only when the
@@ -116,6 +151,9 @@ struct sCceScanEntry {
     bool cce_known      = false;                   ///< pWHM reported the CCE state.
     bool cce_present    = false;                   ///< The AP advertises a CCE.
     int32_t seen_ms_ago = -1;                      ///< Age at the read; -1 when unknown.
+    /// Signal level (dBm) of the entry; only when rssi_known.
+    int8_t rssi     = 0;
+    bool rssi_known = false;
 };
 
 /**
@@ -203,7 +241,7 @@ struct sChirpPick {
 sChirpPick chirp_iteration_pick(sChirpIteration &iteration, const std::vector<std::string> &ifaces,
                                 const std::string &preferred,
                                 std::chrono::steady_clock::time_point now,
-                                std::chrono::seconds pause);
+                                std::chrono::milliseconds pause);
 
 /** Records the end of a pass on iface (stop, watchdog, failure, exchange end). */
 void chirp_iteration_pass_end(sChirpIteration &iteration, const std::string &iface,
@@ -231,9 +269,33 @@ const char *to_string(eChirpPassEnd end);
  * iteration the next band starts after band_switch. The full pause follows the last band of an
  * iteration (EC 6.2.3: pause once all channels are exhausted) and a failed or timed out exchange.
  */
-std::chrono::seconds chirp_gap_after_pass(eChirpPassEnd end, bool iteration_complete,
-                                          std::chrono::seconds band_switch,
-                                          std::chrono::seconds pause);
+std::chrono::milliseconds chirp_gap_after_pass(eChirpPassEnd end, bool iteration_complete,
+                                               std::chrono::milliseconds band_switch,
+                                               std::chrono::milliseconds pause);
+
+/** Scan lead per bSTA name, see chirp_scan_lead_update(). */
+using ChirpScanLeads = std::map<std::string, std::chrono::milliseconds>;
+
+/**
+ * Records the first chirp of a pass on iface, first_chirp after the pass start, and returns the
+ * new scan lead of iface. pWHM starts one chirp iteration per call, so wpa_supplicant scans
+ * before the first chirp of every pass. The lead is first_chirp - margin, clamped to
+ * [0, max_lead]; a new sample only lowers it, so the lead follows the shortest scan seen.
+ */
+std::chrono::milliseconds chirp_scan_lead_update(ChirpScanLeads &leads, const std::string &iface,
+                                                 std::chrono::milliseconds first_chirp,
+                                                 std::chrono::milliseconds margin,
+                                                 std::chrono::milliseconds max_lead);
+
+/**
+ * EC 6.2.3 pause before the next iteration on ifaces, less the smallest scan lead of ifaces:
+ * the supplicant scan of the next pass runs inside the pause and its first chirp still comes
+ * at least pause after the last pass end. A bSTA without a lead counts as 0, an empty ifaces
+ * gives the full pause; never below 0.
+ */
+std::chrono::milliseconds chirp_effective_pause(const ChirpScanLeads &leads,
+                                                const std::vector<std::string> &ifaces,
+                                                std::chrono::seconds pause);
 
 /**
  * bSTA whose supplicant chirp the Agent owns, "" when none. A running pass owns the chirp on its

@@ -199,7 +199,7 @@ std::vector<size_t> chirp_band_order(const std::vector<eFreqType> &bands, eFreqT
 sChirpPick chirp_iteration_pick(sChirpIteration &iteration, const std::vector<std::string> &ifaces,
                                 const std::string &preferred,
                                 std::chrono::steady_clock::time_point now,
-                                std::chrono::seconds pause)
+                                std::chrono::milliseconds pause)
 {
     sChirpPick pick;
     if (!iteration.passed.empty() && now >= iteration.last_pass_end + pause) {
@@ -280,12 +280,39 @@ const char *to_string(eChirpPassEnd end)
     return "unknown";
 }
 
-std::chrono::seconds chirp_gap_after_pass(eChirpPassEnd end, bool iteration_complete,
-                                          std::chrono::seconds band_switch,
-                                          std::chrono::seconds pause)
+std::chrono::milliseconds chirp_gap_after_pass(eChirpPassEnd end, bool iteration_complete,
+                                               std::chrono::milliseconds band_switch,
+                                               std::chrono::milliseconds pause)
 {
     const bool clean_end = end == eChirpPassEnd::COMPLETED || end == eChirpPassEnd::WATCHDOG;
     return (clean_end && !iteration_complete) ? band_switch : pause;
+}
+
+std::chrono::milliseconds chirp_scan_lead_update(ChirpScanLeads &leads, const std::string &iface,
+                                                 std::chrono::milliseconds first_chirp,
+                                                 std::chrono::milliseconds margin,
+                                                 std::chrono::milliseconds max_lead)
+{
+    auto lead = std::min(std::max(first_chirp - margin, std::chrono::milliseconds(0)), max_lead);
+    const auto it = leads.find(iface);
+    if (it != leads.end()) {
+        lead = std::min(lead, it->second);
+    }
+    leads[iface] = lead;
+    return lead;
+}
+
+std::chrono::milliseconds chirp_effective_pause(const ChirpScanLeads &leads,
+                                                const std::vector<std::string> &ifaces,
+                                                std::chrono::seconds pause)
+{
+    auto lead = std::chrono::milliseconds(0);
+    for (size_t i = 0; i < ifaces.size(); ++i) {
+        const auto it  = leads.find(ifaces[i]);
+        const auto own = it == leads.end() ? std::chrono::milliseconds(0) : it->second;
+        lead           = i == 0 ? own : std::min(lead, own);
+    }
+    return std::max(std::chrono::milliseconds(pause) - lead, std::chrono::milliseconds(0));
 }
 
 std::string owned_chirp_iface(bool in_pass, const std::string &pass_iface,
@@ -422,19 +449,70 @@ sChannelListSelection select_cce_channel_list(eFreqType band, const ChannelDfsMa
 }
 
 std::vector<size_t> chirp_cycle_members(const std::vector<std::string> &ifaces,
-                                        const std::string &target_iface, bool fallback_cycle)
+                                        const std::vector<sChirpCycleTarget> &targets,
+                                        bool fallback_cycle)
 {
-    if (!fallback_cycle && !target_iface.empty()) {
-        const auto it = std::find(ifaces.begin(), ifaces.end(), target_iface);
+    std::vector<size_t> members;
+    for (size_t t = 0; !fallback_cycle && t < targets.size(); ++t) {
+        const auto it = std::find(ifaces.begin(), ifaces.end(), targets[t].iface);
         if (it != ifaces.end()) {
-            return {static_cast<size_t>(it - ifaces.begin())};
+            members.push_back(static_cast<size_t>(it - ifaces.begin()));
         }
+    }
+    if (!members.empty()) {
+        return members;
     }
     std::vector<size_t> all(ifaces.size());
     for (size_t i = 0; i < all.size(); ++i) {
         all[i] = i;
     }
     return all;
+}
+
+const sChirpCycleTarget *chirp_cycle_target(const std::vector<sChirpCycleTarget> &targets,
+                                            const std::string &iface)
+{
+    for (size_t i = 0; i < targets.size(); ++i) {
+        if (targets[i].iface == iface) {
+            return &targets[i];
+        }
+    }
+    return nullptr;
+}
+
+int chirp_cycle_passes(const std::vector<std::string> &members,
+                       const std::vector<sChirpCycleTarget> &targets, int passes_per_target)
+{
+    int target_members = 0;
+    for (size_t i = 0; i < members.size(); ++i) {
+        if (chirp_cycle_target(targets, members[i])) {
+            ++target_members;
+        }
+    }
+    return passes_per_target * std::max(target_members, 1);
+}
+
+std::vector<size_t> chirp_iteration_members(const std::vector<std::string> &members,
+                                            const std::vector<sChirpCycleTarget> &targets,
+                                            bool fallback_cycle, int passes, int passes_per_target,
+                                            const std::set<std::string> &skipped)
+{
+    if (fallback_cycle || members.empty() || passes_per_target <= 0 ||
+        !chirp_cycle_target(targets, members.front())) {
+        std::vector<size_t> all(members.size());
+        for (size_t i = 0; i < all.size(); ++i) {
+            all[i] = i;
+        }
+        return all;
+    }
+    const size_t rank =
+        std::min(static_cast<size_t>(std::max(passes, 0) / passes_per_target), members.size() - 1);
+    for (size_t i = rank; i < members.size(); ++i) {
+        if (skipped.count(members[i]) == 0) {
+            return {i};
+        }
+    }
+    return {rank};
 }
 
 std::string chirp_answered_restart_iface(bool answered, const std::string &ended_iface,

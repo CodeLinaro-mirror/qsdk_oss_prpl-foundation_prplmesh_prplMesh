@@ -320,11 +320,11 @@ private:
         std::string iface; // bSTA of the running pass or exchange
         int passes = 0;    // completed passes in the current cycle
         // The running cycle (the existing chirp): a fallback on the URI channels
-        // (trigger=schedule) or a CCE target on the bSTA target_iface (trigger=cce).
+        // (trigger=schedule) or a CCE target cycle on the bSTAs of targets (trigger=cce).
         bool fallback_cycle = false;
-        std::string target_iface;
-        // CCE frequencies (MHz) of the target; the URI list of its passes. Empty: main list.
-        std::vector<uint32_t> target_freqs;
+        // Target bSTAs in rank order, each with its CCE frequencies (the URI list of its
+        // passes). Empty in a fallback cycle.
+        std::vector<dpp_enrollee::sChirpCycleTarget> targets;
         // Target cycles started after an answered last pass since the last WATCH start.
         unsigned answered_restarts = 0;
         dpp_enrollee::sWatchCadence cadence;   // fast watch rounds until fast_until
@@ -332,19 +332,41 @@ private:
         int chirps = 0;                        // chirps sent (DPP-TX type=13) in the running pass
         // EC 6.2.3 iteration over the bSTAs: picks the bSTA, enforces the pause.
         dpp_enrollee::sChirpIteration iteration;
-        // Candidate bSTAs in chirp order at the last pass start; refused starts on one bSTA.
+        // bSTAs of the running cycle at the last pass start (its target bSTAs in rank order,
+        // or every candidate in a fallback cycle): the pass budget of the cycle.
+        std::vector<std::string> cycle_ifaces;
+        // bSTAs of the current iteration at the last pass start, chirp order: one target bSTA
+        // in a CCE target cycle (primary first), every candidate in a fallback cycle.
         std::vector<std::string> iteration_ifaces;
         int start_failures = 0;
         // Answered or stopped bSTA: chirps first once the iteration allows it.
         std::string retry_iface;
         std::chrono::steady_clock::time_point deadline{};
         std::chrono::steady_clock::time_point pass_start{};
+        // Pass end the running pass must keep the EC 6.2.3 pause after, checked at its first
+        // chirp; {} for a pass after a band switch or the first pass (nothing to check).
+        std::chrono::steady_clock::time_point pause_from{};
+        // Per bSTA: how much before the pause end a pass may start (supplicant scan time before
+        // the first chirp, less a margin). Kept for the Agent lifetime, only lowered.
+        dpp_enrollee::ChirpScanLeads scan_leads;
         // End of the WAIT_WPS hold in PAUSE: set for the pause between two passes of a cycle,
         // cleared in WATCH.
         std::chrono::steady_clock::time_point hold_until{};
         // The last WATCH round requested a CCE scan on at least one bSTA: WATCH holds the
         // WAIT_WPS restart, which would drop the bSTA and its scan results, until the next round.
         bool watch_scanning = false;
+        // CCE scans the last WATCH round started. When all of them have ended, the round
+        // results are read at once (early read) instead of at the next round.
+        dpp_enrollee::sWatchScanRound watch_scans;
+        // Deadline of the next regular WATCH round. An early read keeps it, so the scan
+        // cadence does not change.
+        std::chrono::steady_clock::time_point watch_next_round{};
+        bool watch_early_read = false;
+        // Per bSTA, the HAL attachment generation of its last CCE scan read that WATCH
+        // requested; a reattach makes the read stale.
+        std::map<std::string, uint64_t> watch_scan_read;
+        // A ready CCE target waits for unread radios until this time; {} = no wait running.
+        std::chrono::steady_clock::time_point decide_by{};
         // DPP-CONF-RECEIVED seen in the running exchange.
         bool conf_received = false;
         // Set when a received configuration never led to Connected: WAIT_WPS restarts the bSTA.
@@ -372,9 +394,13 @@ private:
      */
     void handle_dpp_enrollee_event(const std::string &iface, bwl::sta_dpp::eEnrolleeEvent type,
                                    uint32_t freq);
+    /** The CCE scan of the bSTA iface ended; ok is false on a scan error. */
+    void handle_dpp_cce_scan_done(const std::string &iface, bool ok);
     static const char *dpp_chirp_state_name(eDppChirpState state);
     /** Chirp-safe check of a chirp sent on freq (MHz) by sta_iface; unknown radio is unsafe. */
     bool dpp_chirp_freq_safe(const std::string &sta_iface, uint32_t freq);
+    /** EC 6.2.3 pause before the next iteration on ifaces, less their scan lead. */
+    std::chrono::milliseconds dpp_chirp_pause(const std::vector<std::string> &ifaces) const;
     // WATCH round counters for the round log; kept across RESTART.
     dpp_enrollee::sWatchRoundStats m_dpp_watch_stats;
     // Chirp-safe channels last logged per sta_iface; the log shows on target which channels
@@ -651,6 +677,10 @@ private:
     const int DPP_CHIRP_RECHECK_SECONDS       = 2;  // not eligible yet
     const int DPP_CHIRP_EP_SETTLE_SECONDS     = 20; // HAL attach -> first chirp
     const int DPP_CHIRP_HOLD_GRACE_SECONDS    = 12; // WAIT_WPS hold slack: RETRY + RECHECK
+    // A pass starts up to the scan lead of its bSTA before the pause ends: the supplicant scan
+    // delay before its first chirp, less the margin, at most the max. See dpp_chirp_pause().
+    const int DPP_CHIRP_SCAN_LEAD_MARGIN_MS   = 1500;
+    const int DPP_CHIRP_SCAN_LEAD_MAX_SECONDS = 10;
     // WAIT_WPS hold cap after the timeout expired; one cycle holds at most about 1340 s, WATCH
     // holds round after round until this cap.
     const int DPP_CHIRP_HOLD_MAX_SECONDS = 1800;
@@ -662,7 +692,12 @@ private:
     const int DPP_CHIRP_WATCH_SLOW_INTERVAL_SECONDS = 120; // outside the fast window
     const int DPP_CHIRP_WATCH_FAST_WINDOW_SECONDS   = 600; // after READY, a rise or a failed cycle
     const int DPP_CHIRP_CCE_FRESH_SECONDS           = 120; // CCE seen at most this long ago
-    // CCE frequencies of a target: logged, and the URI list of its target cycle passes.
+    // A ready CCE target waits for a CCE scan read of every radio at most one EndPoint settle
+    // plus one first scan read.
+    const int DPP_CHIRP_WATCH_DECIDE_MAX_SECONDS =
+        DPP_CHIRP_EP_SETTLE_SECONDS + DPP_CHIRP_WATCH_FIRST_READ_SECONDS;
+    // CCE frequencies of a target (each target of a cycle): logged, and the URI list of its
+    // target cycle passes.
     const size_t DPP_CHIRP_TARGET_MAX_FREQS = 8;
     // Target cycles started right after an answered last pass, per WATCH start.
     const unsigned DPP_CHIRP_ANSWERED_RESTARTS_MAX = 2;
@@ -774,11 +809,26 @@ public:
         eFreqType band                     = eFreqType::FREQ_UNKNOWN;
         dpp_enrollee::ChannelDfsMap channels;
     };
+    // A bSTA in its EndPoint settle time: not a chirp candidate yet, but a ready CCE target
+    // waits for its CCE scan read.
+    struct sDppSettlingRadio {
+        std::string iface;
+        std::chrono::steady_clock::time_point not_before;
+    };
+    /** Attached bSTAs still in their EndPoint settle time (bootstrap ID not needed). */
+    std::vector<sDppSettlingRadio> dpp_settling_radios(std::chrono::steady_clock::time_point now);
     /** Candidates in chirp order: preferred backhaul band first, then 5, 2.4 and 6 GHz. */
     std::vector<sDppChirpCandidate> dpp_chirp_candidates(std::chrono::steady_clock::time_point now);
     /** Read the scan results of a candidate (starts no scan) and return its CCE target. */
     dpp_enrollee::sCceTarget read_dpp_cce_target(const sDppChirpCandidate &candidate,
                                                  std::chrono::steady_clock::time_point now);
+    /**
+     * A ready CCE target waits until every radio, settling ones included, has a CCE scan read,
+     * at most until decide_by. True on wait, with wake set to the next useful round.
+     */
+    bool dpp_watch_target_wait(const std::vector<sDppChirpCandidate> &candidates,
+                               std::chrono::steady_clock::time_point now,
+                               std::chrono::steady_clock::time_point &wake);
     /** One WATCH round: a ready CCE target starts a cycle, else a due fallback, else scan. */
     void run_dpp_watch_round(const std::vector<sDppChirpCandidate> &candidates,
                              std::chrono::steady_clock::time_point now);
@@ -791,6 +841,11 @@ public:
     uint32_t dpp_cycle_bootstrap_id(const sDppChirpCandidate &candidate,
                                     std::chrono::steady_clock::time_point now,
                                     std::string &chan_list);
+    /**
+     * Passes of the running cycle: DPP_CHIRP_PASSES_PER_CYCLE for each target bSTA of the
+     * cycle; DPP_CHIRP_PASSES_PER_CYCLE for a fallback cycle.
+     */
+    int dpp_cycle_passes() const;
 #endif
 private:
     /**

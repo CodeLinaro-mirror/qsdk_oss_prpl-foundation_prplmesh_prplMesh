@@ -64,6 +64,40 @@ std::chrono::seconds watch_next_read(bool scan_pending, bool scan_started,
                                      std::chrono::seconds interval,
                                      std::chrono::seconds first_read);
 
+/** CCE scans one watch round started, by bSTA interface, and the ones that ended. */
+struct sWatchScanRound {
+    std::set<std::string> requested;
+    std::set<std::string> done;
+};
+
+/**
+ * The CCE scan of iface ended (done or failed). True only for the call that ends the last
+ * scan the round requested: the round can read the results at once instead of waiting for
+ * its next read. An iface the round did not request, or a repeated end, returns false.
+ */
+bool watch_scan_done(sWatchScanRound &round, const std::string &iface);
+
+/** A radio WATCH knows: a chirp candidate, or a bSTA still settling after its HAL attach. */
+struct sWatchRadio {
+    std::string iface;
+    bool settling  = false; // not a chirp candidate yet: never read
+    bool scan_read = false; // read after a CCE scan WATCH requested on it
+};
+
+/** Radios without a CCE scan read, comma separated in order ("wlan1,wlan0"); "" if none. */
+std::string watch_unread(const std::vector<sWatchRadio> &radios);
+
+enum class eWatchDecide { DECIDE, WAIT };
+
+/**
+ * A ready CCE target starts its cycle only once every radio has a CCE scan read, so the band
+ * order compares all radios. WAIT while one is unread and now < decide_by, then DECIDE with
+ * what is known. No radio: DECIDE.
+ */
+eWatchDecide watch_decide(const std::vector<sWatchRadio> &radios,
+                          std::chrono::steady_clock::time_point now,
+                          std::chrono::steady_clock::time_point decide_by);
+
 /** URI-channel fallback timer. */
 struct sFallbackTimer {
     bool armed = false;
@@ -111,6 +145,9 @@ struct sCceTarget {
     size_t bssids  = 0;              ///< Fresh CCE entries on safe channels.
     size_t unsafe  = 0;              ///< CCE entries on unsafe channels: never in freqs.
     std::chrono::steady_clock::time_point next_allowed{}; ///< Backoff end when not ready.
+    /// Strongest RSSI (dBm) of the counted (fresh safe) entries; only when rssi_known.
+    int8_t best_rssi = 0;
+    bool rssi_known  = false;
 };
 
 /**
@@ -131,6 +168,16 @@ sCceTarget cce_target_update(sCceTargetState &state, const std::vector<sCceScanE
  */
 void cce_target_failed(sCceTargetState &state, std::chrono::steady_clock::time_point now,
                        const std::vector<int> &steps);
+
+/** True when a bwl scan RSSI holds a level: negative dBm, not the UINT8_MAX "unknown" marker. */
+bool scan_rssi_known(int8_t rssi);
+
+/**
+ * The ready targets of a WATCH round, ranked, as indices into targets (candidate band order):
+ * more fresh CCE BSSIDs first; then a known RSSI before an unknown one, the stronger first;
+ * then the band order. Targets that are not ready are left out.
+ */
+std::vector<size_t> cce_target_order(const std::vector<sCceTarget> &targets);
 
 } // namespace dpp_enrollee
 } // namespace beerocks
