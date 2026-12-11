@@ -53,10 +53,6 @@
 
 #include <algorithm>
 #include <cerrno>
-#if defined(USE_PRPLMESH_WHM)
-#include <openssl/crypto.h>
-#include <openssl/evp.h>
-#endif
 #include <set>
 #include <utility>
 
@@ -1826,11 +1822,8 @@ void BackhaulManager::prepare_dpp_enrollee()
         bwl::sta_dpp::sBootstrapResult result;
         const bool registered =
             info->sta_wlan_hal->dpp_bootstrap_gen(key.value, channels.chan_list, result);
-        if (!key.value.empty())
-            OPENSSL_cleanse(&key.value[0], key.value.size());
-        key.value.clear();
-        if (!registered || !result.ok || !result.id ||
-            !dpp_enrollee::uri_matches_key(result.uri, m_dpp_key_store)) {
+        mapf::crypto::secure_clear(key.value);
+        if (!registered || !result.ok || !result.id || !m_dpp_key_store.matches(result.uri)) {
             LOG(WARNING) << "DPP bootstrap registration rejected iface=" << iface;
             cache.retry_after = std::chrono::steady_clock::now() + std::chrono::seconds(10);
             continue;
@@ -1865,7 +1858,7 @@ bool BackhaulManager::get_local_bootstrap_uri(std::string &uri, std::string &err
         err_string = std::string("DPP key store: ") + dpp_enrollee::to_string(key_result);
         return false;
     }
-    uri = dpp_enrollee::build_bootstrap_uri(m_dpp_key_store.public_key_der());
+    uri = m_dpp_key_store.bootstrap_uri();
     if (uri.empty()) {
         err_string = "failed to build the DPP bootstrap URI";
         return false;

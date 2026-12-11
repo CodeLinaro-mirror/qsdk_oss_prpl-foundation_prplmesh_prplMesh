@@ -9,21 +9,16 @@
 #ifndef _DPP_ENROLLEE_KEYSTORE_H_
 #define _DPP_ENROLLEE_KEYSTORE_H_
 
-#include <openssl/crypto.h>
-#include <openssl/evp.h>
+#include <bcl/beerocks_secure_file.h>
+#include <mapf/common/ec_key.h>
+#include <mapf/common/secure_clear.h>
 
 #include <cstdint>
-#include <memory>
 #include <string>
 #include <vector>
 
 namespace beerocks {
 namespace dpp_enrollee {
-
-struct EvpPkeyDeleter {
-    void operator()(EVP_PKEY *key) const { EVP_PKEY_free(key); }
-};
-using EvpPkeyPtr = std::unique_ptr<EVP_PKEY, EvpPkeyDeleter>;
 
 /** Result of DppEnrolleeKeyStore::load_or_create(). */
 enum class eKeyStoreResult {
@@ -40,104 +35,72 @@ const char *to_string(eKeyStoreResult result);
 /** True when the result leaves a usable key loaded. */
 bool is_success(eKeyStoreResult result);
 
+/** Private-key hex copy that is wiped when it goes out of scope. */
+struct PrivateKeyCopy {
+    std::string value;
+    PrivateKeyCopy() = default;
+    ~PrivateKeyCopy() { mapf::crypto::secure_clear(value); }
+    PrivateKeyCopy(const PrivateKeyCopy &) = delete;
+    PrivateKeyCopy &operator=(const PrivateKeyCopy &) = delete;
+};
+
+/** Store file text: "[dpp_enrollee_keys]\nbootstrap_key=<hex>\n". */
+std::string build_store_content(const std::string &private_key_hex);
+
+/** Reads bootstrap_key from [dpp_enrollee_keys]. The key itself is not validated. */
+bool parse_store_content(const std::string &content, std::string &private_key_hex);
+
 /**
- * Persistent DPP Enrollee bootstrap key of this agent: one P-256 key shared by all backhaul
- * EndPoints. Nothing touches the disk until load_or_create() is called, so callers that are not
- * eligible (gateway, wired backhaul) never create the store. This class does not log; callers
- * log the result and message. Messages never contain private key material.
+ * Persistent P-256 bootstrapping key of the DPP Enrollee (Agent bSTA).
+ *
+ * The file holds the DER ECPrivateKey as hex in an INI section, is owner-only (0600) and is
+ * written atomically by beerocks::SecureFile. The key is kept in a mapf::crypto::EcKey.
+ * The constructor does not touch the disk.
  */
 class DppEnrolleeKeyStore {
 public:
-    /** Install path + "share/prplmesh_dpp_enrollee_keystore", or empty if the install path is unknown. */
+    /** <install path>/share/prplmesh_dpp_enrollee_keystore, or empty when unknown. */
     static std::string default_path();
 
     explicit DppEnrolleeKeyStore(std::string path);
-    ~DppEnrolleeKeyStore();
-    DppEnrolleeKeyStore(const DppEnrolleeKeyStore &) = delete;
-    DppEnrolleeKeyStore &operator=(const DppEnrolleeKeyStore &) = delete;
-
     /**
-     * Loads the stored key, or creates one if the file is missing or invalid.
-     * Does nothing more once a key is loaded. message explains non-LOADED results and warnings.
+     * Loads the stored key or creates one. Once a key is loaded, later calls return LOADED
+     * without disk I/O. @a message gets a warning or error text, or is cleared.
      */
     eKeyStoreResult load_or_create(std::string &message);
 
     bool is_loaded() const { return static_cast<bool>(m_key); }
     const std::string &path() const { return m_path; }
 
-    /** Private key as RFC 5915 DER hex, for the bootstrap registration call only. Clear the copy after use. */
+    /** Loaded key, or an empty EcKey. */
+    const mapf::crypto::EcKey &key() const { return m_key; }
+
+    /** Copies the private key (DER ECPrivateKey hex) into @a out. Caller must wipe it. */
     bool get_private_key_hex(std::string &out) const;
 
-    /** Compressed SubjectPublicKeyInfo DER (59 bytes for P-256), the form used in the URI K:. */
-    const std::vector<uint8_t> &public_key_der() const { return m_public_der; }
+    /** Compressed SubjectPublicKeyInfo DER (59 bytes); empty when no key is loaded. */
+    const std::vector<uint8_t> &public_key_der() const { return m_public_key_der; }
 
-    /** SHA-256 of public_key_der() as lowercase hex; equals the supplicant DPP_BOOTSTRAP_INFO pkhash. */
+    /** Lowercase hex SHA-256 of the compressed SPKI; empty when no key is loaded. */
     const std::string &pkhash_hex() const { return m_pkhash_hex; }
 
-    /** True if spki_der (compressed or uncompressed, e.g. a decoded URI K:) holds this public key. */
-    bool matches_public_key_der(const std::vector<uint8_t> &spki_der) const;
+    /** True when the K: key of @a uri is the loaded public key (any point encoding). */
+    bool matches(const std::string &uri) const;
+
+    /** "DPP:V:2;K:<base64 SPKI>;;" of the loaded key; empty when no key is loaded. */
+    std::string bootstrap_uri() const;
 
 private:
-    bool set_key(EvpPkeyPtr key);
+    bool use_key(mapf::crypto::EcKey key);
     eKeyStoreResult create_and_store(bool replacing, std::string &message);
     void clear();
 
     std::string m_path;
-    EvpPkeyPtr m_key;
-    std::vector<uint8_t> m_public_der;
+    beerocks::SecureFile m_file;
+    mapf::crypto::EcKey m_key;
+    std::vector<uint8_t> m_public_key_der;
     std::string m_pkhash_hex;
 };
-
-/** Private key copy for one registration call (get_private_key_hex()); cleansed on destruction. */
-struct PrivateKeyCopy {
-    std::string value;
-    PrivateKeyCopy() = default;
-    // Key material: never copied.
-    PrivateKeyCopy(const PrivateKeyCopy &) = delete;
-    PrivateKeyCopy &operator=(const PrivateKeyCopy &) = delete;
-    ~PrivateKeyCopy()
-    {
-        if (!value.empty())
-            OPENSSL_cleanse(&value[0], value.size());
-    }
-};
-
-// Helpers, exposed for unit tests.
-
-/** Generates a new P-256 key. */
-bool generate_p256_key(EvpPkeyPtr &out);
-
-/** Parses RFC 5915 DER hex; accepts only a valid P-256 private key. */
-bool parse_private_key_hex(const std::string &hex, EvpPkeyPtr &out);
-
-/** Encodes an EC private key as RFC 5915 DER hex (lowercase). */
-bool encode_private_key_hex(EVP_PKEY *key, std::string &out_hex);
-
-/** Builds the compressed SubjectPublicKeyInfo DER of a P-256 key (59 bytes). */
-bool compressed_public_key_der(EVP_PKEY *key, std::vector<uint8_t> &out);
-
-/** Reads bootstrap_key from the [dpp_enrollee_keys] section; false if absent or not even-length hex. */
-bool parse_store_content(const std::string &content, std::string &key_hex);
-
-/** Store file content for key_hex. */
-std::string build_store_content(const std::string &key_hex);
-
-/**
- * Decodes the K: public key of a DPP URI ("DPP:...;K:<base64>;...;;") into
- * SubjectPublicKeyInfo DER.
- * Accepts standard base64 with or without '=' padding, and the URL-safe alphabet.
- * False if the URI framing is wrong, K: is missing or repeated, or K: is not valid base64.
- */
-bool decode_uri_public_key(const std::string &uri, std::vector<uint8_t> &der);
-
-/** True if the K: key of uri is the key held by store. */
-bool uri_matches_key(const std::string &uri, const DppEnrolleeKeyStore &store);
-
-/**
- * Builds the minimal bootstrap URI "DPP:V:2;K:<base64>;;" for public_der (standard base64 with
- * '=' padding). Empty if public_der is empty or cannot be encoded.
- */
-std::string build_bootstrap_uri(const std::vector<uint8_t> &public_der);
 
 } // namespace dpp_enrollee
 } // namespace beerocks
