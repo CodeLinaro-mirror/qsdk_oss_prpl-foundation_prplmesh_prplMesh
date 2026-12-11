@@ -9,6 +9,7 @@
 #ifndef _DPP_ENROLLEE_KEYSTORE_H_
 #define _DPP_ENROLLEE_KEYSTORE_H_
 
+#include <openssl/crypto.h>
 #include <openssl/evp.h>
 
 #include <cstdint>
@@ -85,6 +86,20 @@ private:
     EvpPkeyPtr m_key;
     std::vector<uint8_t> m_public_der;
     std::string m_pkhash_hex;
+};
+
+/** Private key copy for one registration call (get_private_key_hex()); cleansed on destruction. */
+struct PrivateKeyCopy {
+    std::string value;
+    PrivateKeyCopy() = default;
+    // Key material: never copied.
+    PrivateKeyCopy(const PrivateKeyCopy &) = delete;
+    PrivateKeyCopy &operator=(const PrivateKeyCopy &) = delete;
+    ~PrivateKeyCopy()
+    {
+        if (!value.empty())
+            OPENSSL_cleanse(&value[0], value.size());
+    }
 };
 
 // Helpers, exposed for unit tests.
