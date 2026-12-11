@@ -4569,9 +4569,6 @@ void BackhaulManager::handle_dev_reset_default(
         return;
     }
 
-    // Store socket descriptor to send reply to UCC client when command processing is completed.
-    m_dev_reset_default_fd = fd;
-
     // Get the HAL for the connected wireless interface and, if any, disconnect the interface
     auto active_hal = get_wireless_hal();
     if (active_hal) {
@@ -4596,6 +4593,9 @@ void BackhaulManager::handle_dev_reset_default(
 
         if (!radio_info->sta_wlan_hal->clear_persistent_profiles()) {
             LOG(ERROR) << "Failed to clear persistent profiles for " << radio_info->hostap_iface;
+            m_agent_ucc_listener->send_reply(
+                fd, beerocks::beerocks_ucc_listener::command_failed_error_string);
+            return;
         }
 
         LOG(TRACE) << "Clearing non associated devices for radio " << radio_info->hostap_iface;
@@ -4692,6 +4692,7 @@ void BackhaulManager::handle_dev_reset_default(
         return;
     }
 
+    m_dev_reset_default_fd        = fd;
     m_selected_backhaul           = "";
     m_is_in_reset_state           = true;
     m_dev_reset_default_completed = false;
