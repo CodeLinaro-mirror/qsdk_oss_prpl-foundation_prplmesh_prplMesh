@@ -9,17 +9,11 @@
 #include "dpp_internal.h"
 
 #include <bcl/beerocks_string_utils.h>
+#include <mapf/common/base64url.h>
 
-#include <openssl/bn.h>
-#include <openssl/crypto.h>
-#include <openssl/ec.h>
 #include <openssl/evp.h>
 #include <openssl/obj_mac.h>
 #include <openssl/sha.h>
-#include <openssl/x509.h>
-#if OPENSSL_VERSION_NUMBER >= 0x30000000L
-#include <openssl/core_names.h>
-#endif
 
 #include <ctime>
 
@@ -31,27 +25,7 @@ std::string base64url_encode(const uint8_t *data, size_t len)
     if (!data || len == 0) {
         return {};
     }
-
-    std::string out;
-    out.resize(4 * ((len + 2) / 3));
-    int out_len = EVP_EncodeBlock(reinterpret_cast<unsigned char *>(&out[0]), data, len);
-    if (out_len <= 0) {
-        return {};
-    }
-    out.resize(static_cast<size_t>(out_len));
-
-    for (auto &ch : out) {
-        if (ch == '+') {
-            ch = '-';
-        } else if (ch == '/') {
-            ch = '_';
-        }
-    }
-    while (!out.empty() && out.back() == '=') {
-        out.pop_back();
-    }
-
-    return out;
+    return mapf::encoding::base64url_encode(data, len);
 }
 
 bool parse_rfc3339_utc(const std::string &value, std::time_t &epoch)
@@ -74,85 +48,46 @@ bool parse_rfc3339_utc(const std::string &value, std::time_t &epoch)
     return true;
 }
 
+namespace {
+
+/**
+ * @brief Check that hex is a non-empty, even-length string of hex digits.
+ */
+bool is_hex_bytes(const std::string &hex)
+{
+    return !hex.empty() && (hex.size() % 2) == 0 &&
+           beerocks::string_utils::has_only_hex_digits(hex);
+}
+
+} // namespace
+
 bool parse_ec_pubkey_hex(const std::string &hex, DppKeyPtr &out)
 {
-    if (hex.empty() || (hex.size() % 2) != 0 || !beerocks::string_utils::has_only_hex_digits(hex)) {
+    if (!is_hex_bytes(hex)) {
         return false;
     }
 
-    auto key_bytes           = beerocks::string_utils::hex_to_bytes<std::vector<uint8_t>>(hex);
-    const unsigned char *ptr = key_bytes.data();
-    EVP_PKEY *pkey           = d2i_PUBKEY(nullptr, &ptr, key_bytes.size());
-    if (!pkey || EVP_PKEY_base_id(pkey) != EVP_PKEY_EC) {
-        EVP_PKEY_free(pkey);
+    const auto der = beerocks::string_utils::hex_to_bytes<std::vector<uint8_t>>(hex);
+    mapf::crypto::EcKey key;
+    if (!mapf::crypto::EcKey::from_public_der(der.data(), der.size(), key)) {
         return false;
     }
-    out.reset(pkey);
+    out = key.release();
     return true;
 }
 
 bool derive_pubkey_hex_from_private(const std::string &hex, std::string &out_hex)
 {
     out_hex.clear();
-    if (hex.empty() || (hex.size() % 2) != 0 || !beerocks::string_utils::has_only_hex_digits(hex)) {
-        return false;
-    }
 
-    auto key_bytes           = beerocks::string_utils::hex_to_bytes<std::vector<uint8_t>>(hex);
-    const unsigned char *ptr = key_bytes.data();
     DppKeyPtr pkey;
-
-#if OPENSSL_VERSION_NUMBER < 0x30000000L
-    EC_KEY *ec_key = d2i_ECPrivateKey(nullptr, &ptr, key_bytes.size());
-    if (!ec_key) {
+    if (!parse_ec_private_key_hex(hex, pkey)) {
         return false;
     }
 
-    if (!EC_KEY_get0_public_key(ec_key)) {
-        const EC_GROUP *group = EC_KEY_get0_group(ec_key);
-        const BIGNUM *priv    = EC_KEY_get0_private_key(ec_key);
-        if (!group || !priv) {
-            EC_KEY_free(ec_key);
-            return false;
-        }
-
-        std::unique_ptr<EC_POINT, decltype(&EC_POINT_free)> pub(EC_POINT_new(group), EC_POINT_free);
-        if (!pub || EC_POINT_mul(group, pub.get(), priv, nullptr, nullptr, nullptr) != 1 ||
-            EC_KEY_set_public_key(ec_key, pub.get()) != 1) {
-            EC_KEY_free(ec_key);
-            return false;
-        }
-    }
-
-    pkey.reset(EVP_PKEY_new());
-    if (!pkey || EVP_PKEY_set1_EC_KEY(pkey.get(), ec_key) != 1) {
-        EC_KEY_free(ec_key);
-        return false;
-    }
-    EC_KEY_free(ec_key);
-#else
-    EVP_PKEY *raw = d2i_PrivateKey(EVP_PKEY_EC, nullptr, &ptr, key_bytes.size());
-    if (!raw) {
-        return false;
-    }
-    pkey.reset(raw);
-
-    size_t pub_len = 0;
-    if (EVP_PKEY_get_octet_string_param(pkey.get(), OSSL_PKEY_PARAM_PUB_KEY, nullptr, 0,
-                                        &pub_len) != 1 ||
-        pub_len == 0) {
-        return false;
-    }
-#endif
-
-    int len = i2d_PUBKEY(pkey.get(), nullptr);
-    if (len <= 0) {
-        return false;
-    }
-
-    std::vector<uint8_t> der(len);
-    auto *ptr_out = der.data();
-    if (i2d_PUBKEY(pkey.get(), &ptr_out) != len) {
+    std::vector<uint8_t> der;
+    if (!mapf::crypto::EcKey::public_der_of(pkey.get(),
+                                            mapf::crypto::EcKey::PointFormat::Uncompressed, der)) {
         return false;
     }
 
@@ -190,44 +125,10 @@ bool curve_info_by_nid(int nid, DppCurveInfo &info)
 
 bool ec_curve_info(EVP_PKEY *key, DppCurveInfo &info)
 {
-    if (!key) {
-        return false;
-    }
-
-#if OPENSSL_VERSION_NUMBER < 0x30000000L
-    EC_KEY *ec_key        = EVP_PKEY_get0_EC_KEY(key);
-    const EC_GROUP *group = ec_key ? EC_KEY_get0_group(ec_key) : nullptr;
-    return group && curve_info_by_nid(EC_GROUP_get_curve_name(group), info);
-#else
-    char group_name[64] = {};
-    size_t group_len    = 0;
-    if (EVP_PKEY_get_utf8_string_param(key, OSSL_PKEY_PARAM_GROUP_NAME, group_name,
-                                       sizeof(group_name), &group_len) == 1 &&
-        group_len > 0) {
-        const std::string group(group_name, group_len);
-        if (group == "prime256v1" || group == "secp256r1") {
-            return curve_info_by_nid(NID_X9_62_prime256v1, info);
-        }
-        if (group == "secp384r1") {
-            return curve_info_by_nid(NID_secp384r1, info);
-        }
-        if (group == "secp521r1") {
-            return curve_info_by_nid(NID_secp521r1, info);
-        }
-    }
-
-    // Fall back to the key size when the group name is missing or unknown.
-    switch (EVP_PKEY_get_bits(key)) {
-    case 256:
-        return curve_info_by_nid(NID_X9_62_prime256v1, info);
-    case 384:
-        return curve_info_by_nid(NID_secp384r1, info);
-    case 521:
-        return curve_info_by_nid(NID_secp521r1, info);
-    default:
-        return false;
-    }
-#endif
+    mapf::crypto::EcCurve curve = mapf::crypto::EcCurve::P256;
+    mapf::crypto::EcCurveInfo shared{};
+    return mapf::crypto::EcKey::curve_of(key, curve) && mapf::crypto::curve_info(curve, shared) &&
+           curve_info_by_nid(shared.nid, info);
 }
 
 bool ec_key_info(EVP_PKEY *key, std::string &alg, const EVP_MD *&md, size_t &sig_part_len)
@@ -264,49 +165,16 @@ bool compute_csign_kid(const std::string &csign_pub_hex, std::string &kid)
         return false;
     }
 
-#if OPENSSL_VERSION_NUMBER < 0x30000000L
-    EC_KEY *ec_key = EVP_PKEY_get0_EC_KEY(pkey.get());
-    if (!ec_key) {
-        return false;
-    }
-    const EC_GROUP *group = EC_KEY_get0_group(ec_key);
-    const EC_POINT *point = EC_KEY_get0_public_key(ec_key);
-    if (!group || !point) {
-        return false;
-    }
-    size_t pub_len =
-        EC_POINT_point2oct(group, point, POINT_CONVERSION_UNCOMPRESSED, nullptr, 0, nullptr);
-    if (pub_len == 0) {
-        return false;
-    }
-    std::vector<uint8_t> pub(pub_len);
-    if (EC_POINT_point2oct(group, point, POINT_CONVERSION_UNCOMPRESSED, pub.data(), pub.size(),
-                           nullptr) != pub_len) {
-        return false;
-    }
-#else
-    BIGNUM *x_raw = nullptr;
-    BIGNUM *y_raw = nullptr;
-    if (EVP_PKEY_get_bn_param(pkey.get(), OSSL_PKEY_PARAM_EC_PUB_X, &x_raw) != 1 ||
-        EVP_PKEY_get_bn_param(pkey.get(), OSSL_PKEY_PARAM_EC_PUB_Y, &y_raw) != 1) {
+    std::vector<uint8_t> xy;
+    if (!mapf::crypto::EcKey::public_xy_of(pkey.get(), xy)) {
         return false;
     }
 
-    std::unique_ptr<BIGNUM, decltype(&BN_free)> x_bn(x_raw, BN_free);
-    std::unique_ptr<BIGNUM, decltype(&BN_free)> y_bn(y_raw, BN_free);
-
-    const size_t coord_len = (EVP_PKEY_get_bits(pkey.get()) + 7) / 8;
-    if (coord_len == 0) {
-        return false;
-    }
-
-    std::vector<uint8_t> pub(1 + 2 * coord_len);
-    pub[0] = 0x04;
-    if (BN_bn2binpad(x_bn.get(), pub.data() + 1, coord_len) <= 0 ||
-        BN_bn2binpad(y_bn.get(), pub.data() + 1 + coord_len, coord_len) <= 0) {
-        return false;
-    }
-#endif
+    // Uncompressed point: 0x04 || X || Y.
+    std::vector<uint8_t> pub;
+    pub.reserve(1 + xy.size());
+    pub.push_back(0x04);
+    pub.insert(pub.end(), xy.begin(), xy.end());
 
     uint8_t hash[SHA256_DIGEST_LENGTH] = {};
     SHA256(pub.data(), pub.size(), hash);
@@ -316,67 +184,26 @@ bool compute_csign_kid(const std::string &csign_pub_hex, std::string &kid)
 
 bool parse_ec_private_key_hex(const std::string &hex, DppKeyPtr &out)
 {
-    if (hex.empty() || (hex.size() % 2) != 0 || !beerocks::string_utils::has_only_hex_digits(hex)) {
+    if (!is_hex_bytes(hex)) {
         return false;
     }
 
-    auto key_bytes           = beerocks::string_utils::hex_to_bytes<std::vector<uint8_t>>(hex);
-    const unsigned char *ptr = key_bytes.data();
-#if OPENSSL_VERSION_NUMBER < 0x30000000L
-    EC_KEY *ec_key = d2i_ECPrivateKey(nullptr, &ptr, key_bytes.size());
-    if (!ec_key) {
-        return false;
+    // The DER names its curve; try each supported one.
+    for (const auto curve :
+         {mapf::crypto::EcCurve::P256, mapf::crypto::EcCurve::P384, mapf::crypto::EcCurve::P521}) {
+        mapf::crypto::EcKey key;
+        if (mapf::crypto::EcKey::from_private_hex(curve, hex, key)) {
+            out = key.release();
+            return true;
+        }
     }
-    EVP_PKEY *pkey = EVP_PKEY_new();
-    if (!pkey || EVP_PKEY_set1_EC_KEY(pkey, ec_key) != 1) {
-        EC_KEY_free(ec_key);
-        EVP_PKEY_free(pkey);
-        return false;
-    }
-    EC_KEY_free(ec_key);
-#else
-    EVP_PKEY *pkey = d2i_PrivateKey(EVP_PKEY_EC, nullptr, &ptr, key_bytes.size());
-    if (!pkey) {
-        return false;
-    }
-#endif
-    out.reset(pkey);
-    return true;
+    return false;
 }
 
 bool encode_ec_private_key_hex(DppKey *key, std::string &out_hex)
 {
     out_hex.clear();
-    if (!key || EVP_PKEY_base_id(key) != EVP_PKEY_EC) {
-        return false;
-    }
-
-#if OPENSSL_VERSION_NUMBER < 0x30000000L
-    EC_KEY *ec_key = EVP_PKEY_get0_EC_KEY(key);
-    if (!ec_key) {
-        return false;
-    }
-    const int der_len = i2d_ECPrivateKey(ec_key, nullptr);
-#else
-    const int der_len = i2d_PrivateKey(key, nullptr);
-#endif
-    if (der_len <= 0) {
-        return false;
-    }
-
-    std::vector<uint8_t> der(der_len);
-    auto *ptr = der.data();
-#if OPENSSL_VERSION_NUMBER < 0x30000000L
-    const int written = i2d_ECPrivateKey(ec_key, &ptr);
-#else
-    const int written = i2d_PrivateKey(key, &ptr);
-#endif
-    if (written == der_len) {
-        out_hex = beerocks::string_utils::bytes_to_hex_string(der.data(), der.size());
-    }
-    OPENSSL_cleanse(der.data(), der.size());
-    return !out_hex.empty();
+    return mapf::crypto::EcKey::private_hex_of(key, out_hex) && !out_hex.empty();
 }
-
 } // namespace controller_dpp
 } // namespace son

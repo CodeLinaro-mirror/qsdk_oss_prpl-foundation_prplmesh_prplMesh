@@ -28,7 +28,6 @@ public:
 
     /** @brief Wipe all strings, as clear() does. */
     ~IniDocument();
-
     IniDocument(const IniDocument &) = delete;
     IniDocument &operator=(const IniDocument &) = delete;
 

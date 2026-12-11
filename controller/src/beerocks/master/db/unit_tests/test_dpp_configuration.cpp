@@ -837,7 +837,7 @@ TEST_F(DppConfigurationTest, JwsParameterAndUnsupportedCurveGuards)
     pub.clear();
     EXPECT_FALSE(dpp::build_signed_connector_from_payload(unsupported.get(), payload, connector,
                                                           pub, kid, error));
-    EXPECT_EQ("Unsupported C-sign key", error);
+    EXPECT_EQ("Failed computing connector kid", error);
 }
 
 // PUBLIC_INTERFACE
@@ -947,7 +947,7 @@ TEST_F(DppConfigurationTest, PublicOnlySignerFailsBothConnectorBuilders)
 }
 
 // PUBLIC_INTERFACE
-/** Unsupported signing and network-access curves fail at their distinct builder stages. */
+/** Keys on unsupported curves are rejected when the builders parse them. */
 TEST_F(DppConfigurationTest, UnsupportedCurvesInPrivateKeyConnectorBuilder)
 {
     initialize();
@@ -957,19 +957,19 @@ TEST_F(DppConfigurationTest, UnsupportedCurvesInPrivateKeyConnectorBuilder)
     std::string connector = "stale", pub, netpub;
     EXPECT_FALSE(dpp::build_signed_connector(unsupported.get(), private_hex(netaccess.get()), "sta",
                                              "", 0, connector, pub, netpub, error));
-    EXPECT_EQ("Unsupported C-sign key", error);
+    EXPECT_EQ("Failed computing connector kid", error);
     EXPECT_TRUE(connector.empty());
     pub.clear();
     netpub.clear();
     EXPECT_FALSE(dpp::build_signed_connector(csign.get(), private_hex(unsupported.get()), "sta", "",
                                              0, connector, pub, netpub, error));
-    EXPECT_EQ("Unsupported EC curve", error);
+    EXPECT_EQ("Failed deriving netAccessKey public key", error);
     EXPECT_TRUE(connector.empty());
-    EXPECT_FALSE(netpub.empty()); // DER derivation succeeded before JWK conversion failed.
+    EXPECT_TRUE(netpub.empty());
 }
 
 // PUBLIC_INTERFACE
-/** Configuration assembly forwards payload/role errors and rejects unsupported ppKey curves. */
+/** Configuration assembly forwards payload/role errors and rejects keys on unsupported curves. */
 TEST_F(DppConfigurationTest, ConfigurationObjectFailurePropagation)
 {
     initialize();
@@ -998,11 +998,11 @@ TEST_F(DppConfigurationTest, ConfigurationObjectFailurePropagation)
     ASSERT_TRUE(dpp::generate_ec_key(NID_secp224r1, unsupported));
     EXPECT_FALSE(dpp::build_dpp_configuration_object(csign.get(), private_hex(unsupported.get()),
                                                      payload, "41", "", "", object, error));
-    EXPECT_EQ("Unsupported EC curve", error);
+    EXPECT_EQ("Invalid ppKey", error);
     EXPECT_TRUE(object.empty());
     EXPECT_FALSE(dpp::build_dpp_configuration_object(unsupported.get(), "", payload, "41", "", "",
                                                      object, error));
-    EXPECT_EQ("Unsupported C-sign key", error);
+    EXPECT_EQ("Failed computing connector kid", error);
     EXPECT_TRUE(object.empty());
 }
 

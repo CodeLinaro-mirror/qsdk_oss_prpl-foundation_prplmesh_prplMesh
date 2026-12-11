@@ -9,6 +9,7 @@
 #ifndef _CONTROLLER_DPP_PROTOCOL_H_
 #define _CONTROLLER_DPP_PROTOCOL_H_
 
+#include <mapf/common/ec_key.h>
 #include <openssl/evp.h>
 
 #include <cstdint>
@@ -24,18 +25,8 @@ namespace controller_dpp {
 /** @brief OpenSSL key type used for DPP keys. */
 using DppKey = EVP_PKEY;
 
-/** @brief unique_ptr deleter that frees a DppKey with EVP_PKEY_free(). */
-struct DppKeyDeleter {
-    /**
-     * @brief Free an OpenSSL key; used as the DppKeyPtr deleter.
-     *
-     * @param[in] key Key to free; nullptr is allowed.
-     */
-    void operator()(DppKey *key) const { EVP_PKEY_free(key); }
-};
-
 /** @brief Owning pointer to an OpenSSL key, freed with EVP_PKEY_free(). */
-using DppKeyPtr = std::unique_ptr<DppKey, DppKeyDeleter>;
+using DppKeyPtr = mapf::crypto::EvpPkeyPtr;
 
 /**
  * @brief Optional fields for build_dpp_configuration_object().
