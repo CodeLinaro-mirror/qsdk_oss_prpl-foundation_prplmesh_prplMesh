@@ -42,7 +42,10 @@ public:
         Primary_VLAN_ID_Changed,
 
         // Payload: sta_dpp::sEnrolleeEvent. Appended so existing values keep their numbers.
-        Dpp_Enrollee_Event
+        Dpp_Enrollee_Event,
+
+        // Payload: sta_dpp::sCceScanDone. End of a scan started by request_dpp_cce_scan().
+        Dpp_Cce_Scan_Done
     };
 
     using ChannelFreqPair = std::pair<uint8_t, beerocks::eFreqType>;
@@ -154,8 +157,9 @@ public:
      * @brief Request one radio scan for the DPP CCE watcher, without preempting any scan.
      *
      * Refused, with no side effect, while a scan of this HAL or of the platform runs or when
-     * that cannot be read. Never stops a scan. The request is not tracked: results are read
-     * later with get_scan_results(), and a completion does not change the regular-scan state.
+     * that cannot be read. Never stops a scan. Results are read with get_scan_results(); the
+     * end of a started scan is reported with Event::Dpp_Cce_Scan_Done and does not change the
+     * regular-scan state.
      *
      * @return true if a scan was started. Backends without CCE scan metadata return false.
      */
