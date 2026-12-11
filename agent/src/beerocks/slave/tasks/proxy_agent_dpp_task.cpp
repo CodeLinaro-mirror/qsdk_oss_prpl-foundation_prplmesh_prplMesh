@@ -1,5 +1,6 @@
 #include "proxy_agent_dpp_task.h"
 #include "../son_slave_thread.h"
+#include "dpp_cce_forward.h"
 #include <tlvf/wfa_map/tlvDppCceIndication.h>
 #include <tlvf/wfa_map/tlvProfile2ErrorCode.h>
 
@@ -45,12 +46,16 @@ void ProxyAgentDppTask::handle_dpp_cce_indication(ieee1905_1::CmduMessageRx &cmd
         return;
     }
 
+    std::vector<std::string> ifaces;
     for (auto radio : db->get_radios_list()) {
-        auto ap_manager_fd = m_btl_ctx.get_ap_manager_fd(radio->front.iface_name);
-        if (!m_btl_ctx.forward_cmdu_to_uds(ap_manager_fd, cmdu_rx)) {
-            LOG(ERROR) << "Failed to forward message to ap_manager";
-            return;
-        }
+        ifaces.push_back(radio->front.iface_name);
+    }
+    // Forward to every radio: one failed radio must not keep the others on the old CCE state.
+    auto failed = dpp_cce::forward_cce_indication(ifaces, [&](const std::string &iface) {
+        return m_btl_ctx.forward_cmdu_to_uds(m_btl_ctx.get_ap_manager_fd(iface), cmdu_rx);
+    });
+    for (const auto &iface : failed) {
+        LOG(ERROR) << "Failed to forward DPP CCE Indication to ap_manager of " << iface;
     }
 }
 
