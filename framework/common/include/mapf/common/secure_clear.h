@@ -74,7 +74,7 @@ public:
     SecureClearGuard &operator=(const SecureClearGuard &) = delete;
 
 private:
-    T &m_secret;
+    T &m_secret; ///< Guarded secret
 };
 
 } // namespace crypto

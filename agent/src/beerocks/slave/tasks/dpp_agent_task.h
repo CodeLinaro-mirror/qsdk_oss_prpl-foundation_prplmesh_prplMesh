@@ -36,7 +36,7 @@ public:
     /**
      * @brief Send a CMDU to the Controller.
      *
-     * @param cmdu_tx CMDU to send.
+     * @param[in] cmdu_tx CMDU to send.
      * @return true on success, false otherwise.
      */
     virtual bool send_dpp_cmdu_to_controller(ieee1905_1::CmduMessageTx &cmdu_tx) = 0;
@@ -44,9 +44,9 @@ public:
     /**
      * @brief Send a raw DPP frame to hostapd over the DPP-over-TCP relay.
      *
-     * @param tcp_type  hostapd TCP frame type (802.11 Public Action field).
-     * @param frame     Frame body, without the TCP type byte.
-     * @param frame_len Length of the frame body in bytes.
+     * @param[in] tcp_type  hostapd TCP frame type (802.11 Public Action field).
+     * @param[in] frame     Frame body, without the TCP type byte.
+     * @param[in] frame_len Length of the frame body in bytes.
      * @return true on success, false if the relay HAL is not started or the send failed.
      */
     virtual bool send_dpp_frame_to_hostapd(uint8_t tcp_type, const uint8_t *frame,
@@ -85,6 +85,9 @@ public:
      *
      * Only stores @p ctx and @p cmdu_tx, by reference: both must outlive the task. The Agent's
      * slave_thread is the context and owns the buffer and the task, so this holds there.
+     *
+     * @param[in] ctx     Agent services used by the task.
+     * @param[in] cmdu_tx Buffer used to build the CMDUs sent to the Controller.
      */
     DppAgentTask(DppAgentTaskContext &ctx, ieee1905_1::CmduMessageTx &cmdu_tx);
 
@@ -94,7 +97,17 @@ public:
      * @brief Handle incoming CMDU messages (downlink from Controller).
      *
      * Handles PROXIED_ENCAP_DPP_MESSAGE from the Controller and forwards the
-     * encapsulated DPP frame to hostapd via the relay HAL.
+     * encapsulated DPP frame to hostapd via the relay HAL. Messages that do not come from the
+     * Controller, and frames that only travel Enrollee -> Controller, are dropped.
+     *
+     * @param[in] cmdu_rx        Received CMDU.
+     * @param[in] iface_index    Receiving interface index (unused).
+     * @param[in] dst_mac        Destination MAC (unused).
+     * @param[in] src_mac        Sender AL MAC, compared with the Controller AL MAC.
+     * @param[in] fd             Socket the CMDU came from (unused).
+     * @param[in] beerocks_header Beerocks header, if any (unused).
+     * @return true if the message is a PROXIED_ENCAP_DPP_MESSAGE (handled or dropped), false
+     * for any other message type.
      */
     bool handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx, uint32_t iface_index,
                      const sMacAddr &dst_mac, const sMacAddr &src_mac, int fd,
@@ -109,21 +122,30 @@ public:
     /**
      * @brief Notify the task that a DPP frame was received from hostapd via the relay HAL.
      *
-     * @param tcp_type  TCP type byte (first byte of payload after length header).
-     * @param frame     Pointer to the frame body (after TCP header strip).
-     * @param frame_len Length of the frame body in bytes.
+     * @param[in] tcp_type  TCP type byte (first byte of payload after length header).
+     * @param[in] frame     Pointer to the frame body (after TCP header strip).
+     * @param[in] frame_len Length of the frame body in bytes.
      */
     void on_dpp_frame_received(uint8_t tcp_type, const uint8_t *frame, size_t frame_len);
 
     /**
      * @brief Cache the Enrollee MAC from hostapd DPP-CHIRP-RX, keyed by the chirp hash.
-     * The TCP Presence Announcement carries the hash only.
+     *
+     * The TCP Presence Announcement carries the hash only. A Chirp Notification held for the
+     * same hash is sent now, with this MAC.
+     *
+     * @param[in] enrollee_mac Enrollee MAC reported by DPP-CHIRP-RX.
+     * @param[in] hash         Bootstrapping key hash of the chirp.
      */
     void on_chirp_received(const sMacAddr &enrollee_mac, const uint8_t hash[32]);
 
     /**
-     * @brief Record the 802.11 source of an AccessPoint DPP-RX type=13 (Presence
-     * Announcement). Fallback Enrollee MAC source when no DPP-CHIRP-RX matches the hash.
+     * @brief Record the 802.11 source of an AccessPoint DPP-RX type=13 (Presence Announcement).
+     *
+     * Fallback Enrollee MAC source when no DPP-CHIRP-RX matches the hash.
+     *
+     * @param[in] enrollee_mac 802.11 source address of the frame.
+     * @param[in] ifname       AccessPoint interface that received the frame.
      */
     void on_presence_rx(const sMacAddr &enrollee_mac, const std::string &ifname);
 
@@ -134,7 +156,7 @@ public:
      * is always active once slave_thread has started the relay via init_dpp_relay(), so there
      * is no separate "server active" signal.
      *
-     * @param client_connected true if hostapd is currently connected to the relay.
+     * @param[in] client_connected true if hostapd is currently connected to the relay.
      */
     void on_relay_status(bool client_connected);
 
@@ -144,10 +166,13 @@ public:
     void on_relay_stopped();
 
     /**
-     * @brief Returns true if slave_thread has started the relay HAL's TCP listener.
+     * @brief Check whether slave_thread has started the relay HAL's TCP listener.
+     *
      * Used by slave_thread to decide whether to suppress the ap_manager's
      * CHIRP_NOTIFICATION_MESSAGE (which would be a duplicate), and as the
      * idempotency guard before starting the listener.
+     *
+     * @return true if the relay listener is active.
      */
     bool is_relay_active() const { return m_relay_active; }
 
@@ -155,9 +180,9 @@ private:
     /**
      * @brief Send a raw DPP frame to hostapd via the relay HAL.
      *
-     * @param tcp_type  802.11 Public Action type byte (e.g. 0x09 or 0x0B).
-     * @param frame     Raw DPP frame body.
-     * @param frame_len Length of the raw DPP frame in bytes.
+     * @param[in] tcp_type  802.11 Public Action type byte (e.g. 0x09 or 0x0B).
+     * @param[in] frame     Raw DPP frame body.
+     * @param[in] frame_len Length of the raw DPP frame in bytes.
      * @return true on success, false if no active hostapd connection or send failed.
      */
     bool send_dpp_frame(uint8_t tcp_type, const uint8_t *frame, size_t frame_len);
@@ -169,37 +194,71 @@ private:
     /**
      * @brief Dispatch a complete TCP frame received from hostapd.
      *
-     * @param tcp_type  TCP type byte (first byte of payload after length header).
-     * @param frame     Pointer to the frame body (after TCP header strip).
-     * @param frame_len Length of the frame body in bytes.
+     * Duplicates (see is_duplicate_uplink()) and malformed frames are dropped.
+     *
+     * @param[in] tcp_type  TCP type byte (first byte of payload after length header).
+     * @param[in] frame     Pointer to the frame body (after TCP header strip).
+     * @param[in] frame_len Length of the frame body in bytes.
      */
     void dispatch_dpp_frame(uint8_t tcp_type, const uint8_t *frame, size_t frame_len);
 
     /**
      * @brief Handle a DPP Presence Announcement frame (subtype 0x0D).
-     * Extracts the bootstrapping key hash and sends a Chirp Notification CMDU.
+     *
+     * Extracts the bootstrapping key hash and sends a Chirp Notification CMDU. When no
+     * DPP-CHIRP-RX MAC is cached for the hash, the notification is held for up to 1 s (see
+     * work()).
+     *
+     * @param[in] frame     DPP Public Action frame body.
+     * @param[in] frame_len Length of the frame body in bytes.
      */
     void handle_presence_announcement(const uint8_t *frame, size_t frame_len);
 
-    /** Send a Chirp Notification. mac == nullptr leaves Enrollee MAC Address present clear. */
+    /**
+     * @brief Send a Chirp Notification to the Controller.
+     *
+     * @param[in] hash         Bootstrapping key hash of the chirp.
+     * @param[in] enrollee_mac Enrollee MAC, or nullptr to leave Enrollee MAC Address present
+     *                         clear.
+     */
     void send_chirp_notification(const uint8_t hash[32], const sMacAddr *enrollee_mac);
     /**
-     * Log a sent Chirp Notification. An Enrollee chirps every few seconds until it is
+     * @brief Log a sent Chirp Notification.
+     *
+     * An Enrollee chirps every few seconds until it is
      * onboarded, so the first notification per hash is logged at INFO, repeats at DEBUG and
      * a summary with the count once per minute. Logging only: nothing is suppressed.
+     *
+     * @param[in] hash         Bootstrapping key hash of the chirp.
+     * @param[in] enrollee_mac Enrollee MAC sent in the notification, or nullptr.
      */
     void log_chirp_notification_sent(const uint8_t hash[32], const sMacAddr *enrollee_mac);
 
-    /** @return cached Enrollee MAC for this hash, or nullptr. */
+    /**
+     * @brief Find the Enrollee MAC cached from DPP-CHIRP-RX for a chirp hash.
+     *
+     * @param[in] hash Bootstrapping key hash of the chirp.
+     * @return the MAC seen within the last 5 s for this hash, or nullptr.
+     */
     const sMacAddr *find_chirp_mac(const uint8_t hash[32]) const;
 
     /**
+     * @brief Find the Enrollee MAC from AccessPoint DPP-RX near a chirp.
+     *
+     * @param[in] ref Time the Presence Announcement was received over the relay.
      * @return the only Presence Announcement source seen by an AccessPoint within
      * k_presence_mac_window of ref, or nullptr when none or several were seen.
      */
     const sMacAddr *find_unique_presence_mac(std::chrono::steady_clock::time_point ref) const;
 
     /**
+     * @brief Check for, and otherwise record, a duplicate uplink frame.
+     *
+     * GAS Comeback Requests are never duplicates: they repeat by design.
+     *
+     * @param[in] tcp_type  TCP type byte of the frame.
+     * @param[in] frame     Frame body.
+     * @param[in] frame_len Length of the frame body in bytes.
      * @return true if the same uplink frame (Enrollee MAC, frame type, payload hash) was
      * forwarded within k_uplink_dedup_window on the current relay connection.
      */
@@ -207,31 +266,42 @@ private:
 
     /**
      * @brief Handle a DPP Authentication Response frame (subtype 0x01).
+     *
      * Sends a Proxied Encap DPP CMDU (Public Action) to the Controller.
+     *
+     * @param[in] frame     DPP Public Action frame body.
+     * @param[in] frame_len Length of the frame body in bytes.
      */
     void handle_auth_response(const uint8_t *frame, size_t frame_len);
 
     /**
      * @brief Handle a DPP Configuration Result frame (subtype 0x0B).
+     *
      * Sends a Proxied Encap DPP CMDU (Public Action) to the Controller.
+     *
+     * @param[in] frame     DPP Public Action frame body.
+     * @param[in] frame_len Length of the frame body in bytes.
      */
     void handle_config_result(const uint8_t *frame, size_t frame_len);
 
     /**
      * @brief Handle a GAS Initial/Comeback Request frame.
+     *
      * Sends a Proxied Encap DPP CMDU (GAS frame) to the Controller.
      *
-     * @param gas_action 802.11 GAS Action (0x0A Initial Req / 0x0C Comeback Req).
+     * @param[in] frame      GAS frame body, without the Action byte.
+     * @param[in] frame_len  Length of the frame body in bytes.
+     * @param[in] gas_action 802.11 GAS Action (0x0A Initial Req / 0x0C Comeback Req).
      */
     void handle_gas_request(const uint8_t *frame, size_t frame_len, uint8_t gas_action);
 
     /**
      * @brief Send a Proxied Encap DPP CMDU to the Controller.
      *
-     * @param frame      Raw DPP frame body (OUI at byte 0 for Public Action).
-     * @param frame_len  Length of the frame body.
-     * @param is_gas     true for GAS frames, false for Public Action frames.
-     * @param gas_action When is_gas, Action byte prepended to the encap payload.
+     * @param[in] frame      Raw DPP frame body (OUI at byte 0 for Public Action).
+     * @param[in] frame_len  Length of the frame body.
+     * @param[in] is_gas     true for GAS frames, false for Public Action frames.
+     * @param[in] gas_action When is_gas, Action byte prepended to the encap payload.
      */
     void send_proxied_encap_dpp(const uint8_t *frame, size_t frame_len, bool is_gas,
                                 uint8_t gas_action = 0x0A);
@@ -242,10 +312,13 @@ private:
 
     /**
      * @brief Handle a Proxied Encap DPP message received from the Controller.
+     *
      * Extracts the encapsulated DPP frame and sends it to hostapd via TCP.
      * If hostapd is not connected to the relay (or earlier frames are still
      * pending), the frame is queued in m_pending_downlink and flushed in order
      * on the next hostapd connect.
+     *
+     * @param[in] cmdu_rx Received PROXIED_ENCAP_DPP_MESSAGE.
      */
     void handle_proxied_encap_dpp_from_controller(ieee1905_1::CmduMessageRx &cmdu_rx);
 
@@ -253,8 +326,8 @@ private:
     // Member variables
     // -------------------------------------------------------------------------
 
-    DppAgentTaskContext &m_ctx;
-    ieee1905_1::CmduMessageTx &m_cmdu_tx;
+    DppAgentTaskContext &m_ctx;           ///< Agent services (slave_thread).
+    ieee1905_1::CmduMessageTx &m_cmdu_tx; ///< Buffer for CMDUs sent to the Controller.
 
     /** True if slave_thread's slave_wlan_hal DPP relay listener is active. */
     bool m_relay_active = false;
@@ -267,49 +340,58 @@ private:
      * TCP Presence/Auth Response from hostapd carry no STA MAC; reuse this on uplink.
      */
     sMacAddr m_last_enrollee_mac{};
-    bool m_last_enrollee_mac_valid = false;
+    bool m_last_enrollee_mac_valid = false; ///< True when m_last_enrollee_mac is set.
 
+    /** @brief Enrollee MAC reported by hostapd DPP-CHIRP-RX for a chirp hash. */
     struct ChirpMac {
-        uint8_t hash[32];
-        sMacAddr mac;
-        std::chrono::steady_clock::time_point seen;
+        uint8_t hash[32];                           ///< Bootstrapping key hash of the chirp.
+        sMacAddr mac;                               ///< Enrollee MAC.
+        std::chrono::steady_clock::time_point seen; ///< When DPP-CHIRP-RX was received.
     };
-    std::vector<ChirpMac> m_chirp_macs;
+    std::vector<ChirpMac> m_chirp_macs; ///< Recent DPP-CHIRP-RX entries (5 s, at most 8).
 
-    bool m_pending_chirp = false;
-    uint8_t m_pending_hash[32]{};
-    std::chrono::steady_clock::time_point m_pending_deadline{};
-    std::chrono::steady_clock::time_point m_pending_since{};
+    bool m_pending_chirp = false; ///< A Chirp Notification is held for the Enrollee MAC.
+    uint8_t m_pending_hash[32]{}; ///< Hash of the held Chirp Notification.
+    std::chrono::steady_clock::time_point m_pending_deadline{}; ///< Send without waiting more.
+    std::chrono::steady_clock::time_point m_pending_since{};    ///< When the hold started.
 
+    /** @brief Source of an AccessPoint DPP-RX Presence Announcement. */
     struct PresenceRx {
-        sMacAddr mac;
-        std::string ifname;
-        std::chrono::steady_clock::time_point seen;
+        sMacAddr mac;                               ///< 802.11 source address.
+        std::string ifname;                         ///< Receiving AccessPoint interface.
+        std::chrono::steady_clock::time_point seen; ///< When the frame was received.
     };
-    std::vector<PresenceRx> m_presence_rx;
+    std::vector<PresenceRx> m_presence_rx; ///< Recent entries (2 s, at most 16).
 
+    /** @brief Uplink frame already forwarded, for is_duplicate_uplink(). */
     struct UplinkSeen {
-        sMacAddr mac;
-        uint16_t type;
-        size_t payload_hash;
-        std::chrono::steady_clock::time_point seen;
+        sMacAddr mac;        ///< Enrollee MAC, or ZERO_MAC when not known.
+        uint16_t type;       ///< TCP type byte << 8, plus the DPP frame type for Public Action.
+        size_t payload_hash; ///< Hash of the frame body.
+        std::chrono::steady_clock::time_point seen; ///< When the frame was forwarded.
     };
     /** Reset on every relay connection change. */
     std::vector<UplinkSeen> m_uplink_seen;
 
     /** Log state of one relayed chirp hash (see log_chirp_notification_sent()). */
     struct ChirpLog {
-        uint8_t hash[32] = {};
-        uint32_t repeats = 0; ///< Notifications since the last report.
-        std::chrono::steady_clock::time_point last_report;
-        std::chrono::steady_clock::time_point last_seen;
+        uint8_t hash[32] = {};                             ///< Bootstrapping key hash of the chirp.
+        uint32_t repeats = 0;                              ///< Notifications since the last report.
+        std::chrono::steady_clock::time_point last_report; ///< Last INFO log for this hash.
+        std::chrono::steady_clock::time_point last_seen;   ///< Last notification for this hash.
     };
     /** Reset when the relay stops. */
     std::vector<ChirpLog> m_chirp_log;
 
     /**
      * @brief Queue a Controller->hostapd frame while the relay client is down.
+     *
      * Bounded (k_downlink_queue_max frames, oldest dropped first).
+     *
+     * @param[in] tcp_type  TCP type byte to send the frame with.
+     * @param[in] frame     Frame body.
+     * @param[in] frame_len Length of the frame body in bytes.
+     * @param[in] mid       Message ID of the Proxied Encap DPP CMDU, for logs.
      */
     void queue_downlink_frame(uint8_t tcp_type, const uint8_t *frame, size_t frame_len,
                               uint16_t mid);
@@ -320,11 +402,12 @@ private:
     /** @brief Drop queued frames older than k_downlink_queue_max_age. */
     void drop_stale_downlink();
 
+    /** @brief Controller->hostapd frame waiting for hostapd to connect to the relay. */
     struct PendingDownlink {
-        uint8_t tcp_type;
-        uint16_t mid;
-        std::vector<uint8_t> frame;
-        std::chrono::steady_clock::time_point queued;
+        uint8_t tcp_type;                             ///< TCP type byte to send the frame with.
+        uint16_t mid;                                 ///< Message ID of the Proxied Encap DPP CMDU.
+        std::vector<uint8_t> frame;                   ///< Frame body.
+        std::chrono::steady_clock::time_point queued; ///< When the frame was queued.
     };
     /**
      * Downlink frames that arrived while hostapd was not connected to the relay.

@@ -41,10 +41,10 @@ public:
         Interface_Disconnected,
         Primary_VLAN_ID_Changed,
 
-        // Payload: sta_dpp::sEnrolleeEvent. Appended so existing values keep their numbers.
+        /// Payload: sta_dpp::sEnrolleeEvent. Appended so existing values keep their numbers.
         Dpp_Enrollee_Event,
 
-        // Payload: sta_dpp::sCceScanDone. End of a scan started by request_dpp_cce_scan().
+        /// Payload: sta_dpp::sCceScanDone. End of a scan started by request_dpp_cce_scan().
         Dpp_Cce_Scan_Done
     };
 
@@ -90,27 +90,55 @@ public:
      */
     virtual bool clear_persistent_profiles() { return true; }
 
-    /** Complete persistent profile query; false means unsupported/unreadable, not empty. */
+    /**
+     * @brief Check whether the EndPoint has an enabled persistent profile.
+     *
+     * @param[out] configured True when an enabled profile with an SSID exists.
+     * @return True when the complete profile table was read; false means unsupported or
+     *         unreadable, not empty. Backends without endpoint DPP return false.
+     */
     virtual bool dpp_has_enabled_profile(bool &configured)
     {
         configured = false;
         return false;
     }
+
+    /**
+     * @brief Read the EndPoint state that bootstrap registration depends on.
+     *
+     * @param[out] state EndPoint Enable and DPP Enable and Role.
+     * @return True when the state was read. Backends without endpoint DPP return false.
+     */
     virtual bool dpp_read_preparation_state(sta_dpp::sPreparationState &state)
     {
         state = {};
         return false;
     }
-    /** EndPoint DPP.GeneratedURI rows; ID 0 = not registered in the running supplicant. */
+
+    /**
+     * @brief Read the EndPoint DPP.GeneratedURI rows.
+     *
+     * @param[out] entries The rows; ID 0 = not registered in the running supplicant.
+     * @return True when the rows were read. Backends without endpoint DPP return false.
+     */
     virtual bool dpp_read_generated_uri(std::vector<sta_dpp::sGeneratedUri> &entries)
     {
         entries.clear();
         return false;
     }
 
-    /** Read-only check of a registered ID; unsupported/unreadable is not proof of loss. */
+    /**
+     * @brief Check that a registered bootstrap ID is still in the running supplicant.
+     *
+     * Read-only; never registers an entry.
+     *
+     * @param[in] id Bootstrap ID returned by dpp_bootstrap_gen().
+     * @param[in] uri URI the ID was registered with.
+     * @param[out] reason Why the ID is not VALID.
+     * @return Validation result; unsupported or unreadable is UNAVAILABLE, not proof of loss.
+     */
     virtual sta_dpp::eBootstrapValidation
-    dpp_validate_bootstrap(uint32_t /*id*/, const std::string & /*uri*/, std::string &reason)
+    dpp_validate_bootstrap(uint32_t id, const std::string &uri, std::string &reason)
     {
         reason = "not supported";
         return sta_dpp::eBootstrapValidation::UNAVAILABLE;
@@ -119,13 +147,12 @@ public:
     /**
      * @brief Register the enrollee bootstrap key and read its bootstrap ID.
      *
-     * @param [in] private_key_hex Enrollee private key. Never logged.
-     * @param [in] chan_list URI channel list ("115/36,40,124/149"), empty for none.
-     * @param [out] result ID and URI on success, reason on failure.
+     * @param[in] private_key_hex Enrollee private key. Never logged.
+     * @param[in] chan_list URI channel list ("115/36,40,124/149"), empty for none.
+     * @param[out] result ID and URI on success, reason on failure.
      * @return true on success. Backends without endpoint DPP return false.
      */
-    virtual bool dpp_bootstrap_gen(const std::string & /*private_key_hex*/,
-                                   const std::string & /*chan_list*/,
+    virtual bool dpp_bootstrap_gen(const std::string &private_key_hex, const std::string &chan_list,
                                    sta_dpp::sBootstrapResult &result)
     {
         result       = sta_dpp::sBootstrapResult();
@@ -138,10 +165,10 @@ public:
      *
      * The pass ends by itself; progress is reported with Event::Dpp_Enrollee_Event.
      *
-     * @param [in] id Bootstrap ID returned by dpp_bootstrap_gen().
+     * @param[in] id Bootstrap ID returned by dpp_bootstrap_gen().
      * @return true if the pass was started. Backends without endpoint DPP return false.
      */
-    virtual bool dpp_chirp(uint32_t /*id*/) { return false; }
+    virtual bool dpp_chirp(uint32_t id) { return false; }
 
     /**
      * @brief Stop an ongoing DPP Presence Announcement pass.

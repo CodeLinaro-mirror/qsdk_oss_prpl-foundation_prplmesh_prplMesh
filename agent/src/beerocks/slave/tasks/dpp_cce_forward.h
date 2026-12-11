@@ -22,8 +22,8 @@ namespace dpp_cce {
  * Every radio is tried, also after a failure: one failed radio must not keep
  * the others on the old CCE state.
  *
- * @param ifaces Fronthaul interface of each radio.
- * @param forward Forwards the indication to the AP manager of one interface,
+ * @param[in] ifaces Fronthaul interface of each radio.
+ * @param[in] forward Forwards the indication to the AP manager of one interface,
  * returns false on failure.
  * @return The interfaces whose forward failed, in order.
  */
