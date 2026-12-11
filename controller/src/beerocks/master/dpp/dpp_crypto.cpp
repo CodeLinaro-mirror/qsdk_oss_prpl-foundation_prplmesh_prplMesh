@@ -126,36 +126,7 @@ bool ec_public_xy(EVP_PKEY *key, size_t coord_len, std::vector<uint8_t> &xy)
         return false;
     }
 
-#if OPENSSL_VERSION_NUMBER < 0x30000000L
-    EC_KEY *ec_key = EVP_PKEY_get0_EC_KEY(key);
-    if (!ec_key) {
-        return false;
-    }
-    const EC_GROUP *group = EC_KEY_get0_group(ec_key);
-    const EC_POINT *point = EC_KEY_get0_public_key(ec_key);
-    if (!group || !point) {
-        return false;
-    }
-    std::unique_ptr<BIGNUM, decltype(&BN_free)> x(BN_new(), BN_free);
-    std::unique_ptr<BIGNUM, decltype(&BN_free)> y(BN_new(), BN_free);
-    if (!x || !y ||
-        EC_POINT_get_affine_coordinates_GFp(group, point, x.get(), y.get(), nullptr) != 1) {
-        return false;
-    }
-#else
-    BIGNUM *x_raw = nullptr;
-    BIGNUM *y_raw = nullptr;
-    if (EVP_PKEY_get_bn_param(key, OSSL_PKEY_PARAM_EC_PUB_X, &x_raw) != 1 ||
-        EVP_PKEY_get_bn_param(key, OSSL_PKEY_PARAM_EC_PUB_Y, &y_raw) != 1) {
-        return false;
-    }
-    std::unique_ptr<BIGNUM, decltype(&BN_free)> x(x_raw, BN_free);
-    std::unique_ptr<BIGNUM, decltype(&BN_free)> y(y_raw, BN_free);
-#endif
-
-    xy.assign(2 * coord_len, 0);
-    if (BN_bn2binpad(x.get(), xy.data(), coord_len) <= 0 ||
-        BN_bn2binpad(y.get(), xy.data() + coord_len, coord_len) <= 0) {
+    if (!mapf::crypto::EcKey::public_xy_of(key, xy) || xy.size() != 2 * coord_len) {
         xy.clear();
         return false;
     }
@@ -179,61 +150,14 @@ bool ec_public_from_xy(int nid, const uint8_t *xy, size_t xy_len, DppKeyPtr &out
         return false;
     }
 
-    std::vector<uint8_t> encoded(1 + xy_len);
-    encoded[0] = 0x04;
-    std::copy_n(xy, xy_len, encoded.data() + 1);
-
-#if OPENSSL_VERSION_NUMBER < 0x30000000L
-    std::unique_ptr<EC_KEY, decltype(&EC_KEY_free)> ec_key(EC_KEY_new_by_curve_name(nid),
-                                                           EC_KEY_free);
-    if (!ec_key) {
+    mapf::crypto::EcCurve curve;
+    mapf::crypto::EcKey key;
+    if (!mapf::crypto::curve_from_nid(nid, curve) ||
+        !mapf::crypto::EcKey::from_public_xy(curve, xy, xy_len, key)) {
         return false;
     }
-    const EC_GROUP *group = EC_KEY_get0_group(ec_key.get());
-    std::unique_ptr<EC_POINT, decltype(&EC_POINT_free)> point(EC_POINT_new(group), EC_POINT_free);
-    if (!group || !point ||
-        EC_POINT_oct2point(group, point.get(), encoded.data(), encoded.size(), nullptr) != 1 ||
-        EC_KEY_set_public_key(ec_key.get(), point.get()) != 1) {
-        return false;
-    }
-    EVP_PKEY *key = EVP_PKEY_new();
-    if (!key || EVP_PKEY_set1_EC_KEY(key, ec_key.get()) != 1) {
-        EVP_PKEY_free(key);
-        return false;
-    }
-    out.reset(key);
+    out = key.release();
     return true;
-#else
-    const auto *group_name = OBJ_nid2sn(nid);
-    if (!group_name) {
-        return false;
-    }
-
-    std::unique_ptr<OSSL_PARAM_BLD, decltype(&OSSL_PARAM_BLD_free)> bld(OSSL_PARAM_BLD_new(),
-                                                                        OSSL_PARAM_BLD_free);
-    if (!bld ||
-        OSSL_PARAM_BLD_push_utf8_string(bld.get(), OSSL_PKEY_PARAM_GROUP_NAME, group_name, 0) !=
-            1 ||
-        OSSL_PARAM_BLD_push_octet_string(bld.get(), OSSL_PKEY_PARAM_PUB_KEY, encoded.data(),
-                                         encoded.size()) != 1) {
-        return false;
-    }
-
-    std::unique_ptr<OSSL_PARAM, decltype(&OSSL_PARAM_free)> params(
-        OSSL_PARAM_BLD_to_param(bld.get()), OSSL_PARAM_free);
-    std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> ctx(
-        EVP_PKEY_CTX_new_id(EVP_PKEY_EC, nullptr), EVP_PKEY_CTX_free);
-    if (!params || !ctx || EVP_PKEY_fromdata_init(ctx.get()) != 1) {
-        return false;
-    }
-
-    EVP_PKEY *key = nullptr;
-    if (EVP_PKEY_fromdata(ctx.get(), &key, EVP_PKEY_PUBLIC_KEY, params.get()) != 1) {
-        return false;
-    }
-    out.reset(key);
-    return true;
-#endif
 }
 
 bool ecdh_secret(EVP_PKEY *own, EVP_PKEY *peer, size_t coord_len, std::vector<uint8_t> &secret)

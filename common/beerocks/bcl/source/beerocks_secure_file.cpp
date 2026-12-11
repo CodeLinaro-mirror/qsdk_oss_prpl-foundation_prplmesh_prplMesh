@@ -42,7 +42,7 @@ class FdGuard {
 public:
     explicit FdGuard(int fd) : m_fd(fd) {}
     ~FdGuard() { close_now(); }
-    FdGuard(const FdGuard &)            = delete;
+    FdGuard(const FdGuard &) = delete;
     FdGuard &operator=(const FdGuard &) = delete;
 
     int get() const { return m_fd; }
