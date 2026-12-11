@@ -305,3 +305,4 @@ const char *to_string(SecureFile::eReadResult result)
 }
 
 } // namespace beerocks
+

@@ -11,20 +11,9 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <ostream>
 #include <string>
 
 namespace beerocks {
-
-/**
- * @brief Overwrite a string that holds a secret with zeros, then clear it.
- *
- * The whole capacity is overwritten through a volatile pointer so the compiler
- * cannot drop the writes.
- *
- * @param[in,out] secret String to wipe; empty on return.
- */
-void secure_wipe(std::string &secret);
 
 /**
  * @brief Owner-only file that holds secrets, such as a DPP key store.
@@ -38,10 +27,9 @@ void secure_wipe(std::string &secret);
  */
 class SecureFile {
 public:
-    /** @brief Default size limit for read(). */
+    /** Default size limit for read(). */
     static constexpr size_t k_default_max_size = 64 * 1024;
 
-    /** @brief Result of read(). */
     enum class eReadResult : uint8_t {
         OK,        ///< content holds the whole file
         NOT_FOUND, ///< the file does not exist
@@ -50,18 +38,12 @@ public:
     };
 
     /**
-     * @brief Create a handle for a file. Nothing is opened or created yet.
-     *
      * @param[in] path File path.
      * @param[in] max_size Largest file that read() accepts.
      */
     explicit SecureFile(std::string path, size_t max_size = k_default_max_size);
 
-    /**
-     * @brief Get the file path.
-     *
-     * @return The file path.
-     */
+    /** @return The file path. */
     const std::string &path() const { return m_path; }
 
     /**
@@ -97,18 +79,14 @@ public:
     bool remove(std::string &error) const;
 
 private:
-    std::string m_path; ///< File path
-    size_t m_max_size;  ///< Largest file that read() accepts, in bytes
+    std::string m_path;
+    size_t m_max_size;
 };
 
-/**
- * @brief Get the name of a read result, for logs.
- *
- * @param[in] result Read result.
- * @return Name of the read result, or "UNKNOWN" for an unknown value.
- */
+/** @return Name of the read result, for logs. */
 const char *to_string(SecureFile::eReadResult result);
 
 } // namespace beerocks
 
 #endif // _BEEROCKS_SECURE_FILE_H_
+
