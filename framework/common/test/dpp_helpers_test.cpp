@@ -7,6 +7,7 @@
  */
 
 #include <mapf/common/base64url.h>
+#include <mapf/common/dpp_uri.h>
 #include <mapf/common/ec_key.h>
 #include <mapf/common/secure_clear.h>
 
@@ -15,12 +16,15 @@
 #include <openssl/obj_mac.h>
 #include <openssl/x509.h>
 
+#include <array>
 #include <string>
 #include <utility>
 #include <vector>
 
 using mapf::crypto::EcCurve;
 using mapf::crypto::EcKey;
+using mapf::dpp::BootstrapChannel;
+using mapf::dpp::BootstrapUri;
 using mapf::encoding::base64_decode_lenient;
 using mapf::encoding::base64_encode;
 using mapf::encoding::base64url_decode;
@@ -293,3 +297,148 @@ TEST(EcKeyTest, EmptyAndReleasedKey)
     EXPECT_TRUE(static_cast<bool>(adopted));
     EXPECT_TRUE(adopted.has_private_key());
 }
+
+namespace {
+
+EcKey make_key()
+{
+    EcKey key;
+    EcKey::generate(EcCurve::P256, key);
+    return key;
+}
+
+std::string key_text(const EcKey &key)
+{
+    std::vector<uint8_t> der;
+    key.public_der(EcKey::PointFormat::Compressed, der);
+    return base64_encode(der.data(), der.size());
+}
+TEST(BootstrapUriTest, BuildAndParseRoundTrip)
+{
+    const EcKey key = make_key();
+    BootstrapUri uri;
+    EXPECT_EQ(uri.to_string(), "");
+    ASSERT_TRUE(uri.set_public_key(key));
+    EXPECT_EQ(uri.to_string(), "DPP:K:" + key_text(key) + ";;");
+
+    uri.set_channels({{81, 1}, {81, 6}, {115, 36}});
+    uri.set_mac({0x02, 0xAB, 0xcd, 0x00, 0x11, 0xff});
+    ASSERT_TRUE(uri.set_info("box-b"));
+    uri.set_version(2);
+    ASSERT_TRUE(uri.set_host("192.168.1.1"));
+    const std::string expected =
+        "DPP:C:81/1,6,115/36;M:02abcd0011ff;I:box-b;V:2;H:192.168.1.1;K:" + key_text(key) + ";;";
+    EXPECT_EQ(uri.to_string(), expected);
+
+    BootstrapUri parsed;
+    std::string error;
+    ASSERT_TRUE(BootstrapUri::parse(expected, parsed, error)) << error;
+    EXPECT_TRUE(error.empty());
+    EXPECT_EQ(parsed.to_string(), expected);
+    EXPECT_EQ(parsed.channels(), uri.channels());
+    std::array<uint8_t, 6> mac{};
+    ASSERT_TRUE(parsed.mac(mac));
+    EXPECT_EQ(mac, (std::array<uint8_t, 6>{0x02, 0xab, 0xcd, 0x00, 0x11, 0xff}));
+    EXPECT_EQ(parsed.info(), "box-b");
+    EXPECT_EQ(parsed.version(), 2);
+    EXPECT_EQ(parsed.host(), "192.168.1.1");
+    EXPECT_TRUE(parsed.matches(key));
+    EXPECT_FALSE(parsed.matches(make_key()));
+
+    EcKey loaded;
+    ASSERT_TRUE(parsed.public_key(loaded));
+    EXPECT_TRUE(loaded.same_public_key(key));
+}
+
+TEST(BootstrapUriTest, ParseAcceptsVariants)
+{
+    const EcKey key = make_key();
+    std::vector<uint8_t> der;
+    ASSERT_TRUE(key.public_der(EcKey::PointFormat::Compressed, der));
+    const std::string url_key = base64url_encode(der.data(), der.size());
+
+    BootstrapUri parsed;
+    std::string error;
+    // URL alphabet without padding, whitespace around, empty and unknown fields.
+    ASSERT_TRUE(BootstrapUri::parse("  \tDPP:;X:future;K:" + url_key + ";;\r\n", parsed, error))
+        << error;
+    EXPECT_TRUE(parsed.matches(key));
+    std::array<uint8_t, 6> mac{};
+    EXPECT_FALSE(parsed.mac(mac));
+    EXPECT_EQ(parsed.version(), 0);
+    EXPECT_TRUE(parsed.channels().empty());
+
+    // Uppercase MAC, uncompressed key, op class repeated later in the list.
+    std::vector<uint8_t> full;
+    ASSERT_TRUE(key.public_der(EcKey::PointFormat::Uncompressed, full));
+    ASSERT_TRUE(BootstrapUri::parse(
+        "DPP:C:81/1,115/36,81/6;M:AABBCCDDEEFF;K:" + base64_encode(full.data(), full.size()) + ";;",
+        parsed, error))
+        << error;
+    EXPECT_TRUE(parsed.matches(key));
+    const std::vector<BootstrapChannel> channels = {{81, 1}, {115, 36}, {81, 6}};
+    EXPECT_EQ(parsed.channels(), channels);
+}
+TEST(BootstrapUriTest, ParseRejectsInvalidUris)
+{
+    const std::string k = "K:" + key_text(make_key()) + ";;";
+    const std::vector<std::pair<std::string, std::string>> cases = {
+        {"", "missing DPP prefix"},
+        {"dpp:" + k, "missing DPP prefix"},
+        {"DPP:K:abc;", "missing DPP suffix"},
+        {"DPP:;;", "empty DPP payload"},
+        {"DPP:;;;", "missing K field"},
+        {"DPP:V:2;;", "missing K field"},
+        {"DPP:Vx2;" + k, "invalid DPP field format"},
+        {"DPP:V:;" + k, "empty V field"},
+        {"DPP:V:2;V:2;" + k, "duplicate V field"},
+        {"DPP:V:256;" + k, "invalid version"},
+        {"DPP:V:-1;" + k, "invalid version"},
+        {"DPP:M:0011223344;" + k, "invalid MAC address"},
+        {"DPP:M:00112233445g;" + k, "invalid MAC address"},
+        {"DPP:C:1;" + k, "channel without operating class in channel list"},
+        {"DPP:C:0/1;" + k, "invalid operating class in channel list"},
+        {"DPP:C:81/0;" + k, "invalid channel in channel list"},
+        {"DPP:C:81/1,;" + k, "invalid channel in channel list"},
+        {"DPP:C:81/1,1;" + k, "duplicate channel in channel list"},
+        {"DPP:C:81/1;C:81/6;" + k, "duplicate C field"},
+        {"DPP:K:****;;", "invalid base64 in public key"},
+        {"DPP:K:AAAA;;", "invalid public key"},
+        {"DPP:H:" + std::string(256, 'h') + ";" + k, "invalid host field"},
+        {"DPP:I:bad\x01;" + k, "invalid information field"},
+    };
+    for (const auto &test_case : cases) {
+        BootstrapUri parsed;
+        parsed.set_version(7);
+        std::string error;
+        EXPECT_FALSE(BootstrapUri::parse(test_case.first, parsed, error)) << test_case.first;
+        EXPECT_EQ(error, test_case.second) << test_case.first;
+        EXPECT_EQ(parsed.version(), 0) << "out must be reset: " << test_case.first;
+    }
+}
+
+TEST(BootstrapUriTest, SettersValidateInput)
+{
+    BootstrapUri uri;
+    EXPECT_FALSE(uri.set_info("a;b"));
+    EXPECT_FALSE(uri.set_info("tab\there"));
+    EXPECT_TRUE(uri.set_info("ok info"));
+    EXPECT_FALSE(uri.set_host(std::string(256, 'h')));
+    EXPECT_TRUE(uri.set_host(std::string(255, 'h')));
+    EXPECT_EQ(uri.info(), "ok info");
+
+    uri.set_mac({1, 2, 3, 4, 5, 6});
+    std::array<uint8_t, 6> mac{};
+    EXPECT_TRUE(uri.mac(mac));
+    uri.clear_mac();
+    EXPECT_FALSE(uri.mac(mac));
+
+    const EcKey key = make_key();
+    ASSERT_TRUE(uri.set_public_key(key));
+    EXPECT_TRUE(uri.matches(key));
+    EcKey empty;
+    EXPECT_FALSE(uri.set_public_key(empty));
+    EXPECT_FALSE(uri.matches(empty));
+}
+
+} // namespace
