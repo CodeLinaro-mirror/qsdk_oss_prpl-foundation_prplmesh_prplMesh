@@ -134,11 +134,19 @@ public:
     /**
      * @brief Set Disabled subchannels
      *
-     * @param [in] disabled_subchannel_bitmap The bitmap of disabled subchannels.
+     * The bitmap applies to the given channel, which is the channel the radio operates on
+     * once a pending channel switch is done: this is called before switch_channel().
+     *
+     * @param [in] disabled_subchannel_bitmap The bitmap of disabled subchannels, bit 0 is the
+     * lowest 20MHz subchannel of the channel.
+     * @param [in] bandwidth Bandwidth of the channel.
+     * @param [in] vht_center_frequency Center frequency of the channel, in MHz.
      *
      * @return true on success or false on error.
      */
-    virtual bool set_disabled_subchannels(uint16_t disabled_subchannel_bitmap) = 0;
+    virtual bool set_disabled_subchannels(uint16_t disabled_subchannel_bitmap,
+                                          beerocks::eWiFiBandwidth bandwidth,
+                                          int vht_center_frequency) = 0;
 
     /**
      * @brief Allow the station with the given MAC address to connect.

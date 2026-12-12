@@ -64,5 +64,52 @@ TEST(csv_bitmask_test, generic_csv_scenario)
     GTEST_ASSERT_EQ(practically_lazy, theoretically_lazy);
 }
 
+TEST(get_20mhz_subchannels_csv, band_5g)
+{
+    std::string subchannels;
+
+    ASSERT_TRUE(
+        bwl::base_wlan_hal::get_20mhz_subchannels_csv(beerocks::BANDWIDTH_80, 5210, subchannels));
+    EXPECT_EQ(subchannels, "36,40,44,48");
+
+    ASSERT_TRUE(
+        bwl::base_wlan_hal::get_20mhz_subchannels_csv(beerocks::BANDWIDTH_160, 5250, subchannels));
+    EXPECT_EQ(subchannels, "36,40,44,48,52,56,60,64");
+}
+
+TEST(get_20mhz_subchannels_csv, band_6g)
+{
+    std::string subchannels;
+
+    ASSERT_TRUE(
+        bwl::base_wlan_hal::get_20mhz_subchannels_csv(beerocks::BANDWIDTH_80, 5985, subchannels));
+    EXPECT_EQ(subchannels, "1,5,9,13");
+
+    ASSERT_TRUE(bwl::base_wlan_hal::get_20mhz_subchannels_csv(beerocks::BANDWIDTH_320_1, 6105,
+                                                              subchannels));
+    EXPECT_EQ(subchannels, "1,5,9,13,17,21,25,29,33,37,41,45,49,53,57,61");
+}
+
+TEST(get_20mhz_subchannels_csv, unknown_channel)
+{
+    std::string subchannels;
+
+    EXPECT_FALSE(
+        bwl::base_wlan_hal::get_20mhz_subchannels_csv(beerocks::BANDWIDTH_80, 0, subchannels));
+    EXPECT_FALSE(
+        bwl::base_wlan_hal::get_20mhz_subchannels_csv(beerocks::BANDWIDTH_40, 2422, subchannels));
+    EXPECT_TRUE(subchannels.empty());
+}
+
+TEST(get_20mhz_subchannels_csv, bitmap_applies_to_target_channel)
+{
+    // Switching from 20MHz to 80MHz: bit 1 is the second subchannel of the target channel.
+    std::string subchannels, disabled_subchannels;
+    ASSERT_TRUE(
+        bwl::base_wlan_hal::get_20mhz_subchannels_csv(beerocks::BANDWIDTH_80, 5210, subchannels));
+    bwl::base_wlan_hal::apply_bitmask_to_csv(subchannels, 0x2, disabled_subchannels);
+    EXPECT_EQ(disabled_subchannels, "40");
+}
+
 } // namespace tests
 } // namespace bwl
