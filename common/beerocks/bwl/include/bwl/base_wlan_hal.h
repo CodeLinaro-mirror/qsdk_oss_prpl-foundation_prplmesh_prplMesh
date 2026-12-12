@@ -333,6 +333,20 @@ public:
     static void apply_bitmask_to_csv(const std::string &in_csv, uint64_t bitmask,
                                      std::string &out_csv);
 
+    /**
+     * @brief Get the 20MHz subchannels of a 5GHz or 6GHz channel as a csv string,
+     * lowest first, e.g. "36,40,44,48" for 80MHz centered at 5210MHz.
+     *
+     * Bit i of an EHT disabled subchannel bitmap selects the i-th of these subchannels.
+     *
+     * @param[in] bandwidth Channel bandwidth.
+     * @param[in] vht_center_frequency Center frequency of the channel, in MHz.
+     * @param[out] out_csv The subchannels.
+     * @return true on success, false if the subchannels cannot be determined.
+     */
+    static bool get_20mhz_subchannels_csv(beerocks::eWiFiBandwidth bandwidth,
+                                          int vht_center_frequency, std::string &out_csv);
+
     // Protected methods
 protected:
     /*!

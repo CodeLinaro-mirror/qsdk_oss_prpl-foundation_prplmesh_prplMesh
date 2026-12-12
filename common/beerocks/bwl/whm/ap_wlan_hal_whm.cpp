@@ -1429,23 +1429,29 @@ bool ap_wlan_hal_whm::set_primary_vlan_id(uint16_t primary_vlan_id)
     return true;
 }
 
-bool ap_wlan_hal_whm::set_disabled_subchannels(uint16_t bitmap)
+bool ap_wlan_hal_whm::set_disabled_subchannels(uint16_t bitmap, beerocks::eWiFiBandwidth bandwidth,
+                                               int vht_center_frequency)
 {
     if (m_radio_path.empty()) {
         m_ambiorix_cl.resolve_path(wbapi_utils::search_path_radio_by_iface(m_radio_info.iface_name),
                                    m_radio_path);
     }
 
+    // Map the bitmap onto the given channel rather than ChannelsInUse: this is called before
+    // switch_channel(), and ChannelsInUse only follows once the radio runs on the new channel.
+    // Note that pWHM applies DisabledSubChannels right away, on the current channel. With a
+    // channel switch, this gives two chanspec changes in a row.
     std::string channels_in_use;
-
-    // ChannelsInUse always contains channels in order
-    if (!m_ambiorix_cl.get_param(channels_in_use, m_radio_path, "ChannelsInUse")) {
-        LOG(ERROR) << "Failed to read ChannelsInUse";
-        return false;
-    }
-
     std::string disabled_subchannels;
-    bwl::base_wlan_hal::apply_bitmask_to_csv(channels_in_use, bitmap, disabled_subchannels);
+    if (bitmap) {
+        if (!get_20mhz_subchannels_csv(bandwidth, vht_center_frequency, channels_in_use)) {
+            LOG(ERROR) << "Cannot determine the subchannels of "
+                       << beerocks::utils::convert_bandwidth_to_string(bandwidth)
+                       << " at center frequency " << vht_center_frequency;
+            return false;
+        }
+        apply_bitmask_to_csv(channels_in_use, bitmap, disabled_subchannels);
+    }
 
     LOG(DEBUG) << "Radio " << m_radio_path << " is using " << channels_in_use
                << " disabling: " << disabled_subchannels << " exactly";

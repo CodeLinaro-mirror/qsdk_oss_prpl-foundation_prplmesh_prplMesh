@@ -283,4 +283,29 @@ void base_wlan_hal::apply_bitmask_to_csv(const std::string &in_csv, uint64_t bit
     }
 }
 
+bool base_wlan_hal::get_20mhz_subchannels_csv(beerocks::eWiFiBandwidth bandwidth,
+                                              int vht_center_frequency, std::string &out_csv)
+{
+    out_csv.clear();
+    if (vht_center_frequency <= 0) {
+        return false;
+    }
+
+    const auto center_channel = son::wireless_utils::freq_to_channel(vht_center_frequency);
+    const auto freq_type      = son::wireless_utils::which_freq_type(vht_center_frequency);
+    const auto subchannels    = son::wireless_utils::center_channel_to_beacon_channels(
+        center_channel, bandwidth, freq_type);
+    if (subchannels.empty()) {
+        return false;
+    }
+
+    for (const auto subchannel : subchannels) {
+        if (!out_csv.empty()) {
+            out_csv += ",";
+        }
+        out_csv += std::to_string(subchannel);
+    }
+    return true;
+}
+
 } // namespace bwl

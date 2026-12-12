@@ -158,13 +158,21 @@ bool ap_wlan_hal_dummy::set_channel(int chan, beerocks::eWiFiBandwidth bw, int c
     return write_status_file("channel", value.str());
 }
 
-bool ap_wlan_hal_dummy::set_disabled_subchannels(uint16_t bitmap)
+bool ap_wlan_hal_dummy::set_disabled_subchannels(uint16_t bitmap,
+                                                 beerocks::eWiFiBandwidth bandwidth,
+                                                 int vht_center_frequency)
 {
-    const std::string channels_in_use = "36,40,44,48,52,56,60,64";
-    LOG(DEBUG) << "channels in use " << channels_in_use;
-    std::string disabled_subchannels = "";
-
-    bwl::base_wlan_hal::apply_bitmask_to_csv(channels_in_use, bitmap, disabled_subchannels);
+    std::string channels_in_use;
+    std::string disabled_subchannels;
+    if (bitmap) {
+        if (!get_20mhz_subchannels_csv(bandwidth, vht_center_frequency, channels_in_use)) {
+            LOG(ERROR) << "Cannot determine the subchannels of "
+                       << beerocks::utils::convert_bandwidth_to_string(bandwidth)
+                       << " at center frequency " << vht_center_frequency;
+            return false;
+        }
+        apply_bitmask_to_csv(channels_in_use, bitmap, disabled_subchannels);
+    }
 
     LOG(DEBUG) << "Radio " << get_iface_name() << " is using " << channels_in_use
                << " disabling: " << disabled_subchannels << " exactly";

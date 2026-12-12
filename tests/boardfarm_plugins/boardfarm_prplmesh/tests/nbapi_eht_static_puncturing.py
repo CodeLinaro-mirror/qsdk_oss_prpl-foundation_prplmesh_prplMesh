@@ -61,7 +61,7 @@ class NbapiStaticPuncturing(PrplMeshBaseTest):
         controller.beerocks_cli_command('ap_channel_switch {}'.format(ap_channel_switch_args))
         sleep(2)
 
-        # bwl::dummy has a hardcoded list of possible channels
+        # bwl::dummy maps the bitmap onto the 20MHz subchannels of 36/160MHz
         # "36,40,44,48,52,56,60,64"
         # Bit 0 is primary channel 36, which cannot be disabled. On 160MHz, only one 20MHz
         # subchannel or an aligned 40MHz subchannel can be disabled.

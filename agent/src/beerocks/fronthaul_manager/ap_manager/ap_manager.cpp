@@ -1463,14 +1463,27 @@ void ApManager::handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx)
             start_csa_notification_timer(request);
         }
 
-        if (request->eht_operation_valid()) {
+        // Without a disabled subchannel bitmap, keep the current puncturing.
+        if (request->eht_operation_valid() && request->eo_params().disabled_subchannel_valid) {
 
             // Set disabled subchannel bitmap
             LOG(DEBUG) << "Setting disabled subchannel bitmap for radio : "
                        << ap_wlan_hal->get_radio_mac();
 
+            // The bitmap applies to the channel the radio operates on after this request.
+            // It is set before the channel switch below, so pass that channel explicitly.
+            const auto &radio_info = ap_wlan_hal->get_radio_info();
+            const auto bandwidth =
+                request->cs_params_valid()
+                    ? static_cast<beerocks::eWiFiBandwidth>(request->cs_params().bandwidth)
+                    : radio_info.bandwidth;
+            const int vht_center_frequency = request->cs_params_valid()
+                                                 ? request->cs_params().vht_center_frequency
+                                                 : radio_info.vht_center_freq;
+
             if (!ap_wlan_hal->set_disabled_subchannels(
-                    request->eo_params().disabled_subchannel_bitmap)) {
+                    request->eo_params().disabled_subchannel_bitmap, bandwidth,
+                    vht_center_frequency)) {
                 LOG(ERROR) << "set_disabled_subchannels Failed";
             }
         }

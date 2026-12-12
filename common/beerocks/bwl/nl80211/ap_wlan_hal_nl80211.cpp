@@ -1285,7 +1285,9 @@ bool ap_wlan_hal_nl80211::set_primary_vlan_id(uint16_t primary_vlan_id)
     return true;
 }
 
-bool ap_wlan_hal_nl80211::set_disabled_subchannels(uint16_t bitmap)
+bool ap_wlan_hal_nl80211::set_disabled_subchannels(uint16_t bitmap,
+                                                   beerocks::eWiFiBandwidth bandwidth,
+                                                   int vht_center_frequency)
 {
     LOG(DEBUG) << "ap_wlan_hal_nl80211: set_disabled_subchannels, bitmap=" << bitmap;
     return true;
