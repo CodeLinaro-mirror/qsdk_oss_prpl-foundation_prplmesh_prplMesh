@@ -216,6 +216,22 @@ TEST(afc_spectrum_parser, select_transmit_power_limit_scales_to_20mhz)
     EXPECT_EQ(limit_dbm, 20);
 }
 
+TEST(afc_spectrum_parser, forced_move_limit_uses_allowed_candidates_not_current_channel)
+{
+    // Grant revokes the current channel (131/5). Previously a 10 dBm limit was stored; the
+    // remaining candidates allow 20 dBm or more, so the new limit must become 20 dBm.
+    std::vector<son::afc_spectrum_parser::sAvailableChannel> allowed;
+    allowed.push_back(make_channel(131, 21, 20, true));
+    allowed.push_back(make_channel(131, 37, 23, true));
+
+    std::vector<son::afc_spectrum_parser::sAvailableChannel> current_entry; // revoked -> empty
+    int8_t limit_dbm = 10;
+    EXPECT_FALSE(
+        son::afc_spectrum_parser::select_transmit_power_limit_dbm(current_entry, limit_dbm));
+    ASSERT_TRUE(son::afc_spectrum_parser::select_transmit_power_limit_dbm(allowed, limit_dbm));
+    EXPECT_EQ(limit_dbm, 20);
+}
+
 TEST(afc_spectrum_parser, frequency_range_grant_sets_limit_from_minimum_psd)
 {
     // 20 MHz blocks. Channel 61 (6245-6265) has the lowest PSD, 9.3 dBm/MHz.

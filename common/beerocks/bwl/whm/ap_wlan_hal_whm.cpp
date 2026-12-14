@@ -2297,9 +2297,11 @@ bool ap_wlan_hal_whm::get_afc_spectrum_update_data(sAfcSpectrumUpdateData &data)
         const auto radio_path = wbapi_utils::search_path_radio_by_iface(iface_name);
 
         std::string power_type;
+        // Align with pWHM wld_afc_isStandardPower(): both SP power types are AFC-controlled.
         if (m_ambiorix_cl.get_param(power_type, radio_path, afc_utils::RADIO_POWER_TYPE_PARAM) &&
-            power_type == "StandardPower" && data.grant_successful &&
-            !data.inquiry_request.empty() && !data.inquiry_response.empty()) {
+            (power_type == "StandardPower" || power_type == "IndoorStandard") &&
+            data.grant_successful && !data.inquiry_request.empty() &&
+            !data.inquiry_response.empty()) {
             data.regulatory_applicable = true;
         }
 

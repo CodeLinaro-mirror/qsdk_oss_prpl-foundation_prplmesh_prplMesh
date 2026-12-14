@@ -2716,7 +2716,9 @@ bool Controller::handle_cmdu_1905_available_spectrum_inquiry_message(
 
         int8_t limit_dbm = 0;
         // The CSR has no target channel. The TLV is one EIRP per 20 MHz for the
-        // radio, taken from the channel it is on now.
+        // radio, taken from the channel it is on now. If the grant revokes the current channel,
+        // the agent picks the destination itself, so use the minimum over all allowed candidates
+        // to stay compliant on whichever channel it moves to.
         std::vector<son::afc_spectrum_parser::sAvailableChannel> current_channel_entry;
         for (const auto &entry : allowed_channels) {
             if (std::make_pair(entry.operating_class, entry.channel) == current_key) {
@@ -2730,6 +2732,13 @@ bool Controller::handle_cmdu_1905_available_spectrum_inquiry_message(
             LOG(INFO) << "AFC Transmit Power Limit for radio " << radio_uid << ": "
                       << int(limit_dbm) << " dBm from current channel " << int(current_key.second)
                       << " operating class " << int(current_key.first);
+        } else if (!current_channel_allowed &&
+                   son::afc_spectrum_parser::select_transmit_power_limit_dbm(allowed_channels,
+                                                                             limit_dbm)) {
+            database.set_afc_transmit_power_limit(radio_uid, limit_dbm);
+            LOG(INFO) << "AFC Transmit Power Limit for radio " << radio_uid << ": "
+                      << int(limit_dbm) << " dBm (minimum over " << allowed_channels.size()
+                      << " allowed channel(s), current channel revoked)";
         } else if (!afc_frequency_ranges.empty()) {
             // No channelCfi: the operating channel is allowed when its whole bandwidth sits inside
             // the granted frequency ranges and the agent did not mark it non-operable.
@@ -2752,8 +2761,11 @@ bool Controller::handle_cmdu_1905_available_spectrum_inquiry_message(
             const uint16_t occupied_high = span_known ? center_mhz + width_mhz / 2 : 0;
             std::vector<son::afc_spectrum_parser::sAvailableFrequencyRange> allowed_ranges;
             for (const auto &range : afc_frequency_ranges) {
-                if (!span_known || range.high_frequency_mhz <= occupied_low ||
-                    range.low_frequency_mhz >= occupied_high) {
+                // When the current channel is revoked the agent moves to a channel of its
+                // choice, so every granted range is a candidate (conservative minimum).
+                if (current_channel_allowed &&
+                    (!span_known || range.high_frequency_mhz <= occupied_low ||
+                     range.low_frequency_mhz >= occupied_high)) {
                     continue;
                 }
                 const uint8_t channel = son::afc_spectrum_parser::frequency_range_to_6ghz_channel(
