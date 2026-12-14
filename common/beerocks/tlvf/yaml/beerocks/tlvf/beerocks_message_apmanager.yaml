@@ -425,6 +425,20 @@ cACTION_APMANAGER_MLD_MODE_UPDATE_REQUEST:
 cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_REQUEST:
   _type: class
 
+cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_RESPONSE:
+  _type: class
+  _comment: |
+    Result of the QoS Management descriptors a Service Prioritization Request has for a radio.
+    The beerocks header id carries the MID of the Service Prioritization Request.
+  radio_mac: sMacAddr
+  failed_qmids_length:
+    _type: uint16_t
+    _length_var: True
+  failed_qmids:
+    _type: uint16_t
+    _length: [failed_qmids_length]
+    _comment: QMIDs of the descriptors that could not be applied.
+
 cACTION_APMANAGER_QOS_MANAGEMENT_POLICY_REQUEST:
   _type: class
 

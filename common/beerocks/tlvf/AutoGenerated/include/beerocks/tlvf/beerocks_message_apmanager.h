@@ -1620,6 +1620,35 @@ class cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_REQUEST : public BaseClass
         eActionOp_APMANAGER* m_action_op = nullptr;
 };
 
+class cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_RESPONSE : public BaseClass
+{
+    public:
+        cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_RESPONSE(uint8_t* buff, size_t buff_len, bool parse = false);
+        explicit cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_RESPONSE(std::shared_ptr<BaseClass> base, bool parse = false);
+        ~cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_RESPONSE();
+
+        static eActionOp_APMANAGER get_action_op(){
+            return (eActionOp_APMANAGER)(ACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_RESPONSE);
+        }
+        sMacAddr& radio_mac();
+        uint16_t& failed_qmids_length();
+        //QMIDs of the descriptors that could not be applied.
+        uint16_t* failed_qmids(size_t idx = 0);
+        bool alloc_failed_qmids(size_t count = 1);
+        void class_swap() override;
+        bool finalize() override;
+        static size_t get_initial_size();
+
+    private:
+        bool init();
+        eActionOp_APMANAGER* m_action_op = nullptr;
+        sMacAddr* m_radio_mac = nullptr;
+        uint16_t* m_failed_qmids_length = nullptr;
+        uint16_t* m_failed_qmids = nullptr;
+        size_t m_failed_qmids_idx__ = 0;
+        int m_lock_order_counter__ = 0;
+};
+
 class cACTION_APMANAGER_QOS_MANAGEMENT_POLICY_REQUEST : public BaseClass
 {
     public:

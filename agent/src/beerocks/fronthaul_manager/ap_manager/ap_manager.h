@@ -18,6 +18,7 @@
 #include <bcl/beerocks_timer_manager.h>
 #include <bcl/network/file_descriptor.h>
 #include <beerocks/tlvf/beerocks_message_apmanager.h>
+#include <tlvf/wfa_map/tlvQoSManagementDescriptor.h>
 
 #include <atomic>
 #include <list>
@@ -207,6 +208,15 @@ private:
      * @return true on success, false otherwise.
      */
     bool apply_qos_management_settings_to_fronthaul_vaps(bool mscs_enable, bool scs_enable);
+
+    /**
+     * @brief Apply an MSCS or SCS descriptor received from the controller.
+     *
+     * @param descriptor_tlv QoS Management Descriptor TLV.
+     * @return true if the descriptor is applied, false otherwise.
+     */
+    bool apply_qos_management_descriptor(wfa_map::tlvQoSManagementDescriptor &descriptor_tlv);
+
     void send_heartbeat();
     void send_steering_return_status(beerocks_message::eActionOp_APMANAGER ActionOp,
                                      int32_t status);

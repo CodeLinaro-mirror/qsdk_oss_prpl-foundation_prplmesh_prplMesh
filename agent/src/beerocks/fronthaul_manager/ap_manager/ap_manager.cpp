@@ -534,6 +534,46 @@ bool ApManager::apply_qos_management_settings(const sMacAddr &bssid, bool mscs_e
     return true;
 }
 
+bool ApManager::apply_qos_management_descriptor(wfa_map::tlvQoSManagementDescriptor &descriptor_tlv)
+{
+    std::vector<uint8_t> descriptor_element;
+    auto descriptor = descriptor_tlv.descriptor_element();
+    if (descriptor) {
+        descriptor_element.assign(descriptor,
+                                  descriptor + descriptor_tlv.descriptor_element_length());
+    }
+
+    const auto descriptor_info =
+        qos_management::parse_qos_management_descriptor_element(descriptor_element);
+    if (!descriptor_info.is_valid()) {
+        LOG(ERROR) << "Invalid QoS management descriptor element, qmid=" << descriptor_tlv.qmid()
+                   << ", BSSID " << descriptor_tlv.bssid() << ", client "
+                   << descriptor_tlv.client_mac();
+        return false;
+    }
+
+    // The agent operates MSCS and SCS only on radios that report them (EasyMesh 20.2.4).
+    const auto &radio_info = ap_wlan_hal->get_radio_info();
+    const bool is_scs = descriptor_info.element_type == qos_management::eDescriptorElementType::Scs;
+    if (is_scs ? !radio_info.scs_supported : !radio_info.mscs_supported) {
+        LOG(ERROR) << (is_scs ? "SCS" : "MSCS")
+                   << " is not supported, qmid=" << descriptor_tlv.qmid() << ", BSSID "
+                   << descriptor_tlv.bssid();
+        return false;
+    }
+
+    if (!ap_wlan_hal->handle_qos_management_descriptor(
+            descriptor_tlv.bssid(), descriptor_tlv.qmid(), descriptor_tlv.client_mac(),
+            descriptor_element)) {
+        LOG(ERROR) << "handle_qos_management_descriptor failed, qmid=" << descriptor_tlv.qmid()
+                   << ", BSSID " << descriptor_tlv.bssid() << ", client "
+                   << descriptor_tlv.client_mac();
+        return false;
+    }
+
+    return true;
+}
+
 bool ApManager::apply_qos_management_settings_to_fronthaul_vaps(bool mscs_enable, bool scs_enable)
 {
     if (!ap_wlan_hal->supports_qos_management()) {
@@ -2373,53 +2413,31 @@ void ApManager::handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx)
             LOG(ERROR) << "addClass has failed";
             return;
         }
-        // Unsupported backends handle this valid request as a no-op.
-        if (!ap_wlan_hal->supports_qos_management()) {
-            LOG(WARNING) << "Ignoring QoS management descriptor request on unsupported backend";
+        std::vector<uint16_t> failed_qmids;
+        for (const auto &descriptor_tlv :
+             cmdu_rx.getClassList<wfa_map::tlvQoSManagementDescriptor>()) {
+            if (!apply_qos_management_descriptor(*descriptor_tlv)) {
+                failed_qmids.push_back(descriptor_tlv->qmid());
+            }
+        }
+
+        // Answer with the request MID, so the agent can send the Error Response.
+        auto response = message_com::create_vs_message<
+            beerocks_message::cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_RESPONSE>(
+            cmdu_tx, beerocks_header->id());
+        if (!response) {
+            LOG(ERROR) << "Failed building message!";
             return;
         }
-
-        auto descriptor_tlvs = cmdu_rx.getClassList<wfa_map::tlvQoSManagementDescriptor>();
-        if (descriptor_tlvs.empty()) {
-            LOG(ERROR) << "No tlvQoSManagementDescriptor found";
-            return;
+        response->radio_mac() = tlvf::mac_from_string(ap_wlan_hal->get_radio_mac());
+        if (!failed_qmids.empty()) {
+            if (!response->alloc_failed_qmids(failed_qmids.size())) {
+                LOG(ERROR) << "alloc_failed_qmids has failed";
+                return;
+            }
+            std::copy(failed_qmids.begin(), failed_qmids.end(), response->failed_qmids());
         }
-
-        for (const auto &descriptor_tlv : descriptor_tlvs) {
-            if (!descriptor_tlv) {
-                LOG(ERROR) << "Received null tlvQoSManagementDescriptor";
-                return;
-            }
-
-            std::vector<uint8_t> descriptor_element;
-            auto descriptor_len = descriptor_tlv->descriptor_element_length();
-            if (descriptor_len > 0) {
-                auto descriptor = descriptor_tlv->descriptor_element();
-                if (!descriptor) {
-                    LOG(ERROR) << "Descriptor element pointer is null";
-                    return;
-                }
-                descriptor_element.assign(descriptor, descriptor + descriptor_len);
-            }
-
-            const auto descriptor_info =
-                qos_management::parse_qos_management_descriptor_element(descriptor_element);
-            if (!descriptor_info.is_valid()) {
-                LOG(ERROR) << "Ignoring QoS management descriptor with invalid element "
-                           << "for BSSID " << descriptor_tlv->bssid() << ", client "
-                           << descriptor_tlv->client_mac();
-                return;
-            }
-
-            if (!ap_wlan_hal->handle_qos_management_descriptor(
-                    descriptor_tlv->bssid(), descriptor_tlv->qmid(), descriptor_tlv->client_mac(),
-                    descriptor_element)) {
-                LOG(ERROR) << "handle_qos_management_descriptor failed for BSSID "
-                           << descriptor_tlv->bssid() << ", client "
-                           << descriptor_tlv->client_mac();
-                return;
-            }
-        }
+        send_cmdu(cmdu_tx);
         break;
     }
     case beerocks_message::ACTION_APMANAGER_QOS_MANAGEMENT_POLICY_REQUEST: {

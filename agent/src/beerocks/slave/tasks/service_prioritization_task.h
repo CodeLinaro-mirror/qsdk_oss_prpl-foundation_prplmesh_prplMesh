@@ -14,10 +14,14 @@
 #include <bpl/bpl.h>
 #include <bpl/bpl_service_prio_utils.h>
 #include <tlvf/CmduMessageTx.h>
+#include <tlvf/wfa_map/tlvProfile2ErrorCode.h>
+#include <tlvf/wfa_map/tlvQoSManagementDescriptor.h>
 
 #include <chrono>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 namespace beerocks {
 
@@ -46,16 +50,82 @@ private:
         std::chrono::steady_clock::time_point deadline;
     };
 
+    struct sRuleError {
+        wfa_map::tlvProfile2ErrorCode::eReasonCode reason_code;
+        uint32_t rule_id;
+    };
+
+    // Service Prioritization Request waiting for the AP managers to apply its descriptors.
+    struct sServicePrioritizationRequest {
+        std::vector<sRuleError> rule_errors;
+        // QMIDs of the QoS Management descriptors that could not be applied.
+        std::vector<uint16_t> failed_qmids;
+        // Radios whose AP manager has not answered yet.
+        std::unordered_set<sMacAddr> pending_radios;
+    };
+
     void handle_service_prioritization_request(ieee1905_1::CmduMessageRx &cmdu_rx,
                                                const sMacAddr &src_mac);
 
     /**
-     * @brief Forward QoS management descriptor TLVs to the owning AP manager.
+     * @brief Sends the QoS Management descriptors of a request to the AP managers.
      *
-     * @param cmdu_rx Service Prioritization Request CMDU.
+     * Each radio gets one request. The QMIDs of descriptors that can't be sent are added to
+     * the request failed QMIDs.
+     *
+     * @param[in] cmdu_rx Service Prioritization Request CMDU.
+     * @param[in] mid Service Prioritization Request MID.
+     * @param[in,out] request Request state, gets the radios to wait for.
+     */
+    void send_qos_management_descriptors(ieee1905_1::CmduMessageRx &cmdu_rx, uint16_t mid,
+                                         sServicePrioritizationRequest &request);
+
+    /**
+     * @brief Sends QoS Management descriptors to the AP manager of a radio.
+     *
+     * @param[in] radio_mac Radio MAC address.
+     * @param[in] mid Service Prioritization Request MID.
+     * @param[in] descriptors QoS Management Descriptor TLVs of the radio.
      * @return true on success, false otherwise.
      */
-    bool handle_qos_management_descriptors(ieee1905_1::CmduMessageRx &cmdu_rx);
+    bool send_qos_management_descriptors_to_radio(
+        const sMacAddr &radio_mac, uint16_t mid,
+        const std::vector<std::shared_ptr<wfa_map::tlvQoSManagementDescriptor>> &descriptors);
+
+    /**
+     * @brief Sends an Error Response with the errors of a request, if it has any.
+     *
+     * @param[in] mid Service Prioritization Request MID.
+     * @param[in] request Request state.
+     * @return true on success or if there is nothing to send, false otherwise.
+     */
+    bool send_error_response(uint16_t mid, const sServicePrioritizationRequest &request);
+
+    /**
+     * @brief Handles Vendor Specific messages.
+     *
+     * @param[in] cmdu_rx Received CMDU.
+     * @param[in] src_mac MAC address of the message sender.
+     * @param[in] fd File descriptor of the socket connection with the slave that sent the message.
+     * @param[in] beerocks_header Shared pointer to beerocks header.
+     * @return true, if the message has been handled, otherwise false.
+     */
+    bool handle_vendor_specific(ieee1905_1::CmduMessageRx &cmdu_rx, const sMacAddr &src_mac, int fd,
+                                std::shared_ptr<beerocks_header> beerocks_header);
+
+    /**
+     * @brief Handles the result of the QoS Management descriptors sent to a radio.
+     *
+     * Sends the Error Response of the request once every radio has answered.
+     *
+     * @param[in] cmdu_rx Received CMDU.
+     * @param[in] fd File descriptor of the AP manager that sent the message.
+     * @param[in] beerocks_header Shared pointer to beerocks header.
+     */
+    void
+    handle_vs_qos_management_descriptor_response(ieee1905_1::CmduMessageRx &cmdu_rx, int fd,
+                                                 std::shared_ptr<beerocks_header> beerocks_header);
+
     void handle_slave_channel_selection_response(ieee1905_1::CmduMessageRx &cmdu_rx,
                                                  const sMacAddr &src_mac);
 
@@ -92,6 +162,8 @@ private:
     bool m_pending = false;
     std::chrono::steady_clock::time_point m_next_run{std::chrono::steady_clock::time_point::min()};
     std::unordered_map<std::string, sPendingWdsIfaceState> m_pending_wds_ifaces;
+    // Key: Service Prioritization Request MID.
+    std::unordered_map<uint16_t, sServicePrioritizationRequest> m_pending_requests;
 
     enum : uint8_t { QOS_USE_DSCP_MAP = 0x08, QOS_USE_UP = 0x09 };
 

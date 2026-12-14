@@ -6026,6 +6026,133 @@ bool cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_REQUEST::init()
     return true;
 }
 
+cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_RESPONSE::cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_RESPONSE(uint8_t* buff, size_t buff_len, bool parse) :
+    BaseClass(buff, buff_len, parse) {
+    m_init_succeeded = init();
+}
+cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_RESPONSE::cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_RESPONSE(std::shared_ptr<BaseClass> base, bool parse) :
+BaseClass(base->getBuffPtr(), base->getBuffRemainingBytes(), parse){
+    m_init_succeeded = init();
+}
+cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_RESPONSE::~cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_RESPONSE() {
+}
+sMacAddr& cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_RESPONSE::radio_mac() {
+    return (sMacAddr&)(*m_radio_mac);
+}
+
+uint16_t& cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_RESPONSE::failed_qmids_length() {
+    return (uint16_t&)(*m_failed_qmids_length);
+}
+
+uint16_t* cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_RESPONSE::failed_qmids(size_t idx) {
+    if ( (m_failed_qmids_idx__ == 0) || (m_failed_qmids_idx__ <= idx) ) {
+        TLVF_LOG(ERROR) << "Requested index is greater than the number of available entries";
+        return nullptr;
+    }
+    return &(m_failed_qmids[idx]);
+}
+
+bool cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_RESPONSE::alloc_failed_qmids(size_t count) {
+    if (m_lock_order_counter__ > 0) {;
+        TLVF_LOG(ERROR) << "Out of order allocation for variable length list failed_qmids, abort!";
+        return false;
+    }
+    size_t len = sizeof(uint16_t) * count;
+    if(getBuffRemainingBytes() < len )  {
+        TLVF_LOG(ERROR) << "Not enough available space on buffer - can't allocate";
+        return false;
+    }
+    m_lock_order_counter__ = 0;
+    uint8_t *src = (uint8_t *)&m_failed_qmids[*m_failed_qmids_length];
+    uint8_t *dst = src + len;
+    if (!m_parse__) {
+        size_t move_length = getBuffRemainingBytes(src) - len;
+        std::copy_n(src, move_length, dst);
+    }
+    m_failed_qmids_idx__ += count;
+    *m_failed_qmids_length += count;
+    if (!buffPtrIncrementSafe(len)) {
+        LOG(ERROR) << "buffPtrIncrementSafe(" << std::dec << len << ") Failed!";
+        return false;
+    }
+    return true;
+}
+
+void cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_RESPONSE::class_swap()
+{
+    tlvf_swap(8*sizeof(eActionOp_APMANAGER), reinterpret_cast<uint8_t*>(m_action_op));
+    m_radio_mac->struct_swap();
+    tlvf_swap(16, reinterpret_cast<uint8_t*>(m_failed_qmids_length));
+    for (size_t i = 0; i < m_failed_qmids_idx__; i++){
+        tlvf_swap(16, reinterpret_cast<uint8_t*>(&m_failed_qmids[i]));
+    }
+}
+
+bool cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_RESPONSE::finalize()
+{
+    if (m_parse__) {
+        TLVF_LOG(DEBUG) << "finalize() called but m_parse__ is set";
+        return true;
+    }
+    if (m_finalized__) {
+        TLVF_LOG(DEBUG) << "finalize() called for already finalized class";
+        return true;
+    }
+    if (!isPostInitSucceeded()) {
+        TLVF_LOG(ERROR) << "post init check failed";
+        return false;
+    }
+    if (m_inner__) {
+        if (!m_inner__->finalize()) {
+            TLVF_LOG(ERROR) << "m_inner__->finalize() failed";
+            return false;
+        }
+        auto tailroom = m_inner__->getMessageBuffLength() - m_inner__->getMessageLength();
+        m_buff_ptr__ -= tailroom;
+    }
+    class_swap();
+    m_finalized__ = true;
+    return true;
+}
+
+size_t cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_RESPONSE::get_initial_size()
+{
+    size_t class_size = 0;
+    class_size += sizeof(sMacAddr); // radio_mac
+    class_size += sizeof(uint16_t); // failed_qmids_length
+    return class_size;
+}
+
+bool cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_RESPONSE::init()
+{
+    if (getBuffRemainingBytes() < get_initial_size()) {
+        TLVF_LOG(ERROR) << "Not enough available space on buffer. Class init failed";
+        return false;
+    }
+    m_radio_mac = reinterpret_cast<sMacAddr*>(m_buff_ptr__);
+    if (!buffPtrIncrementSafe(sizeof(sMacAddr))) {
+        LOG(ERROR) << "buffPtrIncrementSafe(" << std::dec << sizeof(sMacAddr) << ") Failed!";
+        return false;
+    }
+    if (!m_parse__) { m_radio_mac->struct_init(); }
+    m_failed_qmids_length = reinterpret_cast<uint16_t*>(m_buff_ptr__);
+    if (!m_parse__) *m_failed_qmids_length = 0;
+    if (!buffPtrIncrementSafe(sizeof(uint16_t))) {
+        LOG(ERROR) << "buffPtrIncrementSafe(" << std::dec << sizeof(uint16_t) << ") Failed!";
+        return false;
+    }
+    m_failed_qmids = reinterpret_cast<uint16_t*>(m_buff_ptr__);
+    uint16_t failed_qmids_length = *m_failed_qmids_length;
+    if (m_parse__) {  tlvf_swap(16, reinterpret_cast<uint8_t*>(&failed_qmids_length)); }
+    m_failed_qmids_idx__ = failed_qmids_length;
+    if (!buffPtrIncrementSafe(sizeof(uint16_t) * (failed_qmids_length))) {
+        LOG(ERROR) << "buffPtrIncrementSafe(" << std::dec << sizeof(uint16_t) * (failed_qmids_length) << ") Failed!";
+        return false;
+    }
+    if (m_parse__) { class_swap(); }
+    return true;
+}
+
 cACTION_APMANAGER_QOS_MANAGEMENT_POLICY_REQUEST::cACTION_APMANAGER_QOS_MANAGEMENT_POLICY_REQUEST(uint8_t* buff, size_t buff_len, bool parse) :
     BaseClass(buff, buff_len, parse) {
     m_init_succeeded = init();

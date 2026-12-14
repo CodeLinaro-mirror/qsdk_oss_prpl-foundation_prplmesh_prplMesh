@@ -11,6 +11,7 @@
 #include "../son_slave_thread.h"
 #include <beerocks/tlvf/beerocks_message_apmanager.h>
 
+#include <bcl/beerocks_qos_utils.h>
 #include <bcl/beerocks_utils.h>
 #include <bcl/network/network_utils.h>
 #include <bpl/bpl_service_prio_utils.h>
@@ -38,6 +39,8 @@ ServicePrioritizationTask::ServicePrioritizationTask(slave_thread &btl_ctx,
 bool ServicePrioritizationTask::clear_configuration()
 {
     m_pending_wds_ifaces.clear();
+    // AP managers restart on reset, so the pending requests won't be answered.
+    m_pending_requests.clear();
     clear_scheduled_work();
     return qos_flush_setup();
 }
@@ -51,6 +54,11 @@ bool ServicePrioritizationTask::handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx,
     case ieee1905_1::eMessageType::SERVICE_PRIORITIZATION_REQUEST_MESSAGE: {
         handle_service_prioritization_request(cmdu_rx, src_mac);
         break;
+    }
+    case ieee1905_1::eMessageType::VENDOR_SPECIFIC_MESSAGE: {
+        // Internally, the 'handle_vendor_specific' might not really handle
+        // the CMDU, thus we need to return the real return value and not 'true'.
+        return handle_vendor_specific(cmdu_rx, src_mac, fd, beerocks_header);
     }
     default: {
         // Message was not handled, therefore return false.
@@ -307,11 +315,7 @@ void ServicePrioritizationTask::handle_service_prioritization_request(
         rules_to_add.push_back(rule);
     }
 
-    // Prepare error response message, in case we will need to fill it.
-    if (!m_cmdu_tx.create(0, ieee1905_1::eMessageType::ERROR_RESPONSE_MESSAGE)) {
-        LOG(ERROR) << "CMDU creation has failed";
-        return;
-    }
+    sServicePrioritizationRequest request;
 
     for (const auto &rule_to_remove : rules_to_remove) {
         auto rule_found_it =
@@ -320,41 +324,25 @@ void ServicePrioritizationTask::handle_service_prioritization_request(
             db->service_prioritization.rules.erase(rule_found_it);
             continue;
         }
-        // If we were asked to remove a rule we don't have, add Profile-2 Error Code TLV.
-        auto profile2_error_code_tlv = m_cmdu_tx.addClass<wfa_map::tlvProfile2ErrorCode>();
-        if (!profile2_error_code_tlv) {
-            LOG(ERROR) << "addClass has failed";
-            return;
-        }
-        profile2_error_code_tlv->reason_code() =
-            wfa_map::tlvProfile2ErrorCode::eReasonCode::SERVICE_PRIORITIZATION_RULE_NOT_FOUND;
-        profile2_error_code_tlv->set_service_prioritization_rule_id(
-            rule_to_remove->rule_params().id);
+        // If we were asked to remove a rule we don't have, report it.
+        request.rule_errors.push_back(
+            {wfa_map::tlvProfile2ErrorCode::eReasonCode::SERVICE_PRIORITIZATION_RULE_NOT_FOUND,
+             rule_to_remove->rule_params().id});
     }
 
     for (const auto &rule_to_add : rules_to_add) {
         // '1' is the current maximum allowed ruled specified in the
         // tlvProfile2ApCapability::max_prioritization_rules
         if (db->service_prioritization.rules.size() >= db->device_conf.max_prioritization_rules) {
-            auto profile2_error_code_tlv = m_cmdu_tx.addClass<wfa_map::tlvProfile2ErrorCode>();
-            if (!profile2_error_code_tlv) {
-                LOG(ERROR) << "addClass has failed";
-                return;
-            }
-            profile2_error_code_tlv->reason_code() = wfa_map::tlvProfile2ErrorCode::
-                NUMBER_OF_SERVICE_PRIORITIZATION_RULES_EXCEEDED_THE_MAXIMUM_SUPPORTED;
-            profile2_error_code_tlv->set_service_prioritization_rule_id(
-                rule_to_add->rule_params().id);
-            break;
+            request.rule_errors.push_back(
+                {wfa_map::tlvProfile2ErrorCode::
+                     NUMBER_OF_SERVICE_PRIORITIZATION_RULES_EXCEEDED_THE_MAXIMUM_SUPPORTED,
+                 rule_to_add->rule_params().id});
+            continue;
         }
 
         db->service_prioritization.rules[rule_to_add->rule_params().id] =
             rule_to_add->rule_params();
-    }
-
-    // If added Profile2ErrorCode TLVs, send the ERROR_RESPONSE_MESSAGE.
-    if (m_cmdu_tx.getClass<wfa_map::tlvProfile2ErrorCode>()) {
-        m_btl_ctx.send_cmdu_to_controller({}, m_cmdu_tx);
     }
 
     auto dscp_mapping_table_tlv = cmdu_rx.getClass<wfa_map::tlvDscpMappingTable>();
@@ -364,8 +352,13 @@ void ServicePrioritizationTask::handle_service_prioritization_request(
                   db->service_prioritization.dscp_mapping_table.begin());
     }
 
-    if (!handle_qos_management_descriptors(cmdu_rx)) {
-        LOG(ERROR) << "Failed handling QoS management descriptors";
+    send_qos_management_descriptors(cmdu_rx, mid, request);
+
+    // The Error Response is sent once every AP manager answered.
+    if (request.pending_radios.empty()) {
+        send_error_response(mid, request);
+    } else {
+        m_pending_requests[mid] = std::move(request);
     }
 
     if (!qos_apply_active_rule()) {
@@ -373,42 +366,76 @@ void ServicePrioritizationTask::handle_service_prioritization_request(
     }
 }
 
-bool ServicePrioritizationTask::handle_qos_management_descriptors(
-    ieee1905_1::CmduMessageRx &cmdu_rx)
+void ServicePrioritizationTask::send_qos_management_descriptors(
+    ieee1905_1::CmduMessageRx &cmdu_rx, uint16_t mid, sServicePrioritizationRequest &request)
 {
-    auto qos_mgmt_descriptors = cmdu_rx.getClassList<wfa_map::tlvQoSManagementDescriptor>();
-    if (qos_mgmt_descriptors.empty()) {
-        return true;
-    }
+    // Each AP manager gets the descriptors of its radio in a single request.
+    std::unordered_map<sMacAddr, std::vector<std::shared_ptr<wfa_map::tlvQoSManagementDescriptor>>>
+        descriptors_by_radio;
 
     auto db = AgentDB::get();
-    for (const auto &descriptor_tlv : qos_mgmt_descriptors) {
-        if (!descriptor_tlv) {
-            LOG(ERROR) << "Received null tlvQoSManagementDescriptor";
-            return false;
+    for (const auto &descriptor_tlv : cmdu_rx.getClassList<wfa_map::tlvQoSManagementDescriptor>()) {
+        // Only MSCS and SCS are supported. The agent does not report DSCP Policy, so a QoS
+        // Management element is not applied and not reported (EasyMesh 20.2.4).
+        if (!qos_management::is_qos_management_descriptor_element(
+                descriptor_tlv->descriptor_element(),
+                descriptor_tlv->descriptor_element_length())) {
+            LOG(WARNING) << "Ignoring QoS management descriptor without MSCS or SCS element, qmid="
+                         << descriptor_tlv->qmid();
+            continue;
         }
 
         auto radio = db->get_radio_by_mac(descriptor_tlv->bssid(), AgentDB::eMacType::BSSID);
         if (!radio) {
             LOG(ERROR) << "Failed to resolve BSSID " << descriptor_tlv->bssid()
-                       << " for QoS management descriptor";
-            return false;
+                       << " for QoS management descriptor, qmid=" << descriptor_tlv->qmid();
+            request.failed_qmids.push_back(descriptor_tlv->qmid());
+            continue;
         }
 
-        auto ap_manager_fd = m_btl_ctx.get_ap_manager_fd(radio->front.iface_name);
-        if (ap_manager_fd == beerocks::net::FileDescriptor::invalid_descriptor) {
-            LOG(ERROR) << "Failed to get AP manager fd for radio " << radio->front.iface_name;
-            return false;
+        descriptors_by_radio[radio->front.iface_mac].push_back(descriptor_tlv);
+    }
+
+    for (const auto &radio_descriptors : descriptors_by_radio) {
+        const auto &radio_mac   = radio_descriptors.first;
+        const auto &descriptors = radio_descriptors.second;
+
+        if (!send_qos_management_descriptors_to_radio(radio_mac, mid, descriptors)) {
+            for (const auto &descriptor_tlv : descriptors) {
+                request.failed_qmids.push_back(descriptor_tlv->qmid());
+            }
+            continue;
         }
 
-        auto descriptor_request = message_com::create_vs_message<
-            beerocks_message::cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_REQUEST>(m_cmdu_tx);
-        if (!descriptor_request) {
-            LOG(ERROR) << "Failed building QoS management descriptor request";
-            return false;
-        }
-        (void)descriptor_request;
+        request.pending_radios.insert(radio_mac);
+    }
+}
 
+bool ServicePrioritizationTask::send_qos_management_descriptors_to_radio(
+    const sMacAddr &radio_mac, uint16_t mid,
+    const std::vector<std::shared_ptr<wfa_map::tlvQoSManagementDescriptor>> &descriptors)
+{
+    auto radio = AgentDB::get()->get_radio_by_mac(radio_mac, AgentDB::eMacType::RADIO);
+    if (!radio) {
+        LOG(ERROR) << "Radio " << radio_mac << " not found";
+        return false;
+    }
+
+    auto ap_manager_fd = m_btl_ctx.get_ap_manager_fd(radio->front.iface_name);
+    if (ap_manager_fd == beerocks::net::FileDescriptor::invalid_descriptor) {
+        LOG(ERROR) << "Failed to get AP manager fd for radio " << radio->front.iface_name;
+        return false;
+    }
+
+    // The AP manager answers with the request MID.
+    if (!message_com::create_vs_message<
+            beerocks_message::cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_REQUEST>(m_cmdu_tx,
+                                                                                   mid)) {
+        LOG(ERROR) << "Failed building message!";
+        return false;
+    }
+
+    for (const auto &descriptor_tlv : descriptors) {
         auto descriptor_out = m_cmdu_tx.addClass<wfa_map::tlvQoSManagementDescriptor>();
         if (!descriptor_out) {
             LOG(ERROR) << "Failed adding QoS management descriptor TLV";
@@ -420,15 +447,109 @@ bool ServicePrioritizationTask::handle_qos_management_descriptors(
         descriptor_out->client_mac() = descriptor_tlv->client_mac();
         if (!descriptor_out->set_descriptor_element(descriptor_tlv->descriptor_element(),
                                                     descriptor_tlv->descriptor_element_length())) {
-            LOG(ERROR) << "Failed copying descriptor element for BSSID " << descriptor_tlv->bssid()
-                       << ", client " << descriptor_tlv->client_mac();
+            LOG(ERROR) << "Failed copying descriptor element, qmid=" << descriptor_tlv->qmid();
             return false;
         }
-
-        m_btl_ctx.send_cmdu(ap_manager_fd, m_cmdu_tx);
     }
 
+    return m_btl_ctx.send_cmdu(ap_manager_fd, m_cmdu_tx);
+}
+
+bool ServicePrioritizationTask::send_error_response(uint16_t mid,
+                                                    const sServicePrioritizationRequest &request)
+{
+    if (request.rule_errors.empty() && request.failed_qmids.empty()) {
+        return true;
+    }
+
+    // One Error Response with all the errors of the request (EasyMesh 20.2.2).
+    if (!m_cmdu_tx.create(mid, ieee1905_1::eMessageType::ERROR_RESPONSE_MESSAGE)) {
+        LOG(ERROR) << "CMDU creation has failed";
+        return false;
+    }
+
+    for (const auto &rule_error : request.rule_errors) {
+        auto profile2_error_code_tlv = m_cmdu_tx.addClass<wfa_map::tlvProfile2ErrorCode>();
+        if (!profile2_error_code_tlv) {
+            LOG(ERROR) << "addClass has failed";
+            return false;
+        }
+        profile2_error_code_tlv->reason_code() = rule_error.reason_code;
+        profile2_error_code_tlv->set_service_prioritization_rule_id(rule_error.rule_id);
+    }
+
+    for (const auto qmid : request.failed_qmids) {
+        auto profile2_error_code_tlv = m_cmdu_tx.addClass<wfa_map::tlvProfile2ErrorCode>();
+        if (!profile2_error_code_tlv) {
+            LOG(ERROR) << "addClass has failed";
+            return false;
+        }
+        profile2_error_code_tlv->reason_code() = wfa_map::tlvProfile2ErrorCode::eReasonCode::
+            UNABLE_TO_CONFIGURE_REQUESTED_QOS_MANAGEMENT_POLICY;
+        profile2_error_code_tlv->set_qmid(qmid);
+    }
+
+    LOG(DEBUG) << "Sending ERROR_RESPONSE_MESSAGE, mid=" << std::hex << mid;
+    return m_btl_ctx.send_cmdu_to_controller({}, m_cmdu_tx);
+}
+
+bool ServicePrioritizationTask::handle_vendor_specific(
+    ieee1905_1::CmduMessageRx &cmdu_rx, const sMacAddr &src_mac, int fd,
+    std::shared_ptr<beerocks_header> beerocks_header)
+{
+    if (!beerocks_header) {
+        LOG(ERROR) << "beerocks_header is nullptr";
+        return false;
+    }
+
+    if (beerocks_header->action() != beerocks_message::ACTION_APMANAGER) {
+        return false;
+    }
+
+    switch (beerocks_header->action_op()) {
+    case beerocks_message::ACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_RESPONSE: {
+        handle_vs_qos_management_descriptor_response(cmdu_rx, fd, beerocks_header);
+        break;
+    }
+    default: {
+        // Message was not handled, therefore return false.
+        return false;
+    }
+    }
     return true;
+}
+
+void ServicePrioritizationTask::handle_vs_qos_management_descriptor_response(
+    ieee1905_1::CmduMessageRx &cmdu_rx, int fd, std::shared_ptr<beerocks_header> beerocks_header)
+{
+    auto response =
+        beerocks_header
+            ->addClass<beerocks_message::cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_RESPONSE>();
+    if (!response) {
+        LOG(ERROR) << "addClass cACTION_APMANAGER_QOS_MANAGEMENT_DESCRIPTOR_RESPONSE failed";
+        return;
+    }
+
+    const auto mid  = beerocks_header->id();
+    auto request_it = m_pending_requests.find(mid);
+    if (request_it == m_pending_requests.end() ||
+        !request_it->second.pending_radios.erase(response->radio_mac())) {
+        LOG(WARNING) << "Unexpected QoS management descriptor response from radio "
+                     << response->radio_mac() << ", mid=" << std::hex << mid;
+        return;
+    }
+
+    auto &request = request_it->second;
+    for (uint16_t i = 0; i < response->failed_qmids_length(); i++) {
+        request.failed_qmids.push_back(*response->failed_qmids(i));
+    }
+
+    if (!request.pending_radios.empty()) {
+        return;
+    }
+
+    send_error_response(mid, request);
+    m_pending_requests.erase(request_it);
 }
 
 void ServicePrioritizationTask::gather_iface_details(
