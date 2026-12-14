@@ -7947,6 +7947,36 @@ std::vector<db::sControllerQmDescriptor> db::get_controller_qm_descriptors(const
     return descriptors;
 }
 
+bool db::remove_controller_qm_descriptor(const sMacAddr &al_mac, uint16_t qmid)
+{
+    for (auto bss_entry = m_controller_qm_descriptors.begin();
+         bss_entry != m_controller_qm_descriptors.end(); ++bss_entry) {
+        if (get_bss_parent_agent(bss_entry->first) != al_mac) {
+            continue;
+        }
+
+        for (auto client_entry = bss_entry->second.begin(); client_entry != bss_entry->second.end();
+             ++client_entry) {
+            if (client_entry->second.qmid != qmid) {
+                continue;
+            }
+
+            if (!remove_qm_descriptor(bss_entry->first, client_entry->first)) {
+                LOG(ERROR) << "Failed removing QMDescriptor for BSSID " << bss_entry->first
+                           << ", client " << client_entry->first;
+            }
+
+            bss_entry->second.erase(client_entry);
+            if (bss_entry->second.empty()) {
+                m_controller_qm_descriptors.erase(bss_entry);
+            }
+            return true;
+        }
+    }
+
+    return false;
+}
+
 bool db::clear_transient_controller_qm_descriptors(const sMacAddr &al_mac)
 {
     bool ret_val = true;

@@ -11,6 +11,7 @@
 #include "../controller.h"
 
 #include <bcl/beerocks_string_utils.h>
+#include <tlvf/wfa_map/tlvProfile2ErrorCode.h>
 #include <tlvf/wfa_map/tlvQoSManagementDescriptor.h>
 
 namespace son {
@@ -28,6 +29,8 @@ bool service_prioritization_task::handle_ieee1905_1_msg(const sMacAddr &src_mac,
     switch (cmdu_rx.getMessageType()) {
     case ieee1905_1::eMessageType::QOS_MANAGEMENT_NOTIFICATION_MESSAGE:
         return handle_cmdu_1905_qos_management_notification_message(src_mac, cmdu_rx);
+    case ieee1905_1::eMessageType::ERROR_RESPONSE_MESSAGE:
+        return handle_cmdu_1905_error_response_message(src_mac, cmdu_rx);
     default: {
         return false;
     }
@@ -100,6 +103,35 @@ bool service_prioritization_task::handle_cmdu_1905_qos_management_notification_m
 
     // TODO: PPM-3990: optimize QoS Management Descriptor propagation.
     return true;
+}
+
+bool service_prioritization_task::handle_cmdu_1905_error_response_message(
+    const sMacAddr &src_mac, ieee1905_1::CmduMessageRx &cmdu_rx)
+{
+    bool handled = false;
+    for (const auto &error_code_tlv : cmdu_rx.getClassList<wfa_map::tlvProfile2ErrorCode>()) {
+        if (error_code_tlv->reason_code() !=
+            wfa_map::tlvProfile2ErrorCode::eReasonCode::
+                UNABLE_TO_CONFIGURE_REQUESTED_QOS_MANAGEMENT_POLICY) {
+            continue;
+        }
+
+        auto qmid = error_code_tlv->qmid();
+        if (!qmid) {
+            LOG(ERROR) << "Profile-2 Error Code 0x0B without QMID from agent " << src_mac;
+            continue;
+        }
+
+        handled = true;
+        LOG(WARNING) << "Agent " << src_mac << " could not apply the QoS management descriptor "
+                     << "with QMID " << *qmid << ", mid=" << std::hex << cmdu_rx.getMessageId();
+        if (!m_db.remove_controller_qm_descriptor(src_mac, *qmid)) {
+            LOG(DEBUG) << "No controller QoS management descriptor with QMID " << *qmid
+                       << " for agent " << src_mac;
+        }
+    }
+
+    return handled;
 }
 
 } // namespace son

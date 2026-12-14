@@ -2787,6 +2787,15 @@ public:
     bool clear_transient_controller_qm_descriptors(const sMacAddr &al_mac);
 
     /**
+     * @brief Remove a controller QoS management descriptor of an Agent from DB/DM.
+     *
+     * @param[in] al_mac Agent AL MAC address.
+     * @param[in] qmid QMID of the descriptor.
+     * @return True if the Agent has a descriptor with this QMID, otherwise false.
+     */
+    bool remove_controller_qm_descriptor(const sMacAddr &al_mac, uint16_t qmid);
+
+    /**
      * @brief Set the controller MSCS disallowed STA list.
      *
      * @param[in] sta_list STA MAC addresses disallowed for MSCS.

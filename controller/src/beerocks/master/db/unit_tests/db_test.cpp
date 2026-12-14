@@ -821,6 +821,44 @@ TEST_F(DbTestRadio1Bss1, controller_qm_descriptor_reuses_qmid_and_clears_remove)
     EXPECT_TRUE(m_db->get_controller_qm_descriptors(agent_mac).empty());
 }
 
+TEST_F(DbTestRadio1Bss1, controller_qm_descriptor_removed_by_qmid)
+{
+    static constexpr auto add_descriptor = "b9020100";
+    const auto bssid                     = tlvf::mac_from_string(g_bssid_1);
+    const auto client_mac                = tlvf::mac_from_string(g_client_mac);
+    const auto agent_mac                 = tlvf::mac_from_string(g_bridge_mac);
+
+    InSequence sequence;
+
+    EXPECT_CALL(
+        *m_ambiorix,
+        get_instance_index(g_radio_1_qm_descriptor_path + ".[ClientMAC == '%s'].", g_client_mac))
+        .WillOnce(Return(0));
+    EXPECT_CALL(*m_ambiorix, add_instance(g_radio_1_qm_descriptor_path))
+        .WillOnce(Return(g_radio_1_qm_descriptor_path + ".1"));
+    EXPECT_CALL(*m_ambiorix, create_transaction(g_radio_1_qm_descriptor_path + ".1"))
+        .WillOnce(Invoke(dummy_transaction));
+
+    EXPECT_TRUE(m_db->set_controller_qm_descriptor(bssid, client_mac, add_descriptor));
+
+    auto descriptors = m_db->get_controller_qm_descriptors(agent_mac);
+    ASSERT_EQ(1U, descriptors.size());
+    const auto qmid = descriptors.front().qmid;
+
+    EXPECT_FALSE(m_db->remove_controller_qm_descriptor(agent_mac, qmid + 1));
+    EXPECT_EQ(1U, m_db->get_controller_qm_descriptors(agent_mac).size());
+
+    EXPECT_CALL(
+        *m_ambiorix,
+        get_instance_index(g_radio_1_qm_descriptor_path + ".[ClientMAC == '%s'].", g_client_mac))
+        .WillOnce(Return(1));
+    EXPECT_CALL(*m_ambiorix, remove_instance(g_radio_1_qm_descriptor_path, 1))
+        .WillOnce(Return(true));
+
+    EXPECT_TRUE(m_db->remove_controller_qm_descriptor(agent_mac, qmid));
+    EXPECT_TRUE(m_db->get_controller_qm_descriptors(agent_mac).empty());
+}
+
 TEST_F(DbTestRadio1Bss1, controller_qm_descriptor_rejects_invalid_initial_request)
 {
     const auto bssid      = tlvf::mac_from_string(g_bssid_1);

@@ -154,6 +154,7 @@ const std::set<ieee1905_1::eMessageType> easymesh_message_types = {
     ieee1905_1::eMessageType::BSS_CONFIGURATION_REQUEST_MESSAGE,
     ieee1905_1::eMessageType::FAILED_CONNECTION_MESSAGE,
     ieee1905_1::eMessageType::QOS_MANAGEMENT_NOTIFICATION_MESSAGE,
+    ieee1905_1::eMessageType::ERROR_RESPONSE_MESSAGE,
     ieee1905_1::eMessageType::CLIENT_SECURITY_CONTEXT_RESPONSE_MESSAGE,
     ieee1905_1::eMessageType::VIRTUAL_BSS_MOVE_PREPARATION_RESPONSE_MESSAGE,
     ieee1905_1::eMessageType::VIRTUAL_BSS_RESPONSE_MESSAGE,
@@ -669,6 +670,7 @@ bool Controller::handle_cmdu_1905_1_message(uint32_t iface_index, const sMacAddr
     case ieee1905_1::eMessageType::UNASSOCIATED_STA_LINK_METRICS_RESPONSE_MESSAGE:
     case ieee1905_1::eMessageType::CLIENT_CAPABILITY_REPORT_MESSAGE:
     case ieee1905_1::eMessageType::CHANNEL_SELECTION_RESPONSE_MESSAGE:
+    case ieee1905_1::eMessageType::ERROR_RESPONSE_MESSAGE:
 
         return true;
     default:
