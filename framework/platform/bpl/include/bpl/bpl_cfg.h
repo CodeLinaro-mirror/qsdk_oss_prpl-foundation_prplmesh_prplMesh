@@ -14,6 +14,7 @@
 
 #include <bcl/son/son_wireless_utils.h>
 
+#include <map>
 #include <memory>
 #include <net/if.h>
 #include <stdint.h>
@@ -938,6 +939,12 @@ bool bpl_cfg_get_wpa_supplicant_ctrl_path(const std::string &iface, std::string 
  */
 bool bpl_cfg_get_hostapd_ctrl_path(const std::string &iface, std::string &hostapd_ctrl_path);
 
+struct sApEnableState {
+    std::string radio_path;
+    bool ap_enable;    // Value of AccessPoint.Enable.
+    bool radio_enable; // Value of Radio.Enable.
+};
+
 /**
  * @brief Reads wireless settings (SSIDs and WiFi credentials) for all fronthaul interfaces.
  *
@@ -945,9 +952,12 @@ bool bpl_cfg_get_hostapd_ctrl_path(const std::string &iface, std::string &hostap
  * later apply them to the whole network.
  *
  * @param [out] wireless_settings List of wireless network configurations.
+ * @param [out] ap_enable_states Optional map of AccessPoint path to sApEnableState.
  * @return true on success and false otherwise.
  */
-bool bpl_cfg_get_wireless_settings(std::list<son::wireless_utils::sBssInfoConf> &wireless_settings);
+bool bpl_cfg_get_wireless_settings(
+    std::list<son::wireless_utils::sBssInfoConf> &wireless_settings,
+    std::map<std::string, sApEnableState> *ap_enable_states = nullptr);
 
 /**
  * @brief Reads wireless network configuration for the given interface.

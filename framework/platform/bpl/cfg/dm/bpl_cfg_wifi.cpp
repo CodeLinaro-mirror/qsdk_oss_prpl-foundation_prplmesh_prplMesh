@@ -269,7 +269,8 @@ int cfg_get_wifi_universal_index(const std::string &iface, int &index)
     return RETURN_OK;
 }
 
-bool bpl_cfg_get_wireless_settings(std::list<son::wireless_utils::sBssInfoConf> &wireless_settings)
+bool bpl_cfg_get_wireless_settings(std::list<son::wireless_utils::sBssInfoConf> &wireless_settings,
+                                   std::map<std::string, sApEnableState> *ap_enable_states)
 {
     auto aps = get_object_multi_via_common_socket(wbapi_utils::search_path_ap());
     if (!aps) {
@@ -336,6 +337,11 @@ bool bpl_cfg_get_wireless_settings(std::list<son::wireless_utils::sBssInfoConf> 
 
         bool ap_enable = false;
         ap.read_child(ap_enable, "Enable");
+
+        if (ap_enable_states && has_radio_path && radio_obj) {
+            (*ap_enable_states)[it.first] = {radio_path, ap_enable, radio_enable};
+        }
+
         bool credentials_ok = false;
         if (ap_enable && radio_enable) {
             if (!ssid_obj) {

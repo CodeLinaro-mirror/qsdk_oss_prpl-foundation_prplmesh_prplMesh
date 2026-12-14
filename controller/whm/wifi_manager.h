@@ -10,7 +10,11 @@
 #define WIFI_MANAGER_H
 
 #include <bcl/beerocks_event_loop.h>
+#include <bpl/bpl_cfg.h>
 #include <easylogging++.h>
+
+#include <map>
+#include <string>
 
 #include "ambiorix_client.h"
 #include "wbapi_utils.h"
@@ -34,11 +38,17 @@ private:
     bool bss_info_config_change();
     bool send_ap_config_renew_msg();
 
+    void restore_ap_enable_states();
+    void update_ap_enable_states(
+        const std::map<std::string, beerocks::bpl::sApEnableState> &current_states);
+
     std::shared_ptr<beerocks::wbapi::AmbiorixClient> m_ambiorix_cl = nullptr;
     son::db *m_ctx_wifi_db;
     std::shared_ptr<beerocks::EventLoop> m_event_loop;
     std::shared_ptr<beerocks::TimerManager> m_timer_manager;
     int m_timer = beerocks::net::FileDescriptor::invalid_descriptor;
+
+    std::map<std::string, beerocks::bpl::sApEnableState> m_ap_enable_states;
 };
 
 } // namespace whm

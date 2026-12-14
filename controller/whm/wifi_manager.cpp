@@ -79,13 +79,76 @@ bool WifiManager::bss_info_config_change()
     return true;
 }
 
+void WifiManager::restore_ap_enable_states()
+{
+    for (const auto &it : m_ap_enable_states) {
+        const auto &ap_path = it.first;
+        const auto &state   = it.second;
+
+        if (!state.ap_enable) {
+            continue;
+        }
+
+        bool radio_enable = false;
+        if (!m_ambiorix_cl->get_param(radio_enable, state.radio_path, "Enable") || !radio_enable) {
+            continue;
+        }
+
+        bool ap_enable = false;
+        if (!m_ambiorix_cl->get_param(ap_enable, ap_path, "Enable")) {
+            LOG(WARNING) << "Failed to read Enable of " << ap_path;
+            continue;
+        }
+        if (ap_enable) {
+            continue;
+        }
+
+        LOG(INFO) << "Radio " << state.radio_path << " is enabled again, re-enable " << ap_path;
+        AmbiorixVariant new_obj(AMXC_VAR_ID_HTABLE);
+        new_obj.add_child<bool>("Enable", true);
+        if (!m_ambiorix_cl->update_object(ap_path, new_obj)) {
+            LOG(ERROR) << "Failed to re-enable " << ap_path;
+        }
+    }
+}
+
+void WifiManager::update_ap_enable_states(
+    const std::map<std::string, beerocks::bpl::sApEnableState> &current_states)
+{
+    for (auto it = m_ap_enable_states.begin(); it != m_ap_enable_states.end();) {
+        if (current_states.find(it->first) == current_states.end()) {
+            it = m_ap_enable_states.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    for (const auto &it : current_states) {
+        const auto &ap_path = it.first;
+        const auto &state   = it.second;
+
+        auto saved = m_ap_enable_states.find(ap_path);
+        if (saved == m_ap_enable_states.end() || state.radio_enable) {
+            m_ap_enable_states[ap_path] = state;
+            continue;
+        }
+
+        saved->second.radio_path   = state.radio_path;
+        saved->second.radio_enable = state.radio_enable;
+    }
+}
+
 bool WifiManager::send_ap_config_renew_msg()
 {
+    restore_ap_enable_states();
+
     m_ctx_wifi_db->clear_bss_info_configuration();
     m_ctx_wifi_db->clear_mld_info_configuration();
 
     std::list<son::wireless_utils::sBssInfoConf> wireless_settings;
-    if (beerocks::bpl::bpl_cfg_get_wireless_settings(wireless_settings)) {
+    std::map<std::string, beerocks::bpl::sApEnableState> ap_enable_states;
+    if (beerocks::bpl::bpl_cfg_get_wireless_settings(wireless_settings, &ap_enable_states)) {
+        update_ap_enable_states(ap_enable_states);
         for (const son::wireless_utils::sBssInfoConf &bss_config : wireless_settings) {
             m_ctx_wifi_db->add_bss_info_configuration(bss_config);
             if (!bss_config.mld_id.empty() &&

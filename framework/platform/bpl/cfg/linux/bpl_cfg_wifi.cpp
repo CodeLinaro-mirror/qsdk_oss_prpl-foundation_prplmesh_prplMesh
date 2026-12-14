@@ -79,7 +79,8 @@ int cfg_get_wifi_universal_index(const std::string &iface, int &index)
     return RETURN_OK;
 }
 
-bool bpl_cfg_get_wireless_settings(std::list<son::wireless_utils::sBssInfoConf> &wireless_settings)
+bool bpl_cfg_get_wireless_settings(std::list<son::wireless_utils::sBssInfoConf> &wireless_settings,
+                                   std::map<std::string, sApEnableState> * /*ap_enable_states*/)
 {
     int num_of_interfaces = beerocks::MAX_RADIOS_PER_AGENT;
     for (int index = 0; index < num_of_interfaces; index++) {

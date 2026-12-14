@@ -157,7 +157,8 @@ int cfg_get_wifi_universal_index(const std::string &iface, int &index)
     return RETURN_OK;
 }
 
-bool bpl_cfg_get_wireless_settings(std::list<son::wireless_utils::sBssInfoConf> &wireless_settings)
+bool bpl_cfg_get_wireless_settings(std::list<son::wireless_utils::sBssInfoConf> &wireless_settings,
+                                   std::map<std::string, sApEnableState> * /*ap_enable_states*/)
 {
     // Get all "wireless.wifi-iface" section names in UCI configuration
     const std::string package_name = "wireless";
