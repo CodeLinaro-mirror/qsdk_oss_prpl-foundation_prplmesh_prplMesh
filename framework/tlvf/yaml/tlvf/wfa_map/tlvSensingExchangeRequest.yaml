@@ -1,83 +1,78 @@
-
+---
 _include: {
-  tlvf/wfa_map/eTlvTypeMap.h,
-  tlvf/common/sMacAddr.h,
+    tlvf/wfa_map/eTlvTypeMap.h,
+    tlvf/wfa_map/eSensingTlvSubtype.h,
+    tlvf/common/sMacAddr.h,
 }
 _namespace: wfa_map
 
 tlvSensingExchangeRequest:
   _type: class
   _is_tlv_class: True
-
-  # TLV header
   type:
     _type: eTlvTypeMap
-    _value_const: TLV_SENSING_EXCHANGE_SETUP_REQUEST
+    _value_const: TLV_SENSING_WITH_SUB_TLV_VALUES
   length: uint16_t
-
-  # TLV value fields (as per spec table)
-  ExchangeID:
+  subtype:
+    _type: eSensingTlvSubtype
+    _value_const: SENSING_EXCHANGE_REQUEST
+    _comment: Sensing Exchange Request TLV subtype 0x0003
+  SensingExchangeID:
     _type: uint32_t
-    _comment: Unique ExchangeID (4 octets)
-
-  AddRemoveFlags: sAddRemoveFlags
-
-  ExchangeType:
+    _comment: Unique ID of Sensing Exchange
+  SensingExchangeRequestFlags: sSensingExchangeRequestFlags
+  SensingExchangeType:
     _type: uint8_t
-    _comment: Type of the requested Wi-Fi Sensing Exchange (1 octet)
-
-  Rate:
+    _comment: |
+      0: QosS Null Exchange
+      1: TB Exchange
+      2: Non-TB Exchange
+      3-255: Reserved
+      Type of the requested Sensing Exchange
+  SensingPeriod:
     _type: uint16_t
-    _comment: Inter-measurement interval in multiples of 10 TUs (2 octets)
-
-  Bandwidth:
+    _comment: Sensing measurement period
+  SensingBandwidth:
     _type: uint16_t
-    _comment: Requested reporting bandwidth in MHz (2 octets)
-
-  NTx:
-    _type: uint16_t
-    _comment: Requested number of transmit chains; ignored for non-IEEE 802.11bf ExchangeTypes (2 octets)
-
-  NRx:
-    _type: uint16_t
-    _comment: Requested number of receiver chains; ignored for non-IEEE 802.11bf ExchangeTypes (2 octets)
-
-  DataType:
+    _comment: Requested bandwidth, in MHz, on which to perform the sensing measurement
+  SensingNTx:
+    _type: uint8_t
+    _comment: Requested number of transmit chains to use. Ignored for Sensing Operation Basic types
+  SensingNRx:
+    _type: uint8_t
+    _comment: Requested number of receiver chains to use. Ignored for Sensing Operation Basic types
+  SensingDataType:
     _type: uint32_t
-    _comment: Type of data that will be reported by the Wi-Fi Sensing Exchange (4 octets)
-
-  CSI_Threshold:
+    _comment: Type of the Sensing data that will be reported by the Sensing Operation
+  TransmitterMacAddress:
+    _type: sMacAddr
+    _comment: MAC address of the interface transmitting the frame on which CSI data will be gathered
+  ReceiverMacAddress:
+    _type: sMacAddr
+    _comment: MAC address of the interface receiving the frame on which CSI data will be gathered
+  SensingLTFRep:
     _type: uint8_t
-    _comment: CSI variation threshold; only applicable for 802.11bf trigger-based & proxy exchanges with remote Receiver (1 octet)
+    _comment: Requested number of LTF repetitions per STS. Ignored for Sensing Operations Basic types
+  reserved:
+    _type: uint8_t
+    _length: [128]
+    _value_const: 0
+    _comment: Reserved
 
-  MacAddrValid: sMacAddrValid
-
-  Transmitter_MAC_Address:
-    _type: sMacAddr
-
-  Receiver_MAC_Address:
-    _type: sMacAddr
-
-# --- Supporting bitfield structs ---
-sAddRemoveFlags:
+sSensingExchangeRequestFlags:
   _type: struct
   _bit_field: uint8_t
   AddRemove:
     _bit_range: [7, 7]
-    _comment: "1: AddExchange, 0: RemoveExchange"
-  reserved:
-    _bit_range: [6, 0]
-    _comment: Reserved
-
-sMacAddrValid:
-  _type: struct
-  _bit_field: uint8_t
-  Transmitter_MAC_Address_Valid:
-    _bit_range: [7, 7]
-    _comment: "0: not valid, 1: valid"
-  Receiver_MAC_Address_Valid:
+    _comment: |
+      1: AddExchange
+      0: RemoveExchange
+      Add or remove a Sensing Exchange
+  MeasurementsRequested:
     _bit_range: [6, 6]
-    _comment: "0: not valid, 1: valid"
+    _comment: |
+      1: Obtain Sensing Measurements and send via Layer3Path
+      0: Measurements consumed locally
   reserved:
     _bit_range: [5, 0]
     _comment: Reserved

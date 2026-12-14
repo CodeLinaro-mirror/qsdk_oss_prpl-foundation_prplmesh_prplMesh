@@ -14,7 +14,7 @@
 #include "task.h"
 #include <tlvf/CmduMessageTx.h>
 #include <tlvf/wfa_map/tlvChannelScanCapabilities.h>
-#include <tlvf/wfa_map/tlvTransportCapabilities.h>
+#include <tlvf/wfa_map/tlvLayer3TransportCapabilities.h>
 
 namespace beerocks {
 

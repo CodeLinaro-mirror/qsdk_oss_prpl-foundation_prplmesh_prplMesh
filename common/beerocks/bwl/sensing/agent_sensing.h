@@ -32,9 +32,9 @@ public:
      * @brief Class constructor.
      */
     agent_sensing();
-    bool setup_datapath();
+    bool setup_layer3_path();
     bool RemoveLayer3Path();
-    bool AddExchange();
+    bool SensingExchangeRequest();
     bool RemoveExchange();
     bool subscribe_to_exchange_terminated();
     bool init_ambiorix_event_loop(std::shared_ptr<beerocks::EventLoop> event_loop);

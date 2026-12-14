@@ -1,0 +1,57 @@
+---
+_include: {
+    tlvf/wfa_map/eTlvTypeMap.h,
+    tlvf/wfa_map/eSensingTlvSubtype.h,
+}
+_namespace: wfa_map
+
+tlvLayer3PathSetupRequest:
+  _type: class
+  _is_tlv_class: True
+  type:
+    _type: eTlvTypeMap
+    _value_const: TLV_SENSING_WITH_SUB_TLV_VALUES
+  length: uint16_t
+  subtype:
+    _type: eSensingTlvSubtype
+    _value_const: LAYER3_PATH_SETUP_REQUEST
+    _comment: Layer3PathSetup Request TLV subtype 0x0005
+  Layer3PathSetup: sLayer3PathSetup
+  Layer3ServiceType:
+    _type: uint16_t
+    _comment: |
+      0: Sensing
+      1-65535: Reserved
+  TransportProtocol:
+    _type: uint8_t
+    _comment: |
+      0: UDP over IPv6
+      1: TCP over IPv6
+      2: UDP over IPv4
+      3: TCP over IPv4
+      4-255: Reserved
+  DestinationAddress:
+    _type: uint8_t
+    _length: [16]
+    _comment: IP Address of the destination
+  DestinationPort:
+    _type: uint16_t
+    _comment: Port on which the service expects to receive the data
+  reserved:
+    _type: uint8_t
+    _length: [128]
+    _value_const: 0
+    _comment: Reserved
+
+sLayer3PathSetup:
+  _type: struct
+  _bit_field: uint8_t
+  AddRemove:
+    _bit_range: [7, 7]
+    _comment: |
+      1: AddLayer3Path
+      0: RemoveLayer3Path
+      Indicates whether the request is to add or remove a Layer3Path
+  reserved:
+    _bit_range: [6, 0]
+    _comment: Reserved

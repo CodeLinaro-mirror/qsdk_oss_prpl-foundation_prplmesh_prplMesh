@@ -34,27 +34,47 @@ static const char *sensing_exchange_type_wire_to_name(uint8_t wire)
 }
 }
 namespace {
-constexpr uint16_t STATUS_SUCCESS                  = 0x0000;
-constexpr uint16_t STATUS_DATA_PATH_DOES_NOT_EXIST = 0x1001;
+constexpr uint8_t RESULT_EXCHANGE_CREATED           = 0;
+constexpr uint8_t RESULT_EXCHANGE_TERMINATED        = 1;
+constexpr uint8_t RESULT_LAYER3_PATH_DOES_NOT_EXIST = 2;
+constexpr uint8_t RESULT_DEVICE_NOT_AVAILABLE       = 3;
+constexpr uint8_t RESULT_REQUEST_DECLINED           = 4;
+constexpr uint8_t RESULT_TIMEOUT                    = 5;
 
-/** Map wifi-sensing / AgentDB ErrorCode string to MAP TLV uint16 (decimal or 0x hex). */
-uint16_t sensing_exchange_error_code_from_db_string(const std::string &s)
+/** Map wifi-sensing / AgentDB ErrorCode string to Sensing Exchange ResultCode. */
+uint8_t sensing_exchange_result_code_from_db_string(const std::string &s)
 {
-    if (s.empty()) {
-        return STATUS_SUCCESS;
+    if (s.empty() || s == "0" || s == "0x0" || s == "0x00" || s == "Success" ||
+        s == "Exchange_Created" || s == "Created") {
+        return RESULT_EXCHANGE_CREATED;
     }
-    const char *p    = s.c_str();
-    char *endptr     = nullptr;
-    unsigned long v  = 0;
+    if (s == "Exchange_Terminated" || s == "Terminated" || s == "Completed") {
+        return RESULT_EXCHANGE_TERMINATED;
+    }
+    if (s.find("Layer3Path") != std::string::npos || s == "0x1001") {
+        return RESULT_LAYER3_PATH_DOES_NOT_EXIST;
+    }
+    if (s.find("Unavailable") != std::string::npos || s.find("not available") != std::string::npos) {
+        return RESULT_DEVICE_NOT_AVAILABLE;
+    }
+    if (s.find("Rejected") != std::string::npos || s.find("Declined") != std::string::npos) {
+        return RESULT_REQUEST_DECLINED;
+    }
+    if (s.find("Timeout") != std::string::npos) {
+        return RESULT_TIMEOUT;
+    }
+    const char *p   = s.c_str();
+    char *endptr    = nullptr;
+    unsigned long v = 0;
     if (s.size() >= 2 && p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) {
         v = std::strtoul(p, &endptr, 16);
     } else {
         v = std::strtoul(p, &endptr, 10);
     }
-    if (endptr == p) {
-        return STATUS_SUCCESS;
+    if (endptr != p && *endptr == '\0' && v <= 255UL) {
+        return static_cast<uint8_t>(v);
     }
-    return static_cast<uint16_t>(v & 0xffffUL);
+    return RESULT_REQUEST_DECLINED;
 }
 }
 
@@ -81,30 +101,32 @@ bool SensingExchangeTask::handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx, uint32
 
     auto db = AgentDB::get();
     AgentDB::sSensingExchangeEntry entry{};
-    entry.exchange_id   = tlv->ExchangeID();
-    entry.add_exchange  = tlv->AddRemoveFlags().AddRemove ? 1 : 0;
-    entry.exchange_type = tlv->ExchangeType();
+    entry.exchange_id   = tlv->SensingExchangeID();
+    entry.add_exchange  = tlv->SensingExchangeRequestFlags().AddRemove ? 1 : 0;
+    entry.measurements_requested =
+        tlv->SensingExchangeRequestFlags().MeasurementsRequested ? 1 : 0;
+    entry.exchange_type = tlv->SensingExchangeType();
     entry.exchange_type_str = sensing_exchange_type_wire_to_name(entry.exchange_type);
-    entry.rate_tu10     = tlv->Rate();
-    entry.bandwidth_mhz = tlv->Bandwidth();
-    entry.ntx           = tlv->NTx();
-    entry.nrx           = tlv->NRx();
-    entry.data_type     = tlv->DataType();
-    entry.csi_threshold = tlv->CSI_Threshold();
-    entry.tx_mac_valid  = tlv->MacAddrValid().Transmitter_MAC_Address_Valid;
-    entry.rx_mac_valid  = tlv->MacAddrValid().Receiver_MAC_Address_Valid;
-    if (entry.tx_mac_valid) entry.tx_mac = tlv->Transmitter_MAC_Address();
-    if (entry.rx_mac_valid) entry.rx_mac = tlv->Receiver_MAC_Address();
+    entry.rate_tu10     = tlv->SensingPeriod();
+    entry.bandwidth_mhz = tlv->SensingBandwidth();
+    entry.ntx           = tlv->SensingNTx();
+    entry.nrx           = tlv->SensingNRx();
+    entry.data_type     = tlv->SensingDataType();
+    entry.ltf_rep       = tlv->SensingLTFRep();
+    entry.tx_mac        = tlv->TransmitterMacAddress();
+    entry.rx_mac        = tlv->ReceiverMacAddress();
+    entry.tx_mac_valid  = (entry.tx_mac != beerocks::net::network_utils::ZERO_MAC) ? 1 : 0;
+    entry.rx_mac_valid  = (entry.rx_mac != beerocks::net::network_utils::ZERO_MAC) ? 1 : 0;
 
     db->sensing_exchange_entries.push_back(entry); // Use push_back() to add elements
 
-    // Invoke AddExchange / RemoveExchange via sensing BWL (AddRemove flag from TLV)
+    // Invoke SensingExchangeRequest / RemoveExchange via sensing BWL (AddRemove from TLV)
     bool exchange_ok = false;
     if (auto *sensing = m_btl_ctx.get_agent_sensing()) {
         if (entry.add_exchange) {
-            exchange_ok = sensing->AddExchange();
+            exchange_ok = sensing->SensingExchangeRequest();
             if (!exchange_ok) {
-                LOG(ERROR) << "Sensing Exchange: agent_sensing::AddExchange failed";
+                LOG(ERROR) << "Sensing Exchange: agent_sensing::SensingExchangeRequest failed";
             }
         } else {
             exchange_ok = sensing->RemoveExchange();
@@ -129,7 +151,7 @@ bool SensingExchangeTask::handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx, uint32
     //return m_btl_ctx.send_cmdu_to_controller({}, m_cmdu_tx);
 
     const uint32_t req_exchange_id = entry.exchange_id;
-    uint16_t response_error_code     = STATUS_DATA_PATH_DOES_NOT_EXIST;
+    uint8_t response_result_code       = RESULT_LAYER3_PATH_DOES_NOT_EXIST;
     if (exchange_ok) {
         std::string err_from_db;
         for (const auto &e : db->sensing_exchange_entries) {
@@ -138,7 +160,7 @@ bool SensingExchangeTask::handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx, uint32
                 break;
             }
         }
-        response_error_code = sensing_exchange_error_code_from_db_string(err_from_db);
+        response_result_code = sensing_exchange_result_code_from_db_string(err_from_db);
     }
 
     if (!m_cmdu_tx.create(0, ieee1905_1::eMessageType::SENSING_EXCHANGE_RESPONSE_MESSAGE)) {
@@ -151,8 +173,8 @@ bool SensingExchangeTask::handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx, uint32
         return true;
     }
 
-    resp_tlv->exchange_id() = req_exchange_id;
-    resp_tlv->error_code()  = response_error_code;
+    resp_tlv->SensingExchangeID() = req_exchange_id;
+    resp_tlv->ResultCode()        = response_result_code;
 
     if (!resp_tlv->finalize()) {
         LOG(ERROR) << "SensingExchange Response: tlvSensingExchangeResponse finalize failed";
@@ -163,19 +185,27 @@ bool SensingExchangeTask::handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx, uint32
 }
 
 namespace {
-uint16_t cause_to_error_code(const std::string &cause)
+uint8_t cause_to_result_code(const std::string &cause)
 {
     // ODL Causes: STAUnavailable, RadioUnavailable, Completed,
     //             STARejected, ResourceUnavailable
     if (cause.empty() || cause == "Completed") {
-        LOG(DEBUG) << "cause_to_error_code: cause='" << cause
-                   << "' -> STATUS_SUCCESS";
-        return STATUS_SUCCESS; // 0x0000
+        LOG(DEBUG) << "cause_to_result_code: cause='" << cause
+                   << "' -> RESULT_EXCHANGE_TERMINATED";
+        return RESULT_EXCHANGE_TERMINATED;
     }
-    // Map other causes as needed; until then treat as failure
-    LOG(INFO) << "cause_to_error_code: cause='" << cause
-              << "' -> STATUS_DATA_PATH_DOES_NOT_EXIST";
-    return STATUS_DATA_PATH_DOES_NOT_EXIST; // or dedicated status values
+    if (cause.find("Unavailable") != std::string::npos) {
+        return RESULT_DEVICE_NOT_AVAILABLE;
+    }
+    if (cause.find("Rejected") != std::string::npos) {
+        return RESULT_REQUEST_DECLINED;
+    }
+    if (cause.find("Timeout") != std::string::npos) {
+        return RESULT_TIMEOUT;
+    }
+    LOG(INFO) << "cause_to_result_code: cause='" << cause
+              << "' -> RESULT_EXCHANGE_TERMINATED";
+    return RESULT_EXCHANGE_TERMINATED;
 }
 } // namespace
 
@@ -196,9 +226,9 @@ void SensingExchangeTask::handle_event(uint8_t event_enum_value, const void *eve
               << " ExchangeID=" << ev->exchange_id << " Cause=" << ev->cause
               << " — will send unsolicited SensingExchange Response";
 
-    const uint16_t error_code = cause_to_error_code(ev->cause);
+    const uint8_t result_code = cause_to_result_code(ev->cause);
     LOG(INFO) << "SensingExchangeTask::handle_event: mapped Cause='" << ev->cause
-              << "' to TLV error_code=0x" << std::hex << error_code << std::dec;
+              << "' to TLV ResultCode=" << int(result_code);
 
     // Optional: update AgentDB
     auto db          = AgentDB::get();
@@ -221,8 +251,8 @@ void SensingExchangeTask::handle_event(uint8_t event_enum_value, const void *eve
 
     LOG(INFO) << "SensingExchangeTask::handle_event: invoking"
               << " send_unsolicited_exchange_response ExchangeID=" << ev->exchange_id
-              << " error_code=0x" << std::hex << error_code << std::dec;
-    if (!send_unsolicited_exchange_response(ev->exchange_id, error_code)) {
+              << " ResultCode=" << int(result_code);
+    if (!send_unsolicited_exchange_response(ev->exchange_id, result_code)) {
         LOG(ERROR) << "SensingExchangeTask::handle_event: failed to send"
                    << " unsolicited SensingExchange Response ExchangeID="
                    << ev->exchange_id;
@@ -234,11 +264,10 @@ void SensingExchangeTask::handle_event(uint8_t event_enum_value, const void *eve
 }
 
 bool SensingExchangeTask::send_unsolicited_exchange_response(uint32_t exchange_id,
-                                                             uint16_t error_code)
+                                                             uint8_t result_code)
 {
     LOG(INFO) << "send_unsolicited_exchange_response: enter"
-              << " ExchangeID=" << exchange_id << " error_code=0x" << std::hex
-              << error_code << std::dec;
+              << " ExchangeID=" << exchange_id << " ResultCode=" << int(result_code);
 
     // mid=0 => unsolicited (not tied to a request)
     if (!m_cmdu_tx.create(0, ieee1905_1::eMessageType::SENSING_EXCHANGE_RESPONSE_MESSAGE)) {
@@ -258,11 +287,10 @@ bool SensingExchangeTask::send_unsolicited_exchange_response(uint32_t exchange_i
         return false;
     }
 
-    resp_tlv->exchange_id() = exchange_id;
-    resp_tlv->error_code()  = error_code;
+    resp_tlv->SensingExchangeID() = exchange_id;
+    resp_tlv->ResultCode()        = result_code;
     LOG(INFO) << "send_unsolicited_exchange_response: TLV filled"
-              << " ExchangeID=" << exchange_id << " error_code=0x" << std::hex
-              << error_code << std::dec;
+              << " ExchangeID=" << exchange_id << " ResultCode=" << int(result_code);
 
     if (!resp_tlv->finalize()) {
         LOG(ERROR) << "send_unsolicited_exchange_response:"
@@ -272,8 +300,7 @@ bool SensingExchangeTask::send_unsolicited_exchange_response(uint32_t exchange_i
 
     LOG(INFO) << "send_unsolicited_exchange_response: sending unsolicited"
               << " SensingExchange Response CMDU to controller"
-              << " ExchangeID=" << exchange_id << " error_code=0x" << std::hex
-              << error_code << std::dec;
+              << " ExchangeID=" << exchange_id << " ResultCode=" << int(result_code);
 
     const bool sent = m_btl_ctx.send_cmdu_to_controller({}, m_cmdu_tx);
     if (sent) {

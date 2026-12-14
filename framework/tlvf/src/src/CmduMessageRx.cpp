@@ -152,10 +152,11 @@
 #include <tlvf/wfa_map/tlvVirtualBssDestruction.h>
 #include <tlvf/wfa_map/tlvVirtualBssEvent.h>
 #include <tlvf/wfa_map/tlvWifi7AgentCapabilities.h>
+#include <tlvf/wfa_map/eSensingTlvSubtype.h>
 #include <tlvf/wfa_map/tlvSensingCapabilities.h>
-#include <tlvf/wfa_map/tlvTransportCapabilities.h>
-#include <tlvf/wfa_map/tlvDataPathSetupRequest.h>
-#include <tlvf/wfa_map/tlvDataPathSetupResponse.h>
+#include <tlvf/wfa_map/tlvLayer3TransportCapabilities.h>
+#include <tlvf/wfa_map/tlvLayer3PathSetupRequest.h>
+#include <tlvf/wfa_map/tlvLayer3PathSetupResponse.h>
 #include <tlvf/wfa_map/tlvSensingExchangeRequest.h>
 #include <tlvf/wfa_map/tlvSensingExchangeResponse.h>
 
@@ -663,23 +664,36 @@ std::shared_ptr<BaseClass> CmduMessageRx::parseNextTlv(wfa_map::eTlvTypeMap tlv_
     case (wfa_map::eTlvTypeMap::TLV_BSS_ADVANCED_CONFIGURATION): {
         return msg.addClass<wfa_map::tlvBssAdvancedConfiguration>();
     }
-    case (wfa_map::eTlvTypeMap::TLV_SENSING_CAPABILITIES): {
-	return msg.addClass<wfa_map::tlvSensingCapabilities>();
-    }
-    case (wfa_map::eTlvTypeMap::TLV_TRANSPORT_CAPABILITIES): {
-	return msg.addClass<wfa_map::tlvTransportCapabilities>();
-    }
-    case (wfa_map::eTlvTypeMap::TLV_DATAPATH_SETUP_REQUEST): {
-            return msg.addClass<wfa_map::tlvDataPathSetupRequest>();
-    }
-    case (wfa_map::eTlvTypeMap::TLV_DATAPATH_SETUP_RESPONSE): {
-          return msg.addClass<wfa_map::tlvDataPathSetupResponse>();
-    }
-    case (wfa_map::eTlvTypeMap::TLV_SENSING_EXCHANGE_SETUP_REQUEST): {
-        return msg.addClass<wfa_map::tlvSensingExchangeRequest>();
-    }
-    case (wfa_map::eTlvTypeMap::TLV_SENSING_EXCHANGE_RESPONSE): {
-       return msg.addClass<wfa_map::tlvSensingExchangeResponse>();
+    case (wfa_map::eTlvTypeMap::TLV_SENSING_WITH_SUB_TLV_VALUES): {
+        auto tlv_subtype_int = getNextTlvSubtype();
+
+        if (!wfa_map::eSensingTlvSubtypeValidate::check(tlv_subtype_int)) {
+            LOG(FATAL) << "Invalid TLV subtype " << tlv_subtype_int << " for type " << tlv_type;
+            return msg.addClass<tlvUnknown>();
+        }
+        auto tlv_subtype = static_cast<wfa_map::eSensingTlvSubtype>(tlv_subtype_int);
+        switch (tlv_subtype) {
+        case (wfa_map::eSensingTlvSubtype::SENSING_CAPABILITIES): {
+            return msg.addClass<wfa_map::tlvSensingCapabilities>();
+        }
+        case (wfa_map::eSensingTlvSubtype::LAYER3_TRANSPORT_CAPABILITIES): {
+            return msg.addClass<wfa_map::tlvLayer3TransportCapabilities>();
+        }
+        case (wfa_map::eSensingTlvSubtype::LAYER3_PATH_SETUP_REQUEST): {
+            return msg.addClass<wfa_map::tlvLayer3PathSetupRequest>();
+        }
+        case (wfa_map::eSensingTlvSubtype::LAYER3_PATH_SETUP_RESPONSE): {
+            return msg.addClass<wfa_map::tlvLayer3PathSetupResponse>();
+        }
+        case (wfa_map::eSensingTlvSubtype::SENSING_EXCHANGE_REQUEST): {
+            return msg.addClass<wfa_map::tlvSensingExchangeRequest>();
+        }
+        case (wfa_map::eSensingTlvSubtype::SENSING_EXCHANGE_RESPONSE): {
+            return msg.addClass<wfa_map::tlvSensingExchangeResponse>();
+        }
+        }
+        LOG(FATAL) << "Unknown TLV_SENSING_WITH_SUB_TLV_VALUES subtype: " << unsigned(tlv_subtype);
+        return msg.addClass<tlvUnknown>();
     }
     }
     LOG(FATAL) << "Unknown TLV type: " << unsigned(tlv_type);
