@@ -442,6 +442,7 @@ private:
                               AgentDB::sEthernetPort &candidate) const;
     bool wired_candidate_is_available(const std::string &iface_name) const;
     bool has_available_wired_candidate() const;
+    bool can_probe_wired_controller() const;
     void maybe_send_wired_controller_probe();
     std::string select_wired_controller_probe_radio_iface() const;
     bool send_wired_controller_probe_on_candidate(const std::string &wired_iface);
@@ -747,13 +748,6 @@ private:
      * completed. 
      */
     int m_dev_reset_default_fd = beerocks::net::FileDescriptor::invalid_descriptor;
-
-    /**
-     * Selected backhaul received on "dev_set_config" WFA-CA command from UCC client.
-     * Possible values are "eth" for wired backhaul, the RUID of selected radio or empty string if 
-     * "dev_set_config" command has not been received yet.
-     */
-    std::string m_selected_backhaul;
 
     /**
      * @brief QoS management settings received from WFA-CA dev_set_config.

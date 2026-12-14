@@ -221,6 +221,13 @@ public:
 
     struct sBackhaul {
         enum class eConnectionType { Invalid = 0, Wired, Wireless } connection_type;
+
+        // Shared by BackhaulManager and AP autoconfiguration. Invalid means no UCC override.
+        struct sUccSelection {
+            eConnectionType type = eConnectionType::Invalid;
+            sMacAddr radio_uid   = net::network_utils::ZERO_MAC;
+        } ucc_selection;
+
         std::string selected_iface_name;
         sMacAddr preferred_bssid;
 

@@ -1313,6 +1313,28 @@ void ApAutoConfigurationTask::handle_ap_autoconfiguration_response(
     ieee1905_1::CmduMessageRx &cmdu_rx, uint32_t iface_index, const sMacAddr &src_mac)
 {
     auto db = AgentDB::get();
+
+    // The agent receives responses directly from the broker as well as BackhaulManager.
+    // Check ingress before updating controller capabilities or completing discovery.
+    std::string iface_name;
+    bool wired_backhaul_candidate = false;
+    if (iface_index != 0) {
+        iface_name               = beerocks::net::network_utils::linux_get_iface_name(iface_index);
+        wired_backhaul_candidate = is_wired_backhaul_candidate(iface_name);
+        if (wired_backhaul_candidate &&
+            db->backhaul.ucc_selection.type == AgentDB::sBackhaul::eConnectionType::Wireless) {
+            LOG(DEBUG) << "Ignoring wired controller response on " << iface_name
+                       << " because UCC selected wireless backhaul";
+            return;
+        }
+        if (!wired_backhaul_candidate && is_lan_ethernet_iface(iface_name)) {
+            LOG(WARNING) << "Ignoring AP-Autoconfiguration Response from controller on "
+                            "non-candidate wired interface "
+                         << iface_name << " (iface_index=" << iface_index << ")";
+            return;
+        }
+    }
+
     /*
      * Local agent with prpl controller - src_mac and bridge_mac have to be same
      * Local agent with non-prpl controller - src_mac and bridge_mac can be different
@@ -1455,26 +1477,10 @@ void ApAutoConfigurationTask::handle_ap_autoconfiguration_response(
         return;
     }
 
-    if (iface_index != 0) {
-        const auto iface_name = beerocks::net::network_utils::linux_get_iface_name(iface_index);
-        const bool wired_backhaul_candidate = is_wired_backhaul_candidate(iface_name);
-
-        // A wired AP-Autoconfiguration Response is enough to prove controller reachability on
-        // that port. Enforce the configured candidate policy here before the generic
-        // CONTROLLER_DISCOVERED event can make the agent appear connected through a non-candidate
-        // Ethernet path. Wireless/local-bus responses are intentionally left to the normal flow.
-        if (!wired_backhaul_candidate && is_lan_ethernet_iface(iface_name)) {
-            LOG(WARNING) << "Ignoring AP-Autoconfiguration Response from controller on "
-                            "non-candidate wired interface "
-                         << iface_name << " (iface_index=" << iface_index << ")";
-            return;
-        }
-
-        if (wired_backhaul_candidate) {
-            LOG(DEBUG) << "Controller discovery response received on wired candidate " << iface_name
-                       << " (iface_index=" << iface_index << "). Notifying BackhaulManager.";
-            m_btl_ctx.send_event(slave_thread::eEvent::WIRED_CONTROLLER_DETECTED, iface_index);
-        }
+    if (wired_backhaul_candidate) {
+        LOG(DEBUG) << "Controller discovery response received on wired candidate " << iface_name
+                   << " (iface_index=" << iface_index << "). Notifying BackhaulManager.";
+        m_btl_ctx.send_event(slave_thread::eEvent::WIRED_CONTROLLER_DETECTED, iface_index);
     }
 
     m_btl_ctx.send_event(slave_thread::eEvent::CONTROLLER_DISCOVERED);

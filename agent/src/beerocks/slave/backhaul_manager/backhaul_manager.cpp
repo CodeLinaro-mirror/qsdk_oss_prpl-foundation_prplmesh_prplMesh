@@ -931,12 +931,18 @@ bool BackhaulManager::send_wired_controller_probe_search(const std::string &radi
                                beerocks::transport::messages::CmduTxMessage::IF_TYPE_NET);
 }
 
-void BackhaulManager::maybe_send_wired_controller_probe()
+bool BackhaulManager::can_probe_wired_controller() const
 {
     auto db = AgentDB::get();
+    return !m_is_in_reset_state &&
+           db->backhaul.ucc_selection.type == AgentDB::sBackhaul::eConnectionType::Invalid &&
+           db->device_conf.management_mode != BPL_MGMT_MODE_MULTIAP_CONTROLLER &&
+           db->backhaul.connection_type == AgentDB::sBackhaul::eConnectionType::Wireless;
+}
 
-    if (db->device_conf.management_mode == BPL_MGMT_MODE_MULTIAP_CONTROLLER ||
-        db->backhaul.connection_type != AgentDB::sBackhaul::eConnectionType::Wireless) {
+void BackhaulManager::maybe_send_wired_controller_probe()
+{
+    if (!can_probe_wired_controller()) {
         return;
     }
 
@@ -946,6 +952,7 @@ void BackhaulManager::maybe_send_wired_controller_probe()
     }
     m_next_wired_controller_probe_time = now + wired_controller_probe_interval;
 
+    auto db = AgentDB::get();
     std::vector<std::string> available_wired_candidates;
     for (const auto &candidate : db->ethernet.wan_candidates) {
         if (wired_candidate_is_available(candidate.iface_name)) {
@@ -1062,9 +1069,7 @@ void BackhaulManager::handle_wan_monitor_event(const wan_monitor::LinkEvent &eve
                << " link_state=" << int(event.link_state)
                << ", bridge_member=" << int(it->second.bridge_member);
 
-    if (event.link_state != wan_monitor::ELinkState::eUp ||
-        db->device_conf.management_mode == BPL_MGMT_MODE_MULTIAP_CONTROLLER ||
-        db->backhaul.connection_type != AgentDB::sBackhaul::eConnectionType::Wireless) {
+    if (event.link_state != wan_monitor::ELinkState::eUp || !can_probe_wired_controller()) {
         return;
     }
 
@@ -1148,6 +1153,13 @@ bool BackhaulManager::handle_wired_controller_detected(uint32_t iface_index)
         }
 
         return false;
+    }
+
+    if (iface_info.iface_type == eLoopIfaceType::WiredCandidate &&
+        db->backhaul.ucc_selection.type == AgentDB::sBackhaul::eConnectionType::Wireless) {
+        LOG(DEBUG) << "Ignoring wired controller detection on " << iface_name
+                   << " because UCC selected wireless backhaul";
+        return true;
     }
 
     AgentDB::sEthernetPort candidate;
@@ -1808,12 +1820,16 @@ bool BackhaulManager::backhaul_fsm_main(bool &skip_select)
             }
         }
 
-        bool wired_backhaul_selected  = false;
-        const bool ucc_requires_wired = m_selected_backhaul == DEV_SET_ETH;
+        bool wired_backhaul_selected = false;
+        const auto &ucc_selection    = db->backhaul.ucc_selection;
+        const bool ucc_requires_wired =
+            ucc_selection.type == AgentDB::sBackhaul::eConnectionType::Wired;
         const bool allow_wired_backhaul_selection =
             !m_skip_wired_backhaul || !m_preferred_wired_candidate_iface.empty();
 
-        if (ucc_requires_wired || (m_selected_backhaul.empty() && allow_wired_backhaul_selection)) {
+        if (ucc_requires_wired ||
+            (ucc_selection.type == AgentDB::sBackhaul::eConnectionType::Invalid &&
+             allow_wired_backhaul_selection)) {
             if (!m_preferred_wired_candidate_iface.empty()) {
                 LOG(DEBUG) << "Trying preferred wired backhaul candidate "
                            << m_preferred_wired_candidate_iface
@@ -1880,9 +1896,9 @@ bool BackhaulManager::backhaul_fsm_main(bool &skip_select)
                 break;
             }
 
-            if (!m_selected_backhaul.empty()) {
-                auto selected_ruid = db->get_radio_by_mac(
-                    tlvf::mac_from_string(m_selected_backhaul), AgentDB::eMacType::RADIO);
+            if (ucc_selection.type == AgentDB::sBackhaul::eConnectionType::Wireless) {
+                auto selected_ruid =
+                    db->get_radio_by_mac(ucc_selection.radio_uid, AgentDB::eMacType::RADIO);
 
                 if (!selected_ruid) {
                     LOG(ERROR) << "UCC configured backhaul RUID which is not enabled";
@@ -1928,10 +1944,8 @@ bool BackhaulManager::backhaul_fsm_main(bool &skip_select)
         // In certification mode we want to wait till dev_set_config is received (wired backhaul)
         // or start_wps_registration (wireless backhaul).
         if (db->device_conf.certification_mode && wired_backhaul &&
-            !db->device_conf.local_controller) {
-            if (m_is_in_reset_state && m_selected_backhaul.empty()) {
-                break;
-            }
+            !db->device_conf.local_controller && m_is_in_reset_state) {
+            break;
         }
 
         handle_backhaul_connect();
@@ -3064,11 +3078,12 @@ bool BackhaulManager::handle_slave_backhaul_message(int fd, ieee1905_1::CmduMess
         break;
     }
     case beerocks_message::ACTION_BACKHAUL_WIRED_ONBOARDING_FAILED: {
-        if (m_is_in_reset_state) {
+        const auto ucc_type = AgentDB::get()->backhaul.ucc_selection.type;
+        if (m_is_in_reset_state || ucc_type == AgentDB::sBackhaul::eConnectionType::Wireless) {
             break;
         }
 
-        if (m_selected_backhaul == DEV_SET_ETH) {
+        if (ucc_type == AgentDB::sBackhaul::eConnectionType::Wired) {
             // AP autoconfiguration continues controller discovery after the timeout.
             LOG(INFO) << "UCC requested Ethernet, continuing wired controller discovery";
             break;
@@ -4560,21 +4575,12 @@ bool BackhaulManager::set_mbo_assoc_disallow(const sMacAddr &radio_mac, const sM
 
 std::shared_ptr<bwl::sta_wlan_hal> BackhaulManager::get_selected_backhaul_sta_wlan_hal()
 {
-    // If backhaul is wired or not set
-    if (m_selected_backhaul.empty() || m_selected_backhaul == DEV_SET_ETH) {
+    const auto selection = AgentDB::get()->backhaul.ucc_selection;
+    if (selection.type != AgentDB::sBackhaul::eConnectionType::Wireless) {
         LOG(DEBUG) << "Empty or wired backhaul";
         return nullptr;
     }
-    auto backhaulStr          = tlvf::mac_from_string(m_selected_backhaul);
-    auto selected_backhaul_it = std::find_if(m_radios_info.begin(), m_radios_info.end(),
-                                             [&](const std::shared_ptr<sRadioInfo> &radio_info) {
-                                                 return backhaulStr == radio_info->radio_mac;
-                                             });
-    if (selected_backhaul_it == m_radios_info.end()) {
-        LOG(ERROR) << "Invalid backhaul";
-        return nullptr;
-    }
-    return (*selected_backhaul_it)->sta_wlan_hal;
+    return get_wireless_hal(selection.radio_uid);
 }
 
 void BackhaulManager::handle_dev_reset_default(
@@ -4678,7 +4684,7 @@ void BackhaulManager::handle_dev_reset_default(
     // to the previous certification test.
     m_skip_wired_backhaul = false;
     m_preferred_wired_candidate_iface.clear();
-    m_selected_backhaul.clear();
+    AgentDB::get()->backhaul.ucc_selection = {};
 
     m_dev_reset_default_fd        = fd;
     m_is_in_reset_state           = true;
@@ -4796,7 +4802,7 @@ bool BackhaulManager::handle_dev_set_config(
             err_string = "Failed to add " + eth_iface + " to bridge " + bridge;
             return false;
         }
-        m_selected_backhaul = DEV_SET_ETH;
+        AgentDB::get()->backhaul.ucc_selection = {AgentDB::sBackhaul::eConnectionType::Wired};
     } else {
         // wireless backhaul connection.
         // backhaul param must be a radio UID, in hex, starting with 0x
@@ -4827,7 +4833,8 @@ bool BackhaulManager::handle_dev_set_config(
                 }
             }
         }
-        m_selected_backhaul = tlvf::mac_to_string(backhaul_radio_uid);
+        AgentDB::get()->backhaul.ucc_selection = {AgentDB::sBackhaul::eConnectionType::Wireless,
+                                                  backhaul_radio_uid};
     }
 
     // Signal to backhaul manager that it can continue onboarding.
