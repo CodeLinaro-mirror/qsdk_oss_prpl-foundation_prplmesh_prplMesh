@@ -4019,6 +4019,8 @@ void ApManager::handle_hostapd_attached()
     notification->radio_rsn_override_support() = ap_wlan_hal->get_radio_info().rsn_override_support;
     notification->radio_mscs_support()         = ap_wlan_hal->get_radio_info().mscs_supported;
     notification->radio_scs_support()          = ap_wlan_hal->get_radio_info().scs_supported;
+    notification->radio_scs_traffic_description_support() =
+        ap_wlan_hal->get_radio_info().scs_traffic_description_supported;
 
     fill_cs_params(notification->cs_params());
 
@@ -4054,6 +4056,8 @@ void ApManager::handle_hostapd_attached()
     LOG(INFO) << " radio_max_bss = " << ap_wlan_hal->get_radio_info().radio_max_bss_supported;
     LOG(INFO) << " mscs_supported = " << ap_wlan_hal->get_radio_info().mscs_supported;
     LOG(INFO) << " scs_supported = " << ap_wlan_hal->get_radio_info().scs_supported;
+    LOG(INFO) << " scs_traffic_description_supported = "
+              << ap_wlan_hal->get_radio_info().scs_traffic_description_supported;
     LOG(INFO) << " chipset_vendor = " << ap_wlan_hal->get_radio_info().chipset_vendor;
 
     copy_vaps_info_and_type(ap_wlan_hal, notification->vap_list().vaps,

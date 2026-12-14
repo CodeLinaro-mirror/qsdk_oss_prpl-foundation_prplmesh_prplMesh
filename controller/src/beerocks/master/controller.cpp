@@ -5697,6 +5697,8 @@ bool Controller::handle_tlv_profile2_ap_radio_advanced_capabilities(
         radio->advanced_capabilities.dscp_to_up_mapping =
             advanced_radio_capabilities.dscp_to_up_mapping;
         radio->advanced_capabilities.dscp_policy = advanced_radio_capabilities.dscp_policy;
+        radio->advanced_capabilities.qm_scs_traffic_description =
+            advanced_radio_capabilities.qm_scs_traffic_description;
 
         std::stringstream ss;
         ss << "Radio " << ruid << ", traffic separation capabilities:" << std::endl
@@ -5708,7 +5710,9 @@ bool Controller::handle_tlv_profile2_ap_radio_advanced_capabilities(
            << "SCS support = " << radio->advanced_capabilities.scs << std::endl
            << "DSCP-to-UP mapping support = " << radio->advanced_capabilities.dscp_to_up_mapping
            << std::endl
-           << "DSCP Policy support = " << radio->advanced_capabilities.dscp_policy << std::endl;
+           << "DSCP Policy support = " << radio->advanced_capabilities.dscp_policy << std::endl
+           << "QM SCS Traffic Description support = "
+           << radio->advanced_capabilities.qm_scs_traffic_description << std::endl;
 
         if (!database.dm_set_radio_advanced_capabilities(*radio)) {
             LOG(ERROR) << "Failed to set AP Radio Advanced Capabilities in DM for radio="

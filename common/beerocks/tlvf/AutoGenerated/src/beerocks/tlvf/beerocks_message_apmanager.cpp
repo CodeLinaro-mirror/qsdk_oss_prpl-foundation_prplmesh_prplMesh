@@ -455,6 +455,7 @@ std::shared_ptr<cChannelList> cACTION_APMANAGER_JOINED_NOTIFICATION::create_chan
     m_radio_rsn_override_support = (uint8_t *)((uint8_t *)(m_radio_rsn_override_support) + len);
     m_radio_mscs_support = (uint8_t *)((uint8_t *)(m_radio_mscs_support) + len);
     m_radio_scs_support = (uint8_t *)((uint8_t *)(m_radio_scs_support) + len);
+    m_radio_scs_traffic_description_support = (uint8_t *)((uint8_t *)(m_radio_scs_traffic_description_support) + len);
     return std::make_shared<cChannelList>(src, getBuffRemainingBytes(src), m_parse__);
 }
 
@@ -485,6 +486,7 @@ bool cACTION_APMANAGER_JOINED_NOTIFICATION::add_channel_list(std::shared_ptr<cCh
     m_radio_rsn_override_support = (uint8_t *)((uint8_t *)(m_radio_rsn_override_support) + len - ptr->get_initial_size());
     m_radio_mscs_support = (uint8_t *)((uint8_t *)(m_radio_mscs_support) + len - ptr->get_initial_size());
     m_radio_scs_support = (uint8_t *)((uint8_t *)(m_radio_scs_support) + len - ptr->get_initial_size());
+    m_radio_scs_traffic_description_support = (uint8_t *)((uint8_t *)(m_radio_scs_traffic_description_support) + len - ptr->get_initial_size());
     m_channel_list_ptr = ptr;
     if (!buffPtrIncrementSafe(len)) {
         LOG(ERROR) << "buffPtrIncrementSafe(" << std::dec << len << ") Failed!";
@@ -520,6 +522,10 @@ uint8_t& cACTION_APMANAGER_JOINED_NOTIFICATION::radio_mscs_support() {
 
 uint8_t& cACTION_APMANAGER_JOINED_NOTIFICATION::radio_scs_support() {
     return (uint8_t&)(*m_radio_scs_support);
+}
+
+uint8_t& cACTION_APMANAGER_JOINED_NOTIFICATION::radio_scs_traffic_description_support() {
+    return (uint8_t&)(*m_radio_scs_traffic_description_support);
 }
 
 void cACTION_APMANAGER_JOINED_NOTIFICATION::class_swap()
@@ -572,6 +578,7 @@ size_t cACTION_APMANAGER_JOINED_NOTIFICATION::get_initial_size()
     class_size += sizeof(uint8_t); // radio_rsn_override_support
     class_size += sizeof(uint8_t); // radio_mscs_support
     class_size += sizeof(uint8_t); // radio_scs_support
+    class_size += sizeof(uint8_t); // radio_scs_traffic_description_support
     return class_size;
 }
 
@@ -641,6 +648,11 @@ bool cACTION_APMANAGER_JOINED_NOTIFICATION::init()
         return false;
     }
     m_radio_scs_support = reinterpret_cast<uint8_t*>(m_buff_ptr__);
+    if (!buffPtrIncrementSafe(sizeof(uint8_t))) {
+        LOG(ERROR) << "buffPtrIncrementSafe(" << std::dec << sizeof(uint8_t) << ") Failed!";
+        return false;
+    }
+    m_radio_scs_traffic_description_support = reinterpret_cast<uint8_t*>(m_buff_ptr__);
     if (!buffPtrIncrementSafe(sizeof(uint8_t))) {
         LOG(ERROR) << "buffPtrIncrementSafe(" << std::dec << sizeof(uint8_t) << ") Failed!";
         return false;

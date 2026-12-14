@@ -127,7 +127,7 @@ protected:
 
     /**
      * @brief try to read optional MSCS/SCS radio capabilities and fill
-     * m_radio_info.{mscs_supported,scs_supported}
+     * m_radio_info.{mscs_supported,scs_supported,scs_traffic_description_supported}
      */
     void read_qos_management_support();
 

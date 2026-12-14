@@ -139,6 +139,7 @@ class cACTION_APMANAGER_JOINED_NOTIFICATION : public BaseClass
         uint8_t& radio_rsn_override_support();
         uint8_t& radio_mscs_support();
         uint8_t& radio_scs_support();
+        uint8_t& radio_scs_traffic_description_support();
         void class_swap() override;
         bool finalize() override;
         static size_t get_initial_size();
@@ -160,6 +161,7 @@ class cACTION_APMANAGER_JOINED_NOTIFICATION : public BaseClass
         uint8_t* m_radio_rsn_override_support = nullptr;
         uint8_t* m_radio_mscs_support = nullptr;
         uint8_t* m_radio_scs_support = nullptr;
+        uint8_t* m_radio_scs_traffic_description_support = nullptr;
 };
 
 class cACTION_APMANAGER_ENABLE_APS_REQUEST : public BaseClass

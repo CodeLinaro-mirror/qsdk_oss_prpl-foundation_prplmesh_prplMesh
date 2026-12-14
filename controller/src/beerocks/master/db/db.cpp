@@ -9611,6 +9611,22 @@ bool db::dm_set_radio_advanced_capabilities(const Agent::sRadio &radio)
     ret_val &= trans->set("TrafficSeparationCombinedBackhaul",
                           radio.advanced_capabilities.traffic_separation_combined_backhaul);
     ret_val &= trans->apply();
+
+    std::string path_to_obj = radio.dm_path + ".Capabilities.";
+    auto capabilities_trans = m_ambiorix_datamodel->create_transaction(path_to_obj);
+    if (!capabilities_trans) {
+        return false;
+    }
+
+    ret_val &= capabilities_trans->set("MSCSCapability", radio.advanced_capabilities.mscs);
+    ret_val &= capabilities_trans->set("SCSCapability", radio.advanced_capabilities.scs);
+    ret_val &=
+        capabilities_trans->set("QoSMapCapability", radio.advanced_capabilities.dscp_to_up_mapping);
+    ret_val &=
+        capabilities_trans->set("DSCPPolicyCapability", radio.advanced_capabilities.dscp_policy);
+    ret_val &= capabilities_trans->set("SCSTrafficDescriptionCapability",
+                                       radio.advanced_capabilities.qm_scs_traffic_description);
+    ret_val &= capabilities_trans->apply();
     return ret_val;
 }
 

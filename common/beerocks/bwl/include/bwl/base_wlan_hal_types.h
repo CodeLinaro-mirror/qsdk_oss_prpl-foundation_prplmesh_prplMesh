@@ -236,10 +236,11 @@ struct RadioInfo {
     std::map<uint8_t, sChannelInfo> channels_list;
     std::unordered_map<int, VAPElement> available_vaps; // key = vap_id
 
-    uint8_t radio_max_bss_supported = 0;
-    bool rsn_override_support       = false;
-    bool mscs_supported             = false;
-    bool scs_supported              = false;
+    uint8_t radio_max_bss_supported        = 0;
+    bool rsn_override_support              = false;
+    bool mscs_supported                    = false;
+    bool scs_supported                     = false;
+    bool scs_traffic_description_supported = false;
     std::string chipset_vendor;
     typedef struct {
         bool str_support   = false;
