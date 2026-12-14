@@ -1108,6 +1108,11 @@ bool BackhaulManager::remove_wireless_backhaul_ifaces_from_bridge()
 
 bool BackhaulManager::handle_wired_controller_detected(uint32_t iface_index)
 {
+    // Discard late discovery responses while UCC is waiting to select a new backhaul.
+    if (m_is_in_reset_state) {
+        return true;
+    }
+
     // Transport uses index 0 for local-bus-originated messages. A real wired controller response
     // must have a network ingress interface.
     if (iface_index == 0) {
@@ -3052,6 +3057,10 @@ bool BackhaulManager::handle_slave_backhaul_message(int fd, ieee1905_1::CmduMess
         break;
     }
     case beerocks_message::ACTION_BACKHAUL_WIRED_ONBOARDING_FAILED: {
+        if (m_is_in_reset_state) {
+            break;
+        }
+
         LOG(WARNING) << "Wired onboarding failed, falling back to wireless backhaul";
 
         // Keep this flag set across the BackhaulManager restart so ENABLED falls through to the
@@ -4652,8 +4661,13 @@ void BackhaulManager::handle_dev_reset_default(
         return;
     }
 
+    // Wired fallback and candidate preferences survive ordinary restarts, but belong
+    // to the previous certification test.
+    m_skip_wired_backhaul = false;
+    m_preferred_wired_candidate_iface.clear();
+    m_selected_backhaul.clear();
+
     m_dev_reset_default_fd        = fd;
-    m_selected_backhaul           = "";
     m_is_in_reset_state           = true;
     m_dev_reset_default_completed = false;
 }
