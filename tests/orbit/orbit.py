@@ -1,9 +1,9 @@
 """
 Example
     run test case
-        python3 orbit.py 5_1_4_connect_one_station_in_2g
+        python3 orbit.py --board urx_ospv2 5_1_4_connect_one_station_in_2g
     run test cases
-        python3 orbit.py 5_1_4_connect_one_station_in_2g 5_1_23_wifi_multicast_in_2g
+        python3 orbit.py --board freedom 5_1_4_connect_one_station_in_2g 5_1_23_wifi_multicast_in_2g
     clean up unfinished execution (for ci)
         python3 orbit.py --cleanup
 """
@@ -17,10 +17,17 @@ import zipfile
 from datetime import datetime
 from urllib.parse import urljoin
 
-config = {
-    "server": "http://192.168.200.100/",
-    "setup": "orbit-prpl-1",
-    "dut": "Pi4_OSPv2"
+SERVER = "http://192.168.200.100/"
+
+BOARDS = {
+    "urx_ospv2": {
+        "setup": "orbit-prpl-1",
+        "dut": "Pi4_OSPv2",
+    },
+    "freedom": {
+        "setup": "orbit-prpl-1",
+        "dut": "Pi4_Freedom",
+    },
 }
 
 WLOG = "wlog.txt"
@@ -346,14 +353,22 @@ if __name__ == "__main__":
         action="store_true",
         help="stop the execution left running by a cancelled job, then exit"
     )
+    parser.add_argument(
+        "--board",
+        choices=sorted(BOARDS),
+        help="board under test, selects the Orbit SETUP and DUT configs "
+             "(required unless --cleanup)"
+    )
     args = parser.parse_args()
+    if not args.cleanup and args.board is None:
+        parser.error("--board is required")
 
     server_user = os.environ.get("CI_ORBIT_SERVER_USER")
     server_password = os.environ.get("CI_ORBIT_SERVER_PASSWORD")
     if not (server_user and server_password):
         raise RuntimeError("CI_ORBIT_SERVER_USER and/or CI_ORBIT_SERVER_PASSWORD not visible")
     clientToServer = APIClient(
-        root=config["server"],
+        root=SERVER,
         username=server_user,
         password=server_password
     )
@@ -366,6 +381,7 @@ if __name__ == "__main__":
         raise RuntimeError("usage: python3 orbit.py testcase")
 
     tests = ["edge_test_case_" + name for name in lists]
+    config = BOARDS[args.board]
 
     # Stop the running execution when the CI job is cancelled or times out
     # (GitLab sends SIGTERM), or on Ctrl+C when run by hand.
@@ -391,6 +407,8 @@ if __name__ == "__main__":
     if jobDeadline is not None:
         left = int(jobDeadline - time.time())
         print(f"CI job timeout detected, will stop executions in {left}s at the latest")
+
+    print(f'Board: {args.board}, SETUP: {config["setup"]}, DUT: {config["dut"]}')
 
     data = clientToServer.getSetups(config["setup"])
     setupData = next((entry for entry in data if entry["setup_name"] == config["setup"]), None)
