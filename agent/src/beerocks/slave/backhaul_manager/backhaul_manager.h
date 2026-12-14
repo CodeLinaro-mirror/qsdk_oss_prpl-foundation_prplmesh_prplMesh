@@ -611,6 +611,7 @@ private:
     STATE(INIT)                                                                                    \
     STATE(WAIT_ENABLE)                                                                             \
     STATE(ENABLED)                                                                                 \
+    STATE(WAIT_FOR_WIRED_BACKHAUL)                                                                 \
                                                                                                    \
     STATE(_WIRELESS_START_)                                                                        \
     STATE(INIT_HAL)                                                                                \

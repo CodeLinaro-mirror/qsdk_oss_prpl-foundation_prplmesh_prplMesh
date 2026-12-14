@@ -1808,13 +1808,12 @@ bool BackhaulManager::backhaul_fsm_main(bool &skip_select)
             }
         }
 
-        bool wired_backhaul_selected = false;
+        bool wired_backhaul_selected  = false;
+        const bool ucc_requires_wired = m_selected_backhaul == DEV_SET_ETH;
         const bool allow_wired_backhaul_selection =
             !m_skip_wired_backhaul || !m_preferred_wired_candidate_iface.empty();
 
-        // Keep selected_backhaul behavior
-        if ((m_selected_backhaul.empty() || m_selected_backhaul == DEV_SET_ETH) &&
-            allow_wired_backhaul_selection) {
+        if (ucc_requires_wired || (m_selected_backhaul.empty() && allow_wired_backhaul_selection)) {
             if (!m_preferred_wired_candidate_iface.empty()) {
                 LOG(DEBUG) << "Trying preferred wired backhaul candidate "
                            << m_preferred_wired_candidate_iface
@@ -1866,8 +1865,7 @@ bool BackhaulManager::backhaul_fsm_main(bool &skip_select)
 
             if (!wired_backhaul_selected && !m_preferred_wired_candidate_iface.empty()) {
                 LOG(WARNING) << "Preferred wired backhaul candidate "
-                             << m_preferred_wired_candidate_iface
-                             << " is no longer usable. Continuing with wireless fallback.";
+                             << m_preferred_wired_candidate_iface << " is no longer usable.";
                 m_preferred_wired_candidate_iface.clear();
             }
         } else if (!allow_wired_backhaul_selection) {
@@ -1875,12 +1873,13 @@ bool BackhaulManager::backhaul_fsm_main(bool &skip_select)
                           "failure. Wired candidate monitoring remains active.";
         }
         if (!wired_backhaul_selected) {
-            // If no wired backhaul is configured, or it is down, we get into this else branch.
+            // The link can disappear after dev_set_config has accepted Ethernet.
+            if (ucc_requires_wired) {
+                LOG(WARNING) << "UCC requested Ethernet, waiting for a usable wired backhaul";
+                FSM_MOVE_STATE(WAIT_FOR_WIRED_BACKHAUL);
+                break;
+            }
 
-            // If selected backhaul is not empty, it's because we are in certification mode and
-            // it was given with "dev_set_config".
-            // If the RUID of the selected backhaul is null, then restart instead of continuing
-            // with the preferred backhaul.
             if (!m_selected_backhaul.empty()) {
                 auto selected_ruid = db->get_radio_by_mac(
                     tlvf::mac_from_string(m_selected_backhaul), AgentDB::eMacType::RADIO);
@@ -1909,6 +1908,14 @@ bool BackhaulManager::backhaul_fsm_main(bool &skip_select)
         }
 
         skip_select = true;
+        break;
+    }
+    case EState::WAIT_FOR_WIRED_BACKHAUL: {
+        // Retry selection without rebuilding the WAN monitor on every FSM tick.
+        if (!AgentDB::get()->device_conf.local_gw && has_available_wired_candidate()) {
+            FSM_MOVE_STATE(ENABLED);
+            skip_select = true;
+        }
         break;
     }
     // Backhaul Link exists
@@ -3058,6 +3065,12 @@ bool BackhaulManager::handle_slave_backhaul_message(int fd, ieee1905_1::CmduMess
     }
     case beerocks_message::ACTION_BACKHAUL_WIRED_ONBOARDING_FAILED: {
         if (m_is_in_reset_state) {
+            break;
+        }
+
+        if (m_selected_backhaul == DEV_SET_ETH) {
+            // AP autoconfiguration continues controller discovery after the timeout.
+            LOG(INFO) << "UCC requested Ethernet, continuing wired controller discovery";
             break;
         }
 
