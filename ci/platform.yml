@@ -33,6 +33,7 @@ stages:
   - R4-cert-OSPv2-controller
   - R4-cert-mozart-controller
   - Orbit-OSPv2
+  - Orbit-Freedom
   - upload
   - release
 

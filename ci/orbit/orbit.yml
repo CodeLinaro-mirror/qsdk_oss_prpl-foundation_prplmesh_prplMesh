@@ -3,7 +3,7 @@
     - timeout 10 ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null ${TARGET_DEVICE} "date -u -s '$(date -u '+%Y-%m-%d %H:%M:%S')'"
     - echo "Start Orbit testing in 60 seconds"
     - sleep 61
-    - python3 -u tests/orbit/orbit.py $(echo "$CI_ORBIT_CASES_LIST" | tr ';' ' ')
+    - python3 -u tests/orbit/orbit.py --board "$TARGET_DEVICE" $(echo "$CI_ORBIT_CASES_LIST" | tr ';' ' ')
   after_script:
     - timeout 10 ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null ${TARGET_DEVICE} "rm -f /tmp/logs.tar; tar -chf /tmp/logs.tar -C /var log"
     - timeout 10 scp -O -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null ${TARGET_DEVICE}:/tmp/logs.tar logs.tar
@@ -28,6 +28,20 @@
   rules:
     - when: manual
       allow_failure: true
+
+.orbit-on-freedom:
+  extends: .orbit-on-target
+  stage: Orbit-Freedom
+  variables:
+    TARGET_DEVICE: freedom
+  before_script:
+    - tools/deploy_firmware.py --device "$TARGET_DEVICE" --target-name "$TARGET_DEVICE" --image "$FREEDOM_FULLIMAGE" --rootfs "$FREEDOM_ROOTFS" --ipaddr "192.168.1.150" --serverip "192.168.1.178" --whm --configuration ci/configuration/orbit/freedom.sh
+    - tools/deploy_ipk.sh "$TARGET_DEVICE" "build/$TARGET_DEVICE/prplmesh.ipk"
+  needs:
+    - job: build-for-freedom
+  tags:
+    - orbit
+    - freedom-SMD
 
 .orbit-on-ospv2:
   extends: .orbit-on-target
@@ -134,5 +148,80 @@ Orbit:OSPv2:7.3.4_11v_for_mld_station:
 
 Orbit:OSPv2:7.3.5_11k_for_mld_station:
   extends: .orbit-on-ospv2
+  variables:
+    CI_ORBIT_CASES_LIST: "7_3_5_trigger_11k_for_mld_station"
+
+Orbit:Freedom:5.1.4_connect_station_2g:
+  extends: .orbit-on-freedom
+  variables:
+    CI_ORBIT_CASES_LIST: "5_1_4_connect_one_station_in_2g"
+
+Orbit:Freedom:5.2.4_connect_station_5g:
+  extends: .orbit-on-freedom
+  variables:
+    CI_ORBIT_CASES_LIST: "5_2_4_connect_one_station_in_5g"
+
+Orbit:Freedom:5.3.4_connect_station_6g:
+  extends: .orbit-on-freedom
+  variables:
+    CI_ORBIT_CASES_LIST: "5_3_4_connect_one_station_in_6g"
+
+Orbit:Freedom:5.1.24_interface_types_2g:
+  extends: .orbit-on-freedom
+  variables:
+    CI_ORBIT_CASES_LIST: "5_1_24_interface_types_in_2g"
+
+Orbit:Freedom:5.2.24_interface_types_5g:
+  extends: .orbit-on-freedom
+  variables:
+    CI_ORBIT_CASES_LIST: "5_2_24_interface_types_in_5g"
+
+Orbit:Freedom:5.3.24_interface_types_6g:
+  extends: .orbit-on-freedom
+  variables:
+    CI_ORBIT_CASES_LIST: "5_3_24_interface_types_in_6g"
+
+Orbit:Freedom:5.2.50_radar_detection_in_5g:
+  extends: .orbit-on-freedom
+  variables:
+    CI_ORBIT_CASES_LIST: "5_2_50_radar_detection_reporting_in_5g"
+
+Orbit:Freedom:7.1.1_enable_mlo:
+  extends: .orbit-on-freedom
+  variables:
+    CI_ORBIT_CASES_LIST: "7_1_1_mlo_enabled"
+
+Orbit:Freedom:7.1.2_connect_mld_station:
+  extends: .orbit-on-freedom
+  variables:
+    CI_ORBIT_CASES_LIST: "7_1_2_connect_one_mld_station"
+
+Orbit:Freedom:7.1.3_connect_two_mld_stations:
+  extends: .orbit-on-freedom
+  variables:
+    CI_ORBIT_CASES_LIST: "7_1_3_connect_two_mld_stations"
+
+Orbit:Freedom:7.3.1_acl_deny_for_mld_station:
+  extends: .orbit-on-freedom
+  variables:
+    CI_ORBIT_CASES_LIST: "7_3_1_trigger_acl_deny_del_for_mld_station"
+
+Orbit:Freedom:7.3.2_acl_flush_for_mld_station:
+  extends: .orbit-on-freedom
+  variables:
+    CI_ORBIT_CASES_LIST: "7_3_2_trigger_acl_flush_for_mld_station"
+
+Orbit:Freedom:7.3.3_deauth_for_mld_station:
+  extends: .orbit-on-freedom
+  variables:
+    CI_ORBIT_CASES_LIST: "7_3_3_trigger_deauth_for_mld_station"
+
+Orbit:Freedom:7.3.4_11v_for_mld_station:
+  extends: .orbit-on-freedom
+  variables:
+    CI_ORBIT_CASES_LIST: "7_3_4_trigger_11v_for_mld_station"
+
+Orbit:Freedom:7.3.5_11k_for_mld_station:
+  extends: .orbit-on-freedom
   variables:
     CI_ORBIT_CASES_LIST: "7_3_5_trigger_11k_for_mld_station"
