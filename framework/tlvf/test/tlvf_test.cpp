@@ -1222,6 +1222,61 @@ int test_create_error_response_message()
     return errors;
 }
 
+int test_error_response_qos_management_qmid()
+{
+    int errors = 0;
+    MAPF_INFO(__FUNCTION__ << " start");
+
+    uint8_t tx_buffer[256];
+    ieee1905_1::CmduMessageTx cmdu_tx(tx_buffer, sizeof(tx_buffer));
+
+    if (!cmdu_tx.create(0x1234, ieee1905_1::eMessageType::ERROR_RESPONSE_MESSAGE)) {
+        LOG(ERROR) << "cmdu creation of type ERROR_RESPONSE_MESSAGE, has failed";
+        return 1;
+    }
+    auto error_code_tx = cmdu_tx.addClass<wfa_map::tlvProfile2ErrorCode>();
+    if (!error_code_tx) {
+        LOG(ERROR) << "addClass has failed";
+        return 1;
+    }
+    error_code_tx->reason_code() = wfa_map::tlvProfile2ErrorCode::eReasonCode::
+        UNABLE_TO_CONFIGURE_REQUESTED_QOS_MANAGEMENT_POLICY;
+    if (!error_code_tx->set_qmid(0xABCD)) {
+        LOG(ERROR) << "set_qmid has failed";
+        errors++;
+    }
+    // Reason_Code (1) + QMID (2), no BSSID and no Service Prioritization Rule ID.
+    errors += check_field<uint16_t>(error_code_tx->length(), 3, "length");
+
+    if (!cmdu_tx.finalize()) {
+        LOG(ERROR) << "Finalize step failed";
+        return errors + 1;
+    }
+
+    uint8_t recv_buffer[sizeof(tx_buffer)];
+    memcpy(recv_buffer, tx_buffer, sizeof(recv_buffer));
+    ieee1905_1::CmduMessageRx received_message(recv_buffer, sizeof(recv_buffer));
+    received_message.parse();
+
+    errors += check_field<uint16_t>(received_message.getMessageId(), 0x1234, "mid");
+    auto error_code_rx = received_message.getClass<wfa_map::tlvProfile2ErrorCode>();
+    if (!error_code_rx) {
+        LOG(ERROR) << "getClass<tlvProfile2ErrorCode> failed";
+        return errors + 1;
+    }
+    errors += check_field<uint8_t>(uint8_t(error_code_rx->reason_code()), 0x0B, "reason_code");
+    auto qmid = error_code_rx->qmid();
+    if (!qmid) {
+        LOG(ERROR) << "qmid is missing";
+        errors++;
+    } else {
+        errors += check_field<uint16_t>(*qmid, 0xABCD, "qmid");
+    }
+
+    MAPF_INFO(__FUNCTION__ << " Finished, errors = " << errors << std::endl);
+    return errors;
+}
+
 int test_parse_assoc_frame()
 {
     int errors = 0;
@@ -2261,6 +2316,7 @@ int main(int argc, char *argv[])
     errors += test_build_assoc_frame();
     errors += test_parse_reassoc_frame();
     errors += test_create_error_response_message();
+    errors += test_error_response_qos_management_qmid();
     errors += test_parse_ap_radio_vbss_capabilities();
     errors += test_create_ap_radio_vbss_response_cmdu();
     errors += test_virtual_bss_creation();
