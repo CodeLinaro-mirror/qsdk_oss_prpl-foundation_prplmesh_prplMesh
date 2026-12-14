@@ -4602,18 +4602,12 @@ void BackhaulManager::handle_dev_reset_default(
         radio_info->sta_wlan_hal->clear_non_associated_devices();
     }
 
-    std::string bridge, eth_iface;
     {
         auto db = AgentDB::get();
         for (const auto &radio : db->get_radios_list()) {
             LOG(DEBUG) << "Clearing Channel Scan results of " << radio->front.iface_mac;
             radio->channel_scan_results.clear();
         }
-
-        // Add wired interface to the bridge
-        // It will be removed later on (dev_set_config) in case of wireless backhaul connection is needed.
-        bridge    = db->bridge.iface_name;
-        eth_iface = db->ethernet.wan.iface_name;
 
         if (program == supported_programs[0]) {
             // If certification program is map, set the multi_ap_profile to Profile 1.
@@ -4637,40 +4631,6 @@ void BackhaulManager::handle_dev_reset_default(
         db->device_conf.certification_program               = program;
         db->controller_info.early_ap_capability_report_sent = false;
         db->steering_policy.btm_steering_disallowed.clear();
-    }
-    auto bridge_ifaces = beerocks::net::network_utils::linux_get_iface_list_from_bridge(bridge);
-
-    //check if wired interface is enabled or try to enable it.
-    if (!beerocks::net::network_utils::linux_iface_is_up_and_running(eth_iface)) {
-        LOG(INFO) << "The wired interface " << eth_iface << " is not up, lets try to enable it";
-        beerocks::net::network_utils::set_interface_state(eth_iface, true);
-
-        int try_cnt = 0;
-        while (try_cnt < MAX_ETH_FAILED_ATTEMPTS) {
-            if (beerocks::net::network_utils::linux_iface_is_up_and_running(eth_iface)) {
-                break;
-            }
-            UTILS_SLEEP_MSEC(500);
-            try_cnt++;
-        }
-        if (try_cnt >= MAX_ETH_FAILED_ATTEMPTS - 1) {
-            LOG(ERROR) << "The wired interface is not yet running after 7 sec";
-            m_agent_ucc_listener->send_reply(
-                fd, beerocks::beerocks_ucc_listener::command_failed_error_string);
-            return;
-        }
-    }
-
-    if (std::find(bridge_ifaces.begin(), bridge_ifaces.end(), eth_iface) != bridge_ifaces.end()) {
-        LOG(INFO) << "The wired interface is already in the bridge";
-    } else {
-        if (!beerocks::net::network_utils::linux_add_iface_to_bridge(bridge, eth_iface)) {
-            LOG(ERROR) << "Failed to add iface '" << eth_iface << "' to bridge '" << bridge
-                       << "' !";
-            m_agent_ucc_listener->send_reply(
-                fd, beerocks::beerocks_ucc_listener::command_failed_error_string);
-            return;
-        }
     }
 
     m_dev_reset_default_timer = m_timer_manager->add_timer(
@@ -4774,8 +4734,41 @@ bool BackhaulManager::handle_dev_set_config(
     // Get the selected backhaul specified in received command.
     auto backhaul = backhaul_it->second;
     std::transform(backhaul.begin(), backhaul.end(), backhaul.begin(), ::tolower);
+
+    std::string bridge, eth_iface;
+    {
+        auto db   = AgentDB::get();
+        bridge    = db->bridge.iface_name;
+        eth_iface = db->ethernet.wan.iface_name;
+    }
+    const bool has_eth_iface =
+        !eth_iface.empty() && net::network_utils::linux_iface_exists(eth_iface);
+
     if (backhaul == DEV_SET_ETH) {
-        // wired backhaul connection.
+        if (!has_eth_iface) {
+            err_string = "No Ethernet backhaul interface available";
+            return false;
+        }
+
+        // A previous wireless test may have disabled Ethernet. Only wait for carrier
+        // once UCC has explicitly requested a wired backhaul.
+        if (!net::network_utils::linux_iface_is_up(eth_iface)) {
+            net::network_utils::set_interface_state(eth_iface, true);
+        }
+        int attempts = 0;
+        while (!net::network_utils::linux_iface_is_up_and_running(eth_iface)) {
+            if (attempts >= MAX_ETH_FAILED_ATTEMPTS) {
+                err_string = "Timed out waiting for Ethernet link on " + eth_iface;
+                return false;
+            }
+            UTILS_SLEEP_MSEC(500);
+            ++attempts;
+        }
+
+        if (!net::network_utils::linux_add_iface_to_bridge(bridge, eth_iface)) {
+            err_string = "Failed to add " + eth_iface + " to bridge " + bridge;
+            return false;
+        }
         m_selected_backhaul = DEV_SET_ETH;
     } else {
         // wireless backhaul connection.
@@ -4791,33 +4784,23 @@ bool BackhaulManager::handle_dev_set_config(
         for (size_t idx = 0; idx < sizeof(backhaul_radio_uid.oct); idx++) {
             backhaul_radio_uid.oct[idx] = std::stoul(backhaul.substr(2 + 2 * idx, 2), 0, 16);
         }
-        m_selected_backhaul = tlvf::mac_to_string(backhaul_radio_uid);
 
-        // remove wired (ethernet) interface from the bridge
-        auto db            = AgentDB::get();
-        auto bridge        = db->bridge.iface_name;
-        auto bridge_ifaces = beerocks::net::network_utils::linux_get_iface_list_from_bridge(bridge);
-        auto eth_iface     = db->ethernet.wan.iface_name;
-        if (std::find(bridge_ifaces.begin(), bridge_ifaces.end(), eth_iface) !=
-            bridge_ifaces.end()) {
-            if (!beerocks::net::network_utils::linux_remove_iface_from_bridge(bridge, eth_iface)) {
-                LOG(ERROR) << "Failed to remove interface '" << eth_iface << "' from bridge '"
-                           << bridge << "' !";
+        if (has_eth_iface) {
+            if (!net::network_utils::linux_remove_iface_from_bridge(bridge, eth_iface)) {
+                err_string = "Failed to remove " + eth_iface + " from bridge " + bridge;
                 return false;
             }
-        } else {
-            LOG(INFO) << "Interface '" << eth_iface << "' not found in bridge '" << bridge << "' !";
-        }
 
-        // Disable wired interface for wireless backhaul connection.
-        // It will be enabled back if in case we want to establish wired bh connection.
-        beerocks::net::network_utils::set_interface_state(eth_iface, false);
-
-        UTILS_SLEEP_MSEC(1000);
-        if (beerocks::net::network_utils::linux_iface_is_up_and_running(eth_iface)) {
-            LOG(ERROR) << "The wired interface is not yet down after 1 sec";
-            return false;
+            if (net::network_utils::linux_iface_is_up(eth_iface)) {
+                net::network_utils::set_interface_state(eth_iface, false);
+                UTILS_SLEEP_MSEC(1000);
+                if (net::network_utils::linux_iface_is_up(eth_iface)) {
+                    err_string = "Failed to disable Ethernet interface " + eth_iface;
+                    return false;
+                }
+            }
         }
+        m_selected_backhaul = tlvf::mac_to_string(backhaul_radio_uid);
     }
 
     // Signal to backhaul manager that it can continue onboarding.
