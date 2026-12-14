@@ -32,7 +32,7 @@ void handle_event(uint8_t event_enum_value, const void *event_obj) override;
 private:
     slave_thread &m_btl_ctx;
     ieee1905_1::CmduMessageTx &m_cmdu_tx;
-    bool send_unsolicited_exchange_response(uint32_t exchange_id, uint16_t error_code);
+    bool send_unsolicited_exchange_response(uint32_t exchange_id, uint8_t result_code);
 };
 
 } // namespace beerocks

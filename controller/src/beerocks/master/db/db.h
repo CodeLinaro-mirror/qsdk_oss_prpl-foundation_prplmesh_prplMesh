@@ -692,8 +692,8 @@ public:
     // the form of string.
     std::unordered_map<std::string, sUnAssocStaInfo> m_unassoc_sta_map;
 
-    /** Data-path setup state (mirrors AgentDB::sDataPathEntry in agent_db.h). */
-    struct sDataPathEntry {
+    /** Layer3Path setup state (mirrors AgentDB::sLayer3PathEntry in agent_db.h). */
+    struct sLayer3PathEntry {
         std::string dest_ip;
         uint16_t dest_port{0};
         uint8_t add_path{1}; // 0 = Remove, 1 = Add
@@ -701,7 +701,7 @@ public:
         uint16_t source_port{0};
         sMacAddr agent_mac = beerocks::net::network_utils::ZERO_MAC;
     };
-    std::list<sDataPathEntry> data_path_entries;
+    std::list<sLayer3PathEntry> layer3_path_entries;
 
     /** Pending solicited Sensing Exchange requests (cleared on response). */
     struct sSensingExchangeEntry {

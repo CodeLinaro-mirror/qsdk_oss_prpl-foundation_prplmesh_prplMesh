@@ -21,8 +21,32 @@ using namespace beerocks;
 using namespace son;
 
 namespace {
-constexpr uint16_t STATUS_SUCCESS                  = 0x0000;
-constexpr uint16_t STATUS_DATA_PATH_DOES_NOT_EXIST = 0x1001;
+constexpr uint8_t RESULT_EXCHANGE_CREATED           = 0;
+constexpr uint8_t RESULT_EXCHANGE_TERMINATED        = 1;
+constexpr uint8_t RESULT_LAYER3_PATH_DOES_NOT_EXIST = 2;
+constexpr uint8_t RESULT_DEVICE_NOT_AVAILABLE       = 3;
+constexpr uint8_t RESULT_REQUEST_DECLINED           = 4;
+constexpr uint8_t RESULT_TIMEOUT                    = 5;
+
+const char *result_code_to_dm_string(uint8_t result_code)
+{
+    switch (result_code) {
+    case RESULT_EXCHANGE_CREATED:
+        return "ExchangeCreated";
+    case RESULT_EXCHANGE_TERMINATED:
+        return "Error_ExchangeTerminated";
+    case RESULT_LAYER3_PATH_DOES_NOT_EXIST:
+        return "Error_Layer3PathDoesNotExist";
+    case RESULT_DEVICE_NOT_AVAILABLE:
+        return "Error_DeviceNotAvailable";
+    case RESULT_REQUEST_DECLINED:
+        return "Error_RequestDeclined";
+    case RESULT_TIMEOUT:
+        return "Error_Timeout";
+    default:
+        return "Error_RequestDeclined";
+    }
+}
 }
 
 sensing_exchange_task::sensing_exchange_task(db &database,
@@ -31,12 +55,13 @@ sensing_exchange_task::sensing_exchange_task(db &database,
                                              uint32_t exchange_id,
                                              bool add_exchange,
                                              uint8_t exchange_type,
-                                             uint16_t rate_tu10,
-                                             uint16_t bandwidth_mhz,
-                                             uint16_t ntx,
-                                             uint16_t nrx,
+                                             uint16_t sensing_period,
+                                             uint16_t sensing_bandwidth,
+                                             uint16_t sensing_ntx,
+                                             uint16_t sensing_nrx,
                                              uint32_t data_type_mask,
-                                             uint8_t csi_threshold,
+                                             uint8_t sensing_ltf_rep,
+                                             bool measurements_requested,
                                              bool tx_mac_valid,
                                              bool rx_mac_valid,
                                              const sMacAddr &tx_mac,
@@ -50,12 +75,13 @@ sensing_exchange_task::sensing_exchange_task(db &database,
     , m_exchange_id(exchange_id)
     , m_add_exchange(add_exchange)
     , m_exchange_type(exchange_type)
-    , m_rate_tu10(rate_tu10)
-    , m_bandwidth_mhz(bandwidth_mhz)
-    , m_ntx(ntx)
-    , m_nrx(nrx)
+    , m_sensing_period(sensing_period)
+    , m_sensing_bandwidth(sensing_bandwidth)
+    , m_sensing_ntx(sensing_ntx)
+    , m_sensing_nrx(sensing_nrx)
     , m_data_type_mask(data_type_mask)
-    , m_csi_threshold(csi_threshold)
+    , m_sensing_ltf_rep(sensing_ltf_rep)
+    , m_measurements_requested(measurements_requested)
     , m_tx_mac_valid(tx_mac_valid)
     , m_rx_mac_valid(rx_mac_valid)
     , m_tx_mac(tx_mac)
@@ -87,31 +113,25 @@ bool sensing_exchange_task::send_sensing_exchange_request()
         return false;
     }
 
-    tlvSensingExchangeRequest->ExchangeID() = m_exchange_id;
+    tlvSensingExchangeRequest->SensingExchangeID() = m_exchange_id;
 
-    tlvSensingExchangeRequest->AddRemoveFlags().AddRemove = m_add_exchange ? 1 : 0;
-    tlvSensingExchangeRequest->AddRemoveFlags().reserved  = 0;
+    tlvSensingExchangeRequest->SensingExchangeRequestFlags().AddRemove =
+        m_add_exchange ? 1 : 0;
+    tlvSensingExchangeRequest->SensingExchangeRequestFlags().MeasurementsRequested =
+        m_measurements_requested ? 1 : 0;
+    tlvSensingExchangeRequest->SensingExchangeRequestFlags().reserved = 0;
 
-    tlvSensingExchangeRequest->ExchangeType() = m_exchange_type;
-    tlvSensingExchangeRequest->Rate()         = m_rate_tu10;
-    tlvSensingExchangeRequest->Bandwidth()    = m_bandwidth_mhz;
-    tlvSensingExchangeRequest->NTx()          = m_ntx;
-    tlvSensingExchangeRequest->NRx()          = m_nrx;
-    tlvSensingExchangeRequest->DataType()     = m_data_type_mask;
-    tlvSensingExchangeRequest->CSI_Threshold() = m_csi_threshold;
-
-    tlvSensingExchangeRequest->MacAddrValid().Transmitter_MAC_Address_Valid =
-        m_tx_mac_valid ? 1 : 0;
-    tlvSensingExchangeRequest->MacAddrValid().Receiver_MAC_Address_Valid =
-        m_rx_mac_valid ? 1 : 0;
-    tlvSensingExchangeRequest->MacAddrValid().reserved = 0;
-
-    if (m_tx_mac_valid) {
-        tlvSensingExchangeRequest->Transmitter_MAC_Address() = m_tx_mac;
-    }
-    if (m_rx_mac_valid) {
-        tlvSensingExchangeRequest->Receiver_MAC_Address() = m_rx_mac;
-    }
+    tlvSensingExchangeRequest->SensingExchangeType() = m_exchange_type;
+    tlvSensingExchangeRequest->SensingPeriod()       = m_sensing_period;
+    tlvSensingExchangeRequest->SensingBandwidth()    = m_sensing_bandwidth;
+    tlvSensingExchangeRequest->SensingNTx()          = static_cast<uint8_t>(m_sensing_ntx);
+    tlvSensingExchangeRequest->SensingNRx()          = static_cast<uint8_t>(m_sensing_nrx);
+    tlvSensingExchangeRequest->SensingDataType()     = m_data_type_mask;
+    tlvSensingExchangeRequest->TransmitterMacAddress() =
+        m_tx_mac_valid ? m_tx_mac : sMacAddr{};
+    tlvSensingExchangeRequest->ReceiverMacAddress() =
+        m_rx_mac_valid ? m_rx_mac : sMacAddr{};
+    tlvSensingExchangeRequest->SensingLTFRep() = m_sensing_ltf_rep;
 
     if (!tlvSensingExchangeRequest->finalize()) {
         TASK_LOG(ERROR) << "tlvSensingExchangeRequest finalize failed";
@@ -135,10 +155,10 @@ bool sensing_exchange_task::send_sensing_exchange_request()
                    << " exchange_id=" << std::dec << m_exchange_id
                    << " add=" << int(m_add_exchange)
                    << " type=" << int(m_exchange_type)
-                   << " rate(10TU)=" << m_rate_tu10
-                   << " bw(MHz)=" << m_bandwidth_mhz
-                   << " ntx=" << m_ntx
-                   << " nrx=" << m_nrx;
+                   << " period(10TU)=" << m_sensing_period
+                   << " bw(MHz)=" << m_sensing_bandwidth
+                   << " ntx=" << m_sensing_ntx
+                   << " nrx=" << m_sensing_nrx;
 
     return true;
 }
@@ -157,8 +177,8 @@ bool sensing_exchange_task::handle_sensing_exchange_response(
         return false;
     }
 
-    const uint32_t exchange_id = tlv->exchange_id();
-    const uint16_t error_code  = tlv->error_code();
+    const uint32_t exchange_id = tlv->SensingExchangeID();
+    const uint8_t result_code  = tlv->ResultCode();
 
     auto pending_it =
         std::find_if(database.sensing_exchange_entries.begin(),
@@ -170,37 +190,40 @@ bool sensing_exchange_task::handle_sensing_exchange_response(
     const bool unsolicited = (pending_it == database.sensing_exchange_entries.end());
 
     if (unsolicited) {
-        // Unsolicited Sensing Exchange Response from agent ExchangeTerminated!
+        // Unsolicited Sensing Exchange Response from agent
         LOG(INFO) << "unsolicited SensingExchange Response from agent=" << src_mac
-                  << " ExchangeID=" << exchange_id << " error_code=0x" << std::hex << error_code
-                  << std::dec << " — raising DataElements ExchangeTerminated!";
+                  << " SensingExchangeID=" << exchange_id << " ResultCode=" << int(result_code)
+                  << " — raising DataElements SensingExchangeResponse!";
 
         const std::string device_path = database.get_agent_data_model_path(src_mac);
         auto ambiorix                 = database.get_ambiorix_obj();
         if (!ambiorix) {
-            LOG(ERROR) << "ExchangeTerminated!: no Ambiorix instance";
+            LOG(ERROR) << "SensingExchangeResponse!: no Ambiorix instance";
         } else if (device_path.empty()) {
-            LOG(ERROR) << "ExchangeTerminated!: empty Device DM path for " << src_mac;
-        } else if (!ambiorix->send_event(device_path, "ExchangeTerminated!",
-                                         {{"ResultCode", "Exchange_Terminated"},
-                                          {"ExchangeID", std::to_string(exchange_id)}})) {
-            LOG(ERROR) << "ExchangeTerminated!: send_event failed path=" << device_path;
+            LOG(ERROR) << "SensingExchangeResponse!: empty Device DM path for " << src_mac;
+        } else if (!ambiorix->send_event(device_path, "SensingExchangeResponse!",
+                                         {{"ResultCode", result_code_to_dm_string(result_code)},
+                                          {"SensingExchangeID", std::to_string(exchange_id)}})) {
+            LOG(ERROR) << "SensingExchangeResponse!: send_event failed path=" << device_path;
         } else {
-            LOG(INFO) << "ExchangeTerminated! emitted on " << device_path
-                      << " ResultCode=Exchange_Terminated ExchangeID=" << exchange_id;
+            LOG(INFO) << "SensingExchangeResponse! emitted on " << device_path
+                      << " ResultCode=" << result_code_to_dm_string(result_code)
+                      << " SensingExchangeID=" << exchange_id;
         }
     } else {
         LOG(INFO) << "solicited SensingExchange Response agent=" << src_mac
                   << " ExchangeID=" << exchange_id << " add=" << int(pending_it->add_exchange)
-                  << " error_code=0x" << std::hex << error_code << std::dec;
-        if (error_code == STATUS_SUCCESS) {
-            LOG(INFO) << "Sensing Exchange success, ExchangeID=" << exchange_id;
-        } else if (error_code == STATUS_DATA_PATH_DOES_NOT_EXIST) {
-            LOG(WARNING) << "Sensing Exchange failed: data path does not exist, ExchangeID="
+                  << " ResultCode=" << int(result_code);
+        if (result_code == RESULT_EXCHANGE_CREATED) {
+            LOG(INFO) << "Sensing Exchange created, ExchangeID=" << exchange_id;
+        } else if (result_code == RESULT_LAYER3_PATH_DOES_NOT_EXIST) {
+            LOG(WARNING) << "Sensing Exchange failed: Layer3Path does not exist, SensingExchangeID="
                          << exchange_id;
+        } else if (result_code == RESULT_EXCHANGE_TERMINATED) {
+            LOG(INFO) << "Sensing Exchange terminated, SensingExchangeID=" << exchange_id;
         } else {
-            LOG(WARNING) << "Sensing Exchange failed, ExchangeID=" << exchange_id
-                         << " error_code=0x" << std::hex << error_code << std::dec;
+            LOG(WARNING) << "Sensing Exchange failed, SensingExchangeID=" << exchange_id
+                         << " ResultCode=" << int(result_code);
         }
         database.sensing_exchange_entries.erase(pending_it);
     }

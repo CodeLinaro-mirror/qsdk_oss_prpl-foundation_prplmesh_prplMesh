@@ -724,16 +724,32 @@
                 }
             }
         }
-         %read-only string DataPathTransportProtocol {
-          default "UDPoverIPv6";
+        /**
+         * Comma-separated list of strings. Each entry represents the supported
+         * Layer3Path transport protocols as indicated in the Layer3 Transport
+         * Capabilities TLV [Layer3 Transport Capabilities TLV/EasyMesh].
+         * If this device does not support any Layer3Path transport protocols,
+         * then this value is an empty string.
+         * Each list item is an enumeration of:
+         *   UDPoverIPv6 (Indicates support for UDP over IPv6)
+         *   TCPoverIPv6 (Indicates support for TCP over IPv6)
+         *   UDPoverIPv4 (Indicates support for UDP over IPv4)
+         *   TCPoverIPv4 (Indicates support for TCP over IPv4)
+         */
+        %read-only csv_string Layer3PathCapabilities {
+            default "";
             on action validate call check_enum [
                 "UDPoverIPv6",
-                "TCPoverIPv6"
+                "TCPoverIPv6",
+                "UDPoverIPv4",
+                "TCPoverIPv4"
             ];
         }
+        /**
+         * The number of entries in the Layer3Path table.
+         */
+        %read-only uint32 Layer3PathNumberOfEntries = 0;
         %read-only object Layer3Path [] {
-            counted with Layer3PathNumberOfEntries;
-
             %read-only string Alias;
             %read-only string ServiceName {
                 default "Sensing";
@@ -755,43 +771,64 @@
             %read-only uint32 DestinationPort;
             %read-only string SourceAddress;
             %read-only string SourcePort;
-            %instance bool RemoveDataPath(
+            %instance bool RemoveLayer3Path(
                 %in %mandatory string DestinationAddress,
                 %in %mandatory uint16 DestinationPort
             );
         }
-        %instance bool SetupDataPath(
+        %instance bool SetupLayer3Path(
             %in %mandatory string DestinationAddress,
         %in %mandatory uint16 DestinationPort
     );
 
-    %instance bool AddExchange(
-           %in %mandatory uint16 ExchangeID,
-           %in %mandatory string ExchangeType,
-           %in %mandatory uint16 Rates,
-           %in %mandatory uint16 Bandwidth,
-           %in %mandatory uint16 NTx,
-           %in %mandatory uint16 NRx,
-           %in %mandatory string DataType,
-           %in uint32 Threshold = 15,
-           %in string Transmitter,
-           %in string Receiver
-        );
-    %instance bool RemoveExchange(
-          %in %mandatory uint16 ExchangeID
+    /**
+         * SensingExchangeRequest
+         * Triggers the EasyMesh controller to send a Sensing Exchange Request
+         * Message to an EasyMesh Agent.
+         *
+         * AddRemove enumeration:
+         *   AddExchange
+         *   RemoveExchange
+         *
+         * ResultCode enumeration (Sensing Exchange Response TLV):
+         *   ExchangeCreated
+         *   Error_ExchangeTerminated
+         *   Error_Layer3PathDoesNotExist
+         *   Error_DeviceNotAvailable
+         *   Error_RequestDeclined
+         *   Error_Timeout
+         */
+        %instance string SensingExchangeRequest(
+            %in %mandatory string AddRemove,
+            %in %mandatory uint32 SensingExchangeID,
+            %in %mandatory uint32 SensingPeriod,
+            %in uint32 SensingBandwidth = 0,
+            %in uint8 SensingNTx = 0,
+            %in uint8 SensingNRx = 0,
+            %in uint8 SensingLTFRep = 0,
+            %in %mandatory string SensingExchangeType,
+            %in %mandatory string SensingDataType,
+            %in %mandatory string TransmitterMACAddress,
+            %in %mandatory string ReceiverMACAddress,
+            %in %mandatory bool MeasurementsRequested
         );
 
         /**
-         * Event from an unsolicited Sensing Exchange Response Message received
-         * from an EasyMesh Agent that signals a previously established exchange
-         * has been implicitly or explicitly terminated.
+         * SensingExchangeResponse!
+         * Generated when an unsolicited Sensing Exchange Response message is
+         * received from an EasyMesh Agent.
          *
-         * ResultCode enumeration (R8/EasyMesh Sensing Exchange Response TLV):
-         *   Exchange_Terminated
+         * ResultCode enumeration:
+         *   ExchangeCreated
+         *   Error_ExchangeTerminated
+         *   Error_Layer3PathDoesNotExist
+         *   Error_DeviceNotAvailable
+         *   Error_RequestDeclined
+         *   Error_Timeout
          */
-        event 'ExchangeTerminated!' {
+        event 'SensingExchangeResponse!' {
+            uint32 SensingExchangeID;
             string ResultCode;
-            string ExchangeID;
         }
 
     }

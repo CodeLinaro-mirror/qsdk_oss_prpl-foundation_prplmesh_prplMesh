@@ -2,10 +2,9 @@
 ---
 
 _include: {
-    tlvf/wfa_map/eSensingExchangeType.h,
-    tlvf/wfa_map/tlvSensingeExchangeTypeAvailable.h,
     tlvf/common/sMacAddr.h,
     tlvf/wfa_map/eTlvTypeMap.h,
+    tlvf/wfa_map/eSensingTlvSubtype.h,
 }
 
 _namespace: wfa_map
@@ -15,11 +14,16 @@ tlvSensingCapabilities:
   _is_tlv_class : True
   type:
     _type: eTlvTypeMap
-    _value_const: TLV_SENSING_CAPABILITIES
+    _value_const: TLV_SENSING_WITH_SUB_TLV_VALUES
   length: uint16_t
+  subtype:
+    _type: eSensingTlvSubtype
+    _value_const: SENSING_CAPABILITIES
+    _comment: Sensing Capabilities TLV subtype 0x0002
   num_radio:
     _type: uint8_t
     _length_var: True
+    _comment: Number of radios for which Sensing capabilities are reported
   sensing_caps:
     _type: cSensingCaps
     _length: [ num_radio ]
@@ -28,72 +32,86 @@ cSensingCaps:
   _type: class
   ruid:
     _type: sMacAddr
-  num_of_data_types:
-    _type: uint8_t
-    _length_var: True   
-  sensing_data_types:
-    _type: cSensingdatatypes 
-    _length: [ num_of_data_types ]
-  radio_80211_bf:
-    _type: sRadio_80211_bf
-  bss_exchange_types: sBssExchangeTypes
+    _comment: Radio Unique Identifier of a radio of the Multi-AP Agent
+  bss_sensing_exchange: sBssSensingExchange
   bss_80211bf_sensing_cap:
     _type: uint8_t
-    _length: [10]
-  sta_exchange_types: sStaExchangeTypes
+    _length: [9]
+    _comment: IEEE 802.11bf BSS Sensing Capabilities (Figure 9-1074bt Sensing field format)
+  sta_sensing_exchange: sStaSensingExchange
   sta_80211bf_sensing_cap:
     _type: uint8_t
-    _length: [10]
+    _length: [9]
+    _comment: IEEE 802.11bf STA Sensing Capabilities (Figure 9-1074bt Sensing field format)
+  num_of_data_types:
+    _type: uint8_t
+    _length_var: True
+    _comment: Number of Supported Sensing Data Types
+  sensing_data_types:
+    _type: cSensingdatatypes
+    _length: [ num_of_data_types ]
+  reserved:
+    _type: uint8_t
+    _length: [8]
+    _comment: Reserved
 
-sRadio_80211_bf:
-  _type: struct
-  _bit_field: uint8_t
-  p11bf_supported:
-    _bit_range: [7, 7]
-  preserved:
-    _bit_range: [6, 0]
-sBssExchangeTypes:
+sBssSensingExchange:
   _type: struct
   _bit_field: uint8_t
   bss_qos_null:
     _bit_range: [7, 7]
-  bss_opportunistic:
+    _comment: |
+      0: not supported
+      1: supported
+      RUID's BSS supports QosNull Sensing Exchange (section 21.4)
+  bss_trigger_based:
     _bit_range: [6, 6]
-  bss_probe:
+    _comment: |
+      0: not supported
+      1: supported
+      RUID's BSS supports the initiator role for a Trigger-Based (TB) Sensing Exchange
+  bss_non_trigger_based:
     _bit_range: [5, 5]
-  bss_tb:
-    _bit_range: [4, 4]
-  bss_nontb:
-    _bit_range: [3, 3]
-  bss_cts2self:
-    _bit_range: [2, 2]
-  bss_sbp:
-    _bit_range: [1, 1]
+    _comment: |
+      0: not supported
+      1: supported
+      RUID's BSS supports the responder role for a Non-Trigger-Based (Non-TB) Sensing Exchange
   reserved:
-    _bit_range: [0, 0]
-sStaExchangeTypes:
+    _bit_range: [4, 0]
+    _comment: Reserved
+
+sStaSensingExchange:
   _type: struct
   _bit_field: uint8_t
   sta_qos_null:
     _bit_range: [7, 7]
-  sta_opportunistic:
+    _comment: |
+      0: not supported
+      1: supported
+      Agent STA(s) and Backhaul STA interfaces support the QosNull Sensing Exchange (section 21.4)
+  sta_trigger_based:
     _bit_range: [6, 6]
-  sta_probe:
+    _comment: |
+      0: not supported
+      1: supported
+      Agent STA(s) and Backhaul STA interfaces support the responder role for a Trigger-Based (TB) Sensing Exchange
+  sta_non_trigger_based:
     _bit_range: [5, 5]
-  sta_tb:
-    _bit_range: [4, 4]
-  sta_nontb:
-    _bit_range: [3, 3]
-  sta_cts2self:
-    _bit_range: [2, 2]
-  sta_sbp:
-    _bit_range: [1, 1]
+    _comment: |
+      0: not supported
+      1: supported
+      Agent STA(s) and Backhaul STA interfaces support the initiator role for a Non-Trigger-Based (Non-TB) Sensing Exchange
   reserved:
-    _bit_range: [0, 0]
-
+    _bit_range: [4, 0]
+    _comment: Reserved
 
 cSensingdatatypes:
   _type: class
   supported_sensing_dtypes:
     _type: char
-    _length: [4]      
+    _length: [4]
+    _comment: Supported Sensing Data Type (section 21.2)
+  reserved:
+    _type: uint8_t
+    _length: [4]
+    _comment: Reserved

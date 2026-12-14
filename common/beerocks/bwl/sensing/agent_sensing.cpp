@@ -86,35 +86,35 @@ agent_sensing::agent_sensing()
     }
 }
 
-bool agent_sensing::setup_datapath()
+bool agent_sensing::setup_layer3_path()
 {
     if (m_sensing_path.empty()) {
-        LOG(ERROR) << "setup_datapath: no sensing path";
+        LOG(ERROR) << "setup_layer3_path: no sensing path";
         return false;
     }
     auto db = beerocks::AgentDB::get();
-    if (db->data_path_entries.empty()) {
-       LOG(ERROR) << "setup_datapath: no datapath entry in AgentDB";
+    if (db->layer3_path_entries.empty()) {
+       LOG(ERROR) << "setup_layer3_path: no Layer3Path entry in AgentDB";
        return false;
     }
-    const auto &entry = db->data_path_entries.back();
+    const auto &entry = db->layer3_path_entries.back();
     AmbiorixVariant result;
     AmbiorixVariant args(AMXC_VAR_ID_HTABLE);
     // Use AgentDB values when available; AgentDB has no dest_ip/dest_port/add_path so use placeholders or add to AgentDB
     //std::string dest_ip   = "0.0.0.0";
     //std::string dest_port = "0";
     //int add_remove       = 1;
-    // Must match wifi-sensing ODL: setupDatapath(string DestIP, uint16 DestPort, uint8 AddPath)
+    // Must match wifi-sensing ODL: setupLayer3Path(string DestIP, uint16 DestPort, uint8 AddPath)
     args.add_child("DestIP", entry.dest_ip);
     args.add_child("DestPort", entry.dest_port);
     args.add_child("AddPath", static_cast<uint8_t>(entry.add_path)); 
-    if (!m_ambiorix_sensing_cl.call(m_sensing_path, "setupDatapath", args, result)) {
-        LOG(ERROR) << "setup_datapath: call failed for dest=" << entry.dest_ip << ":"
+    if (!m_ambiorix_sensing_cl.call(m_sensing_path, "setupLayer3Path", args, result)) {
+        LOG(ERROR) << "setup_layer3_path: call failed for dest=" << entry.dest_ip << ":"
                    << entry.dest_port << " AddPath=" << int(entry.add_path) << " path=" << m_sensing_path;
         return false;
     }
 
-    // wifi-sensing _setupDatapath fills retval htable: srcIp (string), srcPort (uint16).
+    // wifi-sensing _setupLayer3Path fills retval htable: srcIp (string), srcPort (uint16).
     // USP amxb backend wraps that htable as the first element of a list (see amxb_usp_convert_out_args);
     // ubus/local backends typically return the htable at the top level.
     const AmbiorixVariant *ret_htable = &result;
@@ -129,25 +129,25 @@ bool agent_sensing::setup_datapath()
     std::string src_ip;
     uint16_t src_port = 0;
     if (!ret_htable->read_child(src_ip, "srcIp") || !ret_htable->read_child(src_port, "srcPort")) {
-        LOG(ERROR) << "setup_datapath: result missing srcIp/srcPort (result type=" << result.get_type()
+        LOG(ERROR) << "setup_layer3_path: result missing srcIp/srcPort (result type=" << result.get_type()
                    << ")";
         return false;
     }
     if (src_port == 0) {
-        LOG(ERROR) << "setup_datapath: sensing reported error (srcPort=0) srcIp=" << src_ip;
+        LOG(ERROR) << "setup_layer3_path: sensing reported error (srcPort=0) srcIp=" << src_ip;
         return false;
     }
 
     strip_ipv6_zone_id(src_ip);
 
-    auto &path_entry        = db->data_path_entries.back();
+    auto &path_entry        = db->layer3_path_entries.back();
     path_entry.source_addr  = std::move(src_ip);
     path_entry.source_port  = src_port;
 
-    LOG(DEBUG) << "setup_datapath: srcIp=" << path_entry.source_addr
+    LOG(DEBUG) << "setup_layer3_path: srcIp=" << path_entry.source_addr
                << " srcPort=" << path_entry.source_port;
 
-    LOG(ERROR) << "GAYATHRI:setup_datapath: call success for dest=" << entry.dest_ip << ":"
+    LOG(ERROR) << "GAYATHRI:setup_layer3_path: call success for dest=" << entry.dest_ip << ":"
                    << entry.dest_port << " AddPath=" << int(entry.add_path) << " path=" << m_sensing_path;
 
     return true;
@@ -160,11 +160,11 @@ bool agent_sensing::RemoveLayer3Path()
         return false;
     }
     auto db = beerocks::AgentDB::get();
-    if (db->data_path_entries.empty()) {
-        LOG(ERROR) << "RemoveLayer3Path: no datapath entry in AgentDB";
+    if (db->layer3_path_entries.empty()) {
+        LOG(ERROR) << "RemoveLayer3Path: no Layer3Path entry in AgentDB";
         return false;
     }
-    const auto &entry = db->data_path_entries.back();
+    const auto &entry = db->layer3_path_entries.back();
     AmbiorixVariant result;
     AmbiorixVariant args(AMXC_VAR_ID_HTABLE);
     // Must match wifi-sensing ODL:
@@ -182,15 +182,15 @@ bool agent_sensing::RemoveLayer3Path()
     return true;
 }
 
-bool agent_sensing::AddExchange()
+bool agent_sensing::SensingExchangeRequest()
 {
     if (m_sensing_path.empty()) {
-        LOG(ERROR) << "AddExchange: no sensing path";
+        LOG(ERROR) << "SensingExchangeRequest: no sensing path";
         return false;
     }
     auto db = beerocks::AgentDB::get();
     if (db->sensing_exchange_entries.empty()) {
-        LOG(ERROR) << "AddExchange: no sensing exchange entry in AgentDB";
+        LOG(ERROR) << "SensingExchangeRequest: no sensing exchange entry in AgentDB";
         return false;
     }
     const auto &entry = db->sensing_exchange_entries.back();
@@ -200,16 +200,16 @@ bool agent_sensing::AddExchange()
         AmbiorixVariant create_session_result;
         if (!m_ambiorix_sensing_cl.call(m_sensing_path, "CreateSession", create_session_args,
                                         create_session_result)) {
-            LOG(ERROR) << "AddExchange: CreateSession failed path=" << m_sensing_path;
+            LOG(ERROR) << "SensingExchangeRequest: CreateSession failed path=" << m_sensing_path;
             return false;
         }
         if (!resolve_available_session(m_ambiorix_sensing_cl, m_sensing_path, session_path)) {
-            LOG(ERROR) << "AddExchange: no Session instance after CreateSession under "
+            LOG(ERROR) << "SensingExchangeRequest: no Session instance after CreateSession under "
                        << m_sensing_path << ".Session.";
             return false;
         }
     } else {
-        LOG(DEBUG) << "AddExchange: session already present path=" << session_path;
+        LOG(DEBUG) << "SensingExchangeRequest: session already present path=" << session_path;
     }
 
     AmbiorixVariant result;
@@ -220,26 +220,25 @@ bool agent_sensing::AddExchange()
     char data_type_str[16];
     snprintf(data_type_str, sizeof(data_type_str), "%08X", entry.data_type);
 
-    // Must match wifi-sensing ODL: AddExchange(uint8 Rate, uint16 Bandwidth, uint16 NTx, uint16 NRx,
-  // string ExchangeType, string DataType, string Transmitter, string Receiver, uint32 ExchangeID)
-    args.add_child("Rate", static_cast<uint8_t>(entry.rate_tu10));
-    args.add_child("Bandwidth", entry.bandwidth_mhz);
-    args.add_child("NTx", entry.ntx);
-    args.add_child("NRx", entry.nrx);
-    args.add_child("ExchangeType", entry.exchange_type_str);
-    args.add_child("DataType", std::string(data_type_str));
-    args.add_child("Transmitter", tx_mac);
+    // Must match wifi-sensing ODL AddExchange / SensingExchangeRequest parameter names.
+    args.add_child("SensingPeriod", static_cast<uint8_t>(entry.rate_tu10));
+    args.add_child("SensingBandwidth", entry.bandwidth_mhz);
+    args.add_child("SensingNTx", entry.ntx);
+    args.add_child("SensingNRx", entry.nrx);
+    args.add_child("SensingExchangeType", entry.exchange_type_str);
+    args.add_child("SensingDataType", std::string(data_type_str));
+    args.add_child("TransmitterMACAddress", tx_mac);
     if (entry.rx_mac_valid && !rx_mac.empty()) {
-        args.add_child("Receiver", rx_mac);
+        args.add_child("ReceiverMACAddress", rx_mac);
     }
-    args.add_child("ExchangeID", entry.exchange_id);
+    args.add_child("SensingExchangeID", entry.exchange_id);
     if (!m_ambiorix_sensing_cl.call(session_path, "AddExchange", args, result)) {
-        LOG(ERROR) << "AddExchange: call failed for exchange_id=" << entry.exchange_id
+        LOG(ERROR) << "SensingExchangeRequest: call failed for exchange_id=" << entry.exchange_id
                    << " path=" << session_path;
         return false;
     }
 
-    // AddExchange retval: ExchangeID (uint32), ErrorCode (string); same list-wrap as setup_datapath.
+    // SensingExchangeRequest retval: SensingExchangeID / ResultCode (or legacy ErrorCode).
     const AmbiorixVariant *ret_htable = &result;
     AmbiorixVariantSmartPtr list_head;
     if (result.get_type() == AMXC_VAR_ID_LIST) {
@@ -251,13 +250,15 @@ bool agent_sensing::AddExchange()
 
     uint32_t result_exchange_id = entry.exchange_id;
     uint32_t tmp_exchange_id    = 0;
-    if (ret_htable->read_child(tmp_exchange_id, "ExchangeID") ||
+    if (ret_htable->read_child(tmp_exchange_id, "SensingExchangeID") ||
+        ret_htable->read_child(tmp_exchange_id, "ExchangeID") ||
         ret_htable->read_child(tmp_exchange_id, "exchange_id")) {
         result_exchange_id = tmp_exchange_id;
     }
 
     std::string result_error_code;
-    if (!ret_htable->read_child(result_error_code, "ErrorCode")) {
+    if (!ret_htable->read_child(result_error_code, "ResultCode") &&
+        !ret_htable->read_child(result_error_code, "ErrorCode")) {
         ret_htable->read_child(result_error_code, "error_code");
     }
 
@@ -266,17 +267,17 @@ bool agent_sensing::AddExchange()
         if (list_entry.exchange_id == result_exchange_id) {
             list_entry.error_code = std::move(result_error_code);
             updated_db            = true;
-            LOG(DEBUG) << "AddExchange: updated AgentDB exchange_id=" << result_exchange_id
+            LOG(DEBUG) << "SensingExchangeRequest: updated AgentDB exchange_id=" << result_exchange_id
                        << " error_code=" << list_entry.error_code;
             break;
         }
     }
     if (!updated_db) {
-        LOG(WARNING) << "AddExchange: no AgentDB sensing_exchange_entries match exchange_id="
+        LOG(WARNING) << "SensingExchangeRequest: no AgentDB sensing_exchange_entries match exchange_id="
                      << result_exchange_id;
     }
 
-    LOG(DEBUG) << "AddExchange: call success for exchange_id=" << entry.exchange_id
+    LOG(DEBUG) << "SensingExchangeRequest: call success for exchange_id=" << entry.exchange_id
                << " path=" << m_sensing_path;
     return true;
 

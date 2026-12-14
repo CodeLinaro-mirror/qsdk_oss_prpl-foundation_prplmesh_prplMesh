@@ -1,0 +1,55 @@
+---
+_include: {
+    tlvf/wfa_map/eTlvTypeMap.h,
+    tlvf/wfa_map/eSensingTlvSubtype.h,
+}
+_namespace: wfa_map
+
+tlvLayer3TransportCapabilities:
+  _type: class
+  _is_tlv_class: True
+  type:
+    _type: eTlvTypeMap
+    _value_const: TLV_SENSING_WITH_SUB_TLV_VALUES
+  length: uint16_t
+  subtype:
+    _type: eSensingTlvSubtype
+    _value_const: LAYER3_TRANSPORT_CAPABILITIES
+    _comment: Layer3 Transport Capabilities TLV subtype 0x0001
+  transport_capabilities: sLayer3TransportCapabilities
+  reserved:
+    _type: uint8_t
+    _length: [128]
+    _value_const: 0
+    _comment: Reserved
+
+sLayer3TransportCapabilities:
+  _type: struct
+  _bit_field: uint8_t
+  udp_over_ipv6:
+    _bit_range: [7, 7]
+    _comment: |
+      0: not supported
+      1: supported
+      Multi-AP Agent supports UDP over IPv6
+  tcp_over_ipv6:
+    _bit_range: [6, 6]
+    _comment: |
+      0: not supported
+      1: supported
+      Multi-AP Agent supports TCP over IPv6
+  udp_over_ipv4:
+    _bit_range: [5, 5]
+    _comment: |
+      0: not supported
+      1: supported
+      Multi-AP Agent supports UDP over IPv4
+  tcp_over_ipv4:
+    _bit_range: [4, 4]
+    _comment: |
+      0: not supported
+      1: supported
+      Multi-AP Agent supports TCP over IPv4
+  reserved:
+    _bit_range: [3, 0]
+    _comment: Reserved

@@ -269,26 +269,27 @@ public:
         std::vector<sEthernetPort> wan_candidates;
     } ethernet;
 
-      struct sDataPathEntry {
+      struct sLayer3PathEntry {
       std::string dest_ip;
       uint16_t dest_port{0};
       uint8_t add_path{1};   // 0 = Remove, 1 = Add
       std::string source_addr;
       uint16_t source_port{0};
     };
-    std::list<sDataPathEntry> data_path_entries;
+    std::list<sLayer3PathEntry> layer3_path_entries;
 
     struct sSensingExchangeEntry {
         uint32_t exchange_id{0};
         uint8_t  add_exchange{1};   // 0 = Remove, 1 = Add
+        uint8_t  measurements_requested{0}; // 1 = send via Layer3Path
         uint8_t  exchange_type{0};
 	std::string exchange_type_str;
-        uint16_t rate_tu10{0};
-        uint16_t bandwidth_mhz{0};
-        uint16_t ntx{0};
-        uint16_t nrx{0};
-        uint32_t data_type{0};
-        uint8_t  csi_threshold{0};
+        uint16_t rate_tu10{0};      // SensingPeriod
+        uint16_t bandwidth_mhz{0};  // SensingBandwidth
+        uint16_t ntx{0};            // SensingNTx
+        uint16_t nrx{0};            // SensingNRx
+        uint32_t data_type{0};      // SensingDataType
+        uint8_t  ltf_rep{0};        // SensingLTFRep
         uint8_t  tx_mac_valid{0};
         uint8_t  rx_mac_valid{0};
         sMacAddr tx_mac{};

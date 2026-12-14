@@ -53,7 +53,7 @@
 #include <tlvf/wfa_map/tlvProfile2MultiApProfile.h>
 #include <tlvf/wfa_map/tlvWifi7AgentCapabilities.h>
 #include <tlvf/wfa_map/tlvSensingCapabilities.h>
-#include <tlvf/wfa_map/tlvTransportCapabilities.h>
+#include <tlvf/wfa_map/tlvLayer3TransportCapabilities.h>
 
 #include <cctype>
 #include <cstdlib>
@@ -523,6 +523,52 @@ bool CapabilityReportingTask::add_wifi7_agent_capabilities_tlv(ieee1905_1::CmduM
     return true;
 }
 
+struct sParsedExchangeFlags {
+    bool qos_null          = false;
+    bool trigger_based     = false;
+    bool non_trigger_based = false;
+};
+
+/** Comma-separated exchange-type tokens: qosnull, tb, nontb. */
+static sParsedExchangeFlags parse_exchange_flags(const std::string &types)
+{
+    sParsedExchangeFlags flags;
+    size_t i = 0;
+    const size_t n = types.size();
+    while (i < n) {
+        while (i < n && (types[i] == ',' || types[i] == ' ' || types[i] == '\t')) {
+            ++i;
+        }
+        if (i >= n) {
+            break;
+        }
+        size_t start = i;
+        while (i < n && types[i] != ',') {
+            ++i;
+        }
+        size_t end = i;
+        while (end > start && (types[end - 1] == ' ' || types[end - 1] == '\t')) {
+            --end;
+        }
+        if (start >= end) {
+            continue;
+        }
+        std::string token = types.substr(start, end - start);
+        for (char &c : token) {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        if (token == "qosnull") {
+            flags.qos_null = true;
+        } else if (token == "tb" || token == "triggerbased" || token == "trigger-based") {
+            flags.trigger_based = true;
+        } else if (token == "nontb" || token == "non-tb" || token == "nontriggerbased" ||
+                   token == "non-trigger-based") {
+            flags.non_trigger_based = true;
+        }
+    }
+    return flags;
+}
+
 /**
  * Input is already a hex string (e.g. "01", "1a2b"). Return at most 4 octets
  * (8 hex characters), no separators. Skips leading "0x"/"0X"; only hex digits
@@ -561,12 +607,33 @@ bool CapabilityReportingTask::add_sensing_capabilities_tlv(ieee1905_1::CmduMessa
             continue;
 	}    
 
-        auto radio_entry = sensing_capabilities_tlv->create_sensing_caps();	
+        auto radio_entry = sensing_capabilities_tlv->create_sensing_caps();
+        if (!radio_entry) {
+            LOG(ERROR) << "create_sensing_caps failed";
+            return false;
+        }
         //RUID
         radio_entry->ruid() = radio->front.iface_mac;
-      
-        //Radio 802.11bf support
-        radio_entry->radio_80211_bf().p11bf_supported = 0;
+
+        // BSS sensing exchange: bit7 QosNull, bit6 TB initiator, bit5 Non-TB responder
+        const auto bss_flags = parse_exchange_flags(radio->supported_ap_exchange_types);
+        radio_entry->bss_sensing_exchange().bss_qos_null          = bss_flags.qos_null ? 1 : 0;
+        radio_entry->bss_sensing_exchange().bss_trigger_based     = bss_flags.trigger_based ? 1 : 0;
+        radio_entry->bss_sensing_exchange().bss_non_trigger_based = bss_flags.non_trigger_based ? 1 : 0;
+
+        // IEEE 802.11bf BSS Sensing Capabilities (9 octets)
+        uint8_t bss_caps[9] = {0};
+        radio_entry->set_bss_80211bf_sensing_cap(bss_caps, sizeof(bss_caps));
+
+        // STA sensing exchange: bit7 QosNull, bit6 TB responder, bit5 Non-TB initiator
+        const auto sta_flags = parse_exchange_flags(radio->supported_ep_exchange_types);
+        radio_entry->sta_sensing_exchange().sta_qos_null          = sta_flags.qos_null ? 1 : 0;
+        radio_entry->sta_sensing_exchange().sta_trigger_based     = sta_flags.trigger_based ? 1 : 0;
+        radio_entry->sta_sensing_exchange().sta_non_trigger_based = sta_flags.non_trigger_based ? 1 : 0;
+
+        // IEEE 802.11bf STA Sensing Capabilities (9 octets)
+        uint8_t sta_caps[9] = {0};
+        radio_entry->set_sta_80211bf_sensing_cap(sta_caps, sizeof(sta_caps));
 
         // SupportedSensingDataTypes: comma-separated hex tokens; TLV stores 4 octets per entry (big-endian)
         const std::string &sensing_data_types_str = radio->supported_data_types;
@@ -615,28 +682,10 @@ bool CapabilityReportingTask::add_sensing_capabilities_tlv(ieee1905_1::CmduMessa
             ++num_entries;
         }
         radio_entry->num_of_data_types() = num_entries;
-       //BSS EXCHANGE TYPE
-       std::string bss_exchange_types_str;
-       bss_exchange_types_str = radio->supported_ap_exchange_types;
-       if(bss_exchange_types_str == "qosnull")
-       {
-           radio_entry->bss_exchange_types().bss_qos_null = 1; 
-       }	       
-       //BSS 80211bf sensing caps
-       uint8_t bss_caps[9] = {0};
-       radio_entry->set_bss_80211bf_sensing_cap(bss_caps,sizeof(bss_caps));
-
-       //STA EXCHANGE TYPE
-       std::string sta_exchange_types_str;
-       sta_exchange_types_str = radio->supported_ep_exchange_types;
-       if(sta_exchange_types_str == "qosnull")
-       {	       
-          radio_entry->sta_exchange_types().sta_qos_null = 1; 
-       }	       
-       //STA 80211bf sensing caps
-       uint8_t sta_caps[9] = {0};
-       radio_entry->set_sta_80211bf_sensing_cap(sta_caps,sizeof(sta_caps));
-       sensing_capabilities_tlv->add_sensing_caps(radio_entry);
+        if (!sensing_capabilities_tlv->add_sensing_caps(radio_entry)) {
+            LOG(ERROR) << "add_sensing_caps failed";
+            return false;
+        }
 
     }	    
 
@@ -1332,16 +1381,18 @@ bool CapabilityReportingTask::add_device_inventory_tlv()
 
 bool CapabilityReportingTask::add_transport_capabilities_tlv(ieee1905_1::CmduMessageTx &cmdu_tx)
 {
-    auto transport_capabilities_tlv = cmdu_tx.addClass<wfa_map::tlvTransportCapabilities>();
+    auto transport_capabilities_tlv = cmdu_tx.addClass<wfa_map::tlvLayer3TransportCapabilities>();
     if (!transport_capabilities_tlv) {
-        LOG(ERROR) << "Error creating TLV_TRANSPORT_CAPABILITIES";
+        LOG(ERROR) << "Error creating Layer3 Transport Capabilities TLV";
         return false;
     }
 
-    transport_capabilities_tlv->transport_capabilities().udp_over_ipv6_support = true;
-    transport_capabilities_tlv->transport_capabilities().tcp_over_ipv6_support = false;
+    transport_capabilities_tlv->transport_capabilities().udp_over_ipv6 = true;
+    transport_capabilities_tlv->transport_capabilities().tcp_over_ipv6 = false;
+    transport_capabilities_tlv->transport_capabilities().udp_over_ipv4 = false;
+    transport_capabilities_tlv->transport_capabilities().tcp_over_ipv4 = false;
 
-    LOG(DEBUG) << "Added Transport Capabilities TLV: UDP_IPv6=1, TCP_IPv6=0";
+    LOG(DEBUG) << "Added Layer3 Transport Capabilities TLV: UDP_IPv6=1, TCP_IPv6=0, UDP_IPv4=0, TCP_IPv4=0";
     return true;
 }
 

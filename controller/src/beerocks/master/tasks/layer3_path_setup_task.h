@@ -5,8 +5,8 @@
  * This code is subject to the terms of the BSD+Patent license.
  * See LICENSE file for more details.
  */
-#ifndef _DATAPATH_SETUP_TASK_H_
-#define _DATAPATH_SETUP_TASK_H_
+#ifndef _LAYER3_PATH_SETUP_TASK_H_
+#define _LAYER3_PATH_SETUP_TASK_H_
 
 #include "../db/db.h"
 #include "task.h"
@@ -17,16 +17,16 @@
 
 namespace son {
 
-class datapath_setup_task : public task {
+class layer3_path_setup_task : public task {
 public:
-    datapath_setup_task(db &database, ieee1905_1::CmduMessageTx &cmdu_tx, task_pool &tasks,
+    layer3_path_setup_task(db &database, ieee1905_1::CmduMessageTx &cmdu_tx, task_pool &tasks,
                         const std::string &dest_ip, uint16_t dest_port, bool add_path,
                         const sMacAddr &agent_mac,bool use_udp,
-                        const std::string &task_name = std::string("datapath_setup_task"));
-    virtual ~datapath_setup_task() {}
+                        const std::string &task_name = std::string("layer3_path_setup_task"));
+    virtual ~layer3_path_setup_task() {}
 
-    /** Parse DATA_PATH_SETUP_RESPONSE_MESSAGE; reply with ACK. Called from Controller. */
-    static bool handle_data_path_setup_response(db &database,
+    /** Parse LAYER3_PATH_SETUP_RESPONSE_MESSAGE; reply with ACK. Called from Controller. */
+    static bool handle_layer3_path_setup_response(db &database,
                                                 ieee1905_1::CmduMessageTx &cmdu_tx,
                                                 const sMacAddr &src_mac,
                                                 ieee1905_1::CmduMessageRx &cmdu_rx);
@@ -47,4 +47,4 @@ private:
 
 } // namespace son
 
-#endif // _DATAPATH_SETUP_TASK_H_
+#endif // _LAYER3_PATH_SETUP_TASK_H_

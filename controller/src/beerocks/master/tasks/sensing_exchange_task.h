@@ -26,12 +26,13 @@ public:
                           uint32_t exchange_id,
                           bool add_exchange,
                           uint8_t exchange_type,
-                          uint16_t rate_tu10,
-                          uint16_t bandwidth_mhz,
-                          uint16_t ntx,
-                          uint16_t nrx,
+                          uint16_t sensing_period,
+                          uint16_t sensing_bandwidth,
+                          uint16_t sensing_ntx,
+                          uint16_t sensing_nrx,
                           uint32_t data_type_mask,
-                          uint8_t csi_threshold,
+                          uint8_t sensing_ltf_rep,
+                          bool measurements_requested,
                           bool tx_mac_valid,
                           bool rx_mac_valid,
                           const sMacAddr &tx_mac,
@@ -57,12 +58,13 @@ private:
     const uint32_t m_exchange_id;
     const bool m_add_exchange;
     const uint8_t m_exchange_type;
-    const uint16_t m_rate_tu10;
-    const uint16_t m_bandwidth_mhz;
-    const uint16_t m_ntx;
-    const uint16_t m_nrx;
+    const uint16_t m_sensing_period;
+    const uint16_t m_sensing_bandwidth;
+    const uint16_t m_sensing_ntx;
+    const uint16_t m_sensing_nrx;
     const uint32_t m_data_type_mask;
-    const uint8_t m_csi_threshold;
+    const uint8_t m_sensing_ltf_rep;
+    const bool m_measurements_requested;
     const bool m_tx_mac_valid;
     const bool m_rx_mac_valid;
     const sMacAddr m_tx_mac;

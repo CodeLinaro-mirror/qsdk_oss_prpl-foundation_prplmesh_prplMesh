@@ -6,8 +6,8 @@
  * See LICENSE file for more details.
  */
 
-#ifndef _DATA_PATH_SETUP_TASK_H_
-#define _DATA_PATH_SETUP_TASK_H_
+#ifndef _LAYER3_PATH_SETUP_TASK_H_
+#define _LAYER3_PATH_SETUP_TASK_H_
 
 #include "task.h"
 #include <tlvf/CmduMessageTx.h>
@@ -16,9 +16,9 @@ namespace beerocks {
 
 class slave_thread;
 
-class DataPathSetupTask : public Task {
+class Layer3PathSetupTask : public Task {
 public:
-    DataPathSetupTask(slave_thread &btl_ctx, ieee1905_1::CmduMessageTx &cmdu_tx);
+    Layer3PathSetupTask(slave_thread &btl_ctx, ieee1905_1::CmduMessageTx &cmdu_tx);
 
     bool handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx, uint32_t iface_index,
                      const sMacAddr &dst_mac, const sMacAddr &src_mac, int fd,
@@ -31,4 +31,4 @@ private:
 
 } // namespace beerocks
 
-#endif // _DATA_PATH_SETUP_TASK_H_
+#endif // _LAYER3_PATH_SETUP_TASK_H_

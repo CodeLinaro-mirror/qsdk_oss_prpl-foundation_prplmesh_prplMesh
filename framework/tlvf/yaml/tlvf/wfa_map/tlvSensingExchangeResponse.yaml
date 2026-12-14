@@ -1,17 +1,37 @@
-#
 ---
 _include: {
-
     tlvf/wfa_map/eTlvTypeMap.h,
+    tlvf/wfa_map/eSensingTlvSubtype.h,
 }
 _namespace: wfa_map
 
 tlvSensingExchangeResponse:
   _type: class
-  _is_tlv_class : True
+  _is_tlv_class: True
   type:
     _type: eTlvTypeMap
-    _value_const: TLV_SENSING_EXCHANGE_RESPONSE
+    _value_const: TLV_SENSING_WITH_SUB_TLV_VALUES
   length: uint16_t
-  exchange_id: uint32_t
-  error_code: uint16_t
+  subtype:
+    _type: eSensingTlvSubtype
+    _value_const: SENSING_EXCHANGE_RESPONSE
+    _comment: Sensing Exchange Response TLV subtype 0x0004
+  SensingExchangeID:
+    _type: uint32_t
+    _comment: Unique ID of Sensing Exchange
+  ResultCode:
+    _type: uint8_t
+    _comment: |
+      Result code of the Sensing Exchange identified by Exchange ID.
+      0: Exchange Created
+      1: Exchange Terminated
+      2: Layer3Path does not exist
+      3: Device not available
+      4: Request Declined
+      5: Timeout
+      6-255: Reserved
+  reserved:
+    _type: uint8_t
+    _length: [128]
+    _value_const: 0
+    _comment: Reserved

@@ -559,57 +559,81 @@ uint32_t sensing_data_type_from_dm_string(const char *dt)
 }
 
 
-amxd_status_t add_exchange(amxd_object_t *object,
-                           amxd_function_t *func,
-                           amxc_var_t *args,
-                           amxc_var_t *ret)
+amxd_status_t sensing_exchange_request(amxd_object_t *object,
+                                       amxd_function_t *func,
+                                       amxc_var_t *args,
+                                       amxc_var_t *ret)
 {
     auto controller_ctx = g_database->get_controller_ctx();
     if (!controller_ctx) {
         LOG(ERROR) << "Failed to get controller context.";
+        amxc_var_set(cstring_t, ret, "Error_DeviceNotAvailable");
         return amxd_status_unknown_error;
     }
 
-    auto exchange_id = GET_UINT32(args, "ExchangeID");
-    bool exchange_add = 1;
-    /*const char *ex = GET_CHAR(args, "ExchangeType");
-    uint8_t exchange_type = static_cast<uint8_t>(std::strtoul(ex && *ex ? ex : "0", nullptr, 0));*/
+    const char *add_remove = GET_CHAR(args, "AddRemove");
+    auto exchange_id       = GET_UINT32(args, "SensingExchangeID");
+    auto sensing_period    = GET_UINT32(args, "SensingPeriod");
+    auto sensing_bandwidth = GET_UINT32(args, "SensingBandwidth");
+    auto sensing_ntx       = GET_UINT32(args, "SensingNTx");
+    auto sensing_nrx       = GET_UINT32(args, "SensingNRx");
+    auto sensing_ltf_rep   = GET_UINT32(args, "SensingLTFRep");
+    const char *ex         = GET_CHAR(args, "SensingExchangeType");
+    const char *dt         = GET_CHAR(args, "SensingDataType");
+    const char *transmitter = GET_CHAR(args, "TransmitterMACAddress");
+    const char *receiver    = GET_CHAR(args, "ReceiverMACAddress");
+    bool measurements_requested = GET_BOOL(args, "MeasurementsRequested");
 
-    auto rates = GET_UINT32(args, "Rates");
-    auto bandwidth = GET_UINT32(args, "Bandwidth");
-    auto ntx = GET_UINT32(args, "NTx");
-    auto nrx = GET_UINT32(args, "NRx");
+    bool exchange_add = true;
+    if (add_remove && str_ascii_iequals(add_remove, "RemoveExchange")) {
+        exchange_add = false;
+    } else if (!add_remove || !str_ascii_iequals(add_remove, "AddExchange")) {
+        LOG(ERROR) << "SensingExchangeRequest: invalid AddRemove";
+        amxc_var_set(cstring_t, ret, "Error_RequestDeclined");
+        return amxd_status_invalid_arg;
+    }
 
-    const char *ex = GET_CHAR(args, "ExchangeType");
-    const char *dt = GET_CHAR(args, "DataType");
-
-    uint8_t exchange_type = sensing_exchange_type_from_dm_string(ex && *ex ? ex : "");
-    uint32_t data_type    = sensing_data_type_from_dm_string(dt && *dt ? dt : "");
-
-
-    auto threshold = GET_UINT32(args, "Threshold");
-
-    /*bool tx_mac_valid = 1;
-    bool rx_mac_valid = 1;
-
-    auto transmitter = GET_CHAR(args, "Transmitter");
-    sMacAddr transmitter_mac = tlvf::mac_from_string(transmitter);
-
-    auto receiver = GET_CHAR(args, "Receiver");
-    sMacAddr receiver_mac = tlvf::mac_from_string(receiver);*/
-    const char *transmitter = GET_CHAR(args, "Transmitter");
-    const char *receiver    = GET_CHAR(args, "Receiver");
-
-    bool tx_mac_valid = (transmitter != nullptr && transmitter[0] != '\0');
-    bool rx_mac_valid = (receiver != nullptr && receiver[0] != '\0');
-
+    uint8_t exchange_type = 0;
+    uint32_t data_type    = 0;
     sMacAddr transmitter_mac{};
     sMacAddr receiver_mac{};
-    if (tx_mac_valid) {
-       transmitter_mac = tlvf::mac_from_string(transmitter);
-    }
-    if (rx_mac_valid) {
-       receiver_mac = tlvf::mac_from_string(receiver);
+    bool tx_mac_valid = false;
+    bool rx_mac_valid = false;
+
+    if (exchange_add) {
+        exchange_type = sensing_exchange_type_from_dm_string(ex && *ex ? ex : "");
+        data_type     = sensing_data_type_from_dm_string(dt && *dt ? dt : "");
+        tx_mac_valid  = (transmitter != nullptr && transmitter[0] != '\0');
+        rx_mac_valid  = (receiver != nullptr && receiver[0] != '\0');
+        if (tx_mac_valid) {
+            transmitter_mac = tlvf::mac_from_string(transmitter);
+        }
+        if (rx_mac_valid) {
+            receiver_mac = tlvf::mac_from_string(receiver);
+        }
+        if (!exchange_type || !data_type || exchange_id == 0 || !tx_mac_valid || !rx_mac_valid) {
+            LOG(ERROR) << "SensingExchangeRequest: invalid mandatory parameters"
+                       << " AddRemove=" << (add_remove ? add_remove : "")
+                       << " SensingExchangeID=" << exchange_id
+                       << " SensingExchangeType='" << (ex ? ex : "") << "'->"
+                       << unsigned(exchange_type)
+                       << " SensingDataType='" << (dt ? dt : "") << "'->0x" << std::hex
+                       << data_type << std::dec << " tx_valid=" << tx_mac_valid
+                       << " rx_valid=" << rx_mac_valid
+                       << " Transmitter='" << (transmitter ? transmitter : "") << "'"
+                       << " Receiver='" << (receiver ? receiver : "") << "'";
+            amxc_var_set(cstring_t, ret, "Error_RequestDeclined");
+            return amxd_status_invalid_arg;
+        }
+        if (sensing_ntx > 255 || sensing_nrx > 255 || sensing_ltf_rep > 255) {
+            LOG(ERROR) << "SensingExchangeRequest: NTx/NRx/LTFRep out of range";
+            amxc_var_set(cstring_t, ret, "Error_RequestDeclined");
+            return amxd_status_invalid_arg;
+        }
+    } else if (exchange_id == 0) {
+        LOG(ERROR) << "SensingExchangeRequest: invalid SensingExchangeID for RemoveExchange";
+        amxc_var_set(cstring_t, ret, "Error_RequestDeclined");
+        return amxd_status_invalid_arg;
     }
 
     amxc_var_t value;
@@ -617,90 +641,39 @@ amxd_status_t add_exchange(amxd_object_t *object,
     amxd_object_get_param(object, "ID", &value);
     std::string agent_mac_str = amxc_var_constcast(cstring_t, &value);
     amxc_var_clean(&value);
-
     sMacAddr agent_mac = tlvf::mac_from_string(agent_mac_str);
-
-    if (!exchange_type || !data_type || exchange_id == 0) {
-        LOG(ERROR) << "AddExchange: Invalid mandatory parameters";
-        return amxd_status_invalid_arg;
-    }
 
     if (!controller_ctx->send_sensing_exchange_request(
             exchange_id,
             exchange_add,
             exchange_type,
-            rates,
-            bandwidth,
-            ntx,
-            nrx,
+            static_cast<uint16_t>(sensing_period),
+            static_cast<uint16_t>(sensing_bandwidth),
+            static_cast<uint16_t>(sensing_ntx),
+            static_cast<uint16_t>(sensing_nrx),
             data_type,
-            threshold,
+            static_cast<uint8_t>(sensing_ltf_rep),
+            measurements_requested,
             tx_mac_valid,
             rx_mac_valid,
             transmitter_mac,
             receiver_mac,
             agent_mac)) {
-
-        LOG(ERROR) << "Failed to send AddExchange request";
+        LOG(ERROR) << "Failed to send SensingExchangeRequest";
+        amxc_var_set(cstring_t, ret, "Error_DeviceNotAvailable");
         return amxd_status_unknown_error;
     }
 
-    LOG(INFO) << "Success on AddExchange request from nbapi";
+    /* Request dispatched; ResultCode from agent Response TLV arrives asynchronously.
+     * Return ExchangeCreated for AddExchange / Error_ExchangeTerminated for RemoveExchange
+     * as the dispatched-request acknowledgment until a sync wait is added. */
+    amxc_var_set(cstring_t, ret,
+                 exchange_add ? "ExchangeCreated" : "Error_ExchangeTerminated");
+    LOG(INFO) << "Success on SensingExchangeRequest from nbapi"
+              << " AddRemove=" << (add_remove ? add_remove : "")
+              << " SensingExchangeID=" << exchange_id;
     return amxd_status_ok;
 }
-
-amxd_status_t remove_exchange(amxd_object_t *object,
-                              amxd_function_t *func,
-                              amxc_var_t *args,
-                              amxc_var_t *ret)
-{
-    auto controller_ctx = g_database->get_controller_ctx();
-    if (!controller_ctx) {
-        LOG(ERROR) << "Failed to get controller context.";
-        return amxd_status_unknown_error;
-    }
-
-    auto exchange_id      = GET_UINT32(args, "ExchangeID");
-    const bool exchange_add = 0;
-
-    amxc_var_t value;
-    amxc_var_init(&value);
-    amxd_object_get_param(object, "ID", &value);
-    std::string agent_mac_str = amxc_var_constcast(cstring_t, &value);
-    amxc_var_clean(&value);
-
-    sMacAddr agent_mac = tlvf::mac_from_string(agent_mac_str);
-
-    if (exchange_id == 0) {
-        LOG(ERROR) << "RemoveExchange: Invalid ExchangeID";
-        return amxd_status_invalid_arg;
-    }
-
-    /* RemoveExchange only needs ExchangeID; remaining TLV fields are unused. */
-    if (!controller_ctx->send_sensing_exchange_request(
-            exchange_id,
-            exchange_add,
-            0, /* exchange_type */
-            0, /* rates */
-            0, /* bandwidth */
-            0, /* ntx */
-            0, /* nrx */
-            0, /* data_type */
-            0, /* threshold */
-            false,
-            false,
-            beerocks::net::network_utils::ZERO_MAC,
-            beerocks::net::network_utils::ZERO_MAC,
-            agent_mac)) {
-
-        LOG(ERROR) << "Failed to send RemoveExchange request";
-        return amxd_status_unknown_error;
-    }
-
-    LOG(INFO) << "Success on RemoveExchange request from nbapi, ExchangeID=" << exchange_id;
-    return amxd_status_ok;
-}
-
 /**
  * @brief Initiate channel scan from NBAPI for given radio and channels.
  *
@@ -1821,7 +1794,7 @@ amxd_status_t update_unassociatedStations_stats(amxd_object_t *object, amxd_func
     }
     return result;
 }
-amxd_status_t setup_data_path(amxd_object_t *object,
+amxd_status_t setup_layer3_path(amxd_object_t *object,
                               amxd_function_t *func,
                               amxc_var_t *args,
                               amxc_var_t *ret)
@@ -1847,7 +1820,7 @@ amxd_status_t setup_data_path(amxd_object_t *object,
 
     std::string protocol = transport_protocol ? transport_protocol : "IPv6overUDP";
     if ((protocol != "IPv6overUDP") && (protocol != "IPv6overTCP")) {
-        LOG(ERROR) << "setup DataPath: Invalid TransportProtocol '" << protocol
+        LOG(ERROR) << "setup Layer3Path: Invalid TransportProtocol '" << protocol
                    << "', expected IPv6overUDP or IPv6overTCP";
         return amxd_status_invalid_arg;
     }
@@ -1855,22 +1828,22 @@ amxd_status_t setup_data_path(amxd_object_t *object,
 
     bool add_path = 1;
     if (!dest_ip || dest_port == 0) {
-        LOG(ERROR) << "setup DataPath: Invalid parameters";
+        LOG(ERROR) << "setup Layer3Path: Invalid parameters";
         return amxd_status_invalid_arg;
     }
 
-    LOG(INFO) << "ash:setupDataPath called: agent_mac=" << agent_mac_str << " IP=" << dest_ip
+    LOG(INFO) << "ash:SetupLayer3Path called: agent_mac=" << agent_mac_str << " IP=" << dest_ip
               << " Port=" << dest_port << " protocol=" << protocol;
-    if (!controller_ctx->send_datapath_setup_request(dest_ip, dest_port, add_path, agent_mac,
+    if (!controller_ctx->send_layer3_path_setup_request(dest_ip, dest_port, add_path, agent_mac,
                                                      use_udp)) {
-        LOG(ERROR) << "Failed to send datapath setup request";
+        LOG(ERROR) << "Failed to send Layer3PathSetup Request";
         return amxd_status_unknown_error;
     }
 
-    LOG(INFO) << "sucess on datapath setup request from nbapi";
+    LOG(INFO) << "sucess on Layer3PathSetup Request from nbapi";
     return amxd_status_ok;
 }
-amxd_status_t remove_data_path(amxd_object_t *object,
+amxd_status_t remove_layer3_path(amxd_object_t *object,
                                       amxd_function_t *func,
                                       amxc_var_t *args,
                                       amxc_var_t *ret)
@@ -1883,7 +1856,7 @@ amxd_status_t remove_data_path(amxd_object_t *object,
         return amxd_status_unknown_error;
     }
 
-    /* RemoveDataPath lives on Device.{i}.Layer3Path.{j} — climb to Device for AL-MAC (ID) */
+    /* RemoveLayer3Path lives on Device.{i}.Layer3Path.{j} — climb to Device for AL-MAC (ID) */
     amxd_object_t *layer3_template = amxd_object_get_parent(object);
     amxd_object_t *device =
         layer3_template ? amxd_object_get_parent(layer3_template) : nullptr;
@@ -1897,7 +1870,7 @@ amxd_status_t remove_data_path(amxd_object_t *object,
     amxd_object_get_param(device, "ID", &value);
     const char *id_str = amxc_var_constcast(cstring_t, &value);
     if (!id_str) {
-        LOG(ERROR) << "Failed fetching Device.ID for RemoveDataPath";
+        LOG(ERROR) << "Failed fetching Device.ID for RemoveLayer3Path";
         amxc_var_clean(&value);
         return amxd_status_object_not_found;
     }
@@ -1912,18 +1885,18 @@ amxd_status_t remove_data_path(amxd_object_t *object,
     bool add_path = 0;
 
     if (!dest_ip || dest_port == 0) {
-        LOG(ERROR) << "remove DataPath: Invalid parameters";
+        LOG(ERROR) << "remove Layer3Path: Invalid parameters";
         return amxd_status_invalid_arg;
     }
 
-    LOG(INFO) << "ash:RemoveDataPath called: agent_mac=" << agent_mac_str << " IP=" << dest_ip
+    LOG(INFO) << "ash:RemoveLayer3Path called: agent_mac=" << agent_mac_str << " IP=" << dest_ip
               << " Port=" << dest_port << "add_path" << add_path;
-    if (!controller_ctx->send_datapath_setup_request(dest_ip, dest_port, add_path, agent_mac,
+    if (!controller_ctx->send_layer3_path_setup_request(dest_ip, dest_port, add_path, agent_mac,
                                                      true)) {
-        LOG(ERROR) << "Failed to remove datapath setup request";
+        LOG(ERROR) << "Failed to remove Layer3PathSetup Request";
         return amxd_status_unknown_error;
     }
-    LOG(INFO) << "sucess on datapath remove request from nbapi";
+    LOG(INFO) << "sucess on Layer3Path remove request from nbapi";
     return amxd_status_ok;
 }
 
@@ -2259,11 +2232,10 @@ std::vector<beerocks::nbapi::sFunctions> get_func_list(void)
         {"access_point_commit", DATAELEMENTS_ROOT_DM ".Network.AccessPointCommit",
          access_point_commit},
         {"client_steering", DATAELEMENTS_ROOT_DM ".Network.ClientSteering", client_steering},
-        { "setup_data_path", DATAELEMENTS_ROOT_DM ".Network.Device.SetupDataPath", setup_data_path },
-        { "remove_data_path", DATAELEMENTS_ROOT_DM ".Network.Device.Layer3Path.RemoveDataPath",
-          remove_data_path },
-        {"add_exchange", DATAELEMENTS_ROOT_DM ".Network.Device.AddExchange", add_exchange},
-        {"remove_exchange", DATAELEMENTS_ROOT_DM ".Network.Device.RemoveExchange", remove_exchange},
+        { "setup_layer3_path", DATAELEMENTS_ROOT_DM ".Network.Device.SetupLayer3Path", setup_layer3_path },
+        { "remove_layer3_path", DATAELEMENTS_ROOT_DM ".Network.Device.Layer3Path.RemoveLayer3Path",
+          remove_layer3_path },
+        {"sensing_exchange_request", DATAELEMENTS_ROOT_DM ".Network.Device.SensingExchangeRequest", sensing_exchange_request},
        	{"trigger_scan", DATAELEMENTS_ROOT_DM ".Network.Device.Radio.ScanTrigger", trigger_scan},
         {"BTMRequest", DATAELEMENTS_ROOT_DM ".Network.Device.Radio.BSS.STA.MultiAPSTA.BTMRequest",
          btm_request},

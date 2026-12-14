@@ -1,0 +1,14 @@
+#
+---
+_namespace: wfa_map
+
+eSensingTlvSubtype:
+  _type: enum_class
+  _enum_storage: uint16_t
+  _comment: Subtype in the first 2 octets of a TLV_SENSING_WITH_SUB_TLV_VALUES (0xEE) value.
+  LAYER3_TRANSPORT_CAPABILITIES: 0x0001
+  SENSING_CAPABILITIES: 0x0002
+  SENSING_EXCHANGE_REQUEST: 0x0003
+  SENSING_EXCHANGE_RESPONSE: 0x0004
+  LAYER3_PATH_SETUP_REQUEST: 0x0005
+  LAYER3_PATH_SETUP_RESPONSE: 0x0006

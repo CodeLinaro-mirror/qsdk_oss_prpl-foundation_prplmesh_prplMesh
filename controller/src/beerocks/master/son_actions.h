@@ -63,15 +63,16 @@ public:
         const sMacAddr &dest_mac = beerocks::net::network_utils::MULTICAST_1905_MAC_ADDR);
     static bool send_topology_query_msg(const sMacAddr &dest_mac,
                                         ieee1905_1::CmduMessageTx &cmdu_tx, db &database);
-    static int start_datapath_setup_task(db &database, ieee1905_1::CmduMessageTx &cmdu_tx,
+    static int start_layer3_path_setup_task(db &database, ieee1905_1::CmduMessageTx &cmdu_tx,
                                          task_pool &tasks, const std::string &dest_ip,
                                          uint16_t dest_port, bool add_path,const sMacAddr &agent_mac,bool use_udp = true);
     static int start_sensing_exchange_task(db &database, ieee1905_1::CmduMessageTx &cmdu_tx,
                                            task_pool &tasks, uint32_t exchange_id,
                                            bool add_exchange, uint8_t exchange_type,
-                                           uint16_t rate_tu10, uint16_t bandwidth_mhz,
-                                           uint16_t ntx, uint16_t nrx, uint32_t data_type_mask,
-                                           uint8_t csi_threshold, bool tx_mac_valid,
+                                           uint16_t sensing_period, uint16_t sensing_bandwidth,
+                                           uint16_t sensing_ntx, uint16_t sensing_nrx,
+                                           uint32_t data_type_mask, uint8_t sensing_ltf_rep,
+                                           bool measurements_requested, bool tx_mac_valid,
                                            bool rx_mac_valid, const sMacAddr &tx_mac,
                                            const sMacAddr &rx_mac, const sMacAddr &agent_mac);
     static int start_btm_request_task(db &database, ieee1905_1::CmduMessageTx &cmdu_tx,

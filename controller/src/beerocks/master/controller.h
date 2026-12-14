@@ -122,51 +122,47 @@ public:
                           const uint32_t &validity_interval, const uint32_t &steering_timer,
                           const std::string &sta_mac, const std::string &target_bssid);
       /**
-    * @brief Send DataPath Setup Request on NBAPI RPC.
+    * @brief Send Layer3PathSetup Request on NBAPI RPC.
      *
      * @param dest_ip Destination IP address.
      * @param dest_port Destination port.
-     * @param add_path True for AddDataPathSetup, false for RemoveDataPathSetup.
+     * @param add_path True for AddLayer3Path, false for RemoveLayer3Path.
      * * @param agent_mac Agent AL-MAC to send to (Device.1/2); ZERO_MAC = multicast to all.
      * @return True if request sent successfully, false otherwise.
      */
-     bool send_datapath_setup_request(const std::string &dest_ip, uint16_t dest_port, bool add_path,const sMacAddr &agent_mac,
+     bool send_layer3_path_setup_request(const std::string &dest_ip, uint16_t dest_port, bool add_path,const sMacAddr &agent_mac,
 		                       bool use_udp = true);
  
 
     /**
-     * @brief Send Wi-Fi Sensing Exchange Request.
+     * @brief Send Sensing Exchange Request Message to an EasyMesh Agent.
      *
-     * @param exchange_id     Unique identifier of the sensing exchange.
-     * @param add_exchange    true  = AddExchange,
-     *                        false = RemoveExchange.
-     * @param exchange_type   Type of the requested Wi-Fi Sensing Exchange.
-     * @param rate_tu10       Inter-measurement interval in multiples of 10 TUs.
-     * @param bandwidth_mhz   Requested reporting bandwidth in MHz.
-     * @param ntx             Requested number of transmit chains.
-     * @param nrx             Requested number of receive chains.
-     * @param data_type_mask  Type of sensing data to be reported.
-     * @param csi_threshold   CSI variation threshold (applicable only for
-     *                        specific exchange types).
-     * @param tx_mac_valid    Indicates if the transmitter MAC address is valid.
-     * @param rx_mac_valid    Indicates if the receiver MAC address is valid.
-     * @param tx_mac          Transmitter MAC address (used only if valid).
-     * @param rx_mac          Receiver MAC address (used only if valid).
-     * @param agent_mac       Agent AL-MAC to send the request to.
-     *                        ZERO_MAC indicates multicast to all agents.
-     *
-     * @return true if the sensing exchange request task was successfully started,
-     *         false otherwise.
+     * @param exchange_id              SensingExchangeID.
+     * @param add_exchange             true = AddExchange, false = RemoveExchange.
+     * @param exchange_type            SensingExchangeType wire value.
+     * @param sensing_period           SensingPeriod (10 TU intervals).
+     * @param sensing_bandwidth        SensingBandwidth in MHz.
+     * @param sensing_ntx              SensingNTx.
+     * @param sensing_nrx              SensingNRx.
+     * @param data_type_mask           SensingDataType.
+     * @param sensing_ltf_rep          SensingLTFRep.
+     * @param measurements_requested   MeasurementsRequested (send via Layer3Path).
+     * @param tx_mac_valid             Transmitter MAC present.
+     * @param rx_mac_valid             Receiver MAC present.
+     * @param tx_mac                   TransmitterMACAddress.
+     * @param rx_mac                   ReceiverMACAddress.
+     * @param agent_mac                Agent AL-MAC.
      */
     bool send_sensing_exchange_request(uint32_t exchange_id,
                                        bool add_exchange,
                                        uint8_t exchange_type,
-                                       uint16_t rate_tu10,
-                                       uint16_t bandwidth_mhz,
-                                       uint16_t ntx,
-                                       uint16_t nrx,
+                                       uint16_t sensing_period,
+                                       uint16_t sensing_bandwidth,
+                                       uint16_t sensing_ntx,
+                                       uint16_t sensing_nrx,
                                        uint32_t data_type_mask,
-                                       uint8_t csi_threshold,
+                                       uint8_t sensing_ltf_rep,
+                                       bool measurements_requested,
                                        bool tx_mac_valid,
                                        bool rx_mac_valid,
                                        const sMacAddr &tx_mac,

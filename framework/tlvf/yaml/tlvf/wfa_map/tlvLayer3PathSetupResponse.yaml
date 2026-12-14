@@ -1,0 +1,46 @@
+---
+_include: {
+    tlvf/wfa_map/eTlvTypeMap.h,
+    tlvf/wfa_map/eSensingTlvSubtype.h,
+}
+_namespace: wfa_map
+
+tlvLayer3PathSetupResponse:
+  _type: class
+  _is_tlv_class: True
+  type:
+    _type: eTlvTypeMap
+    _value_const: TLV_SENSING_WITH_SUB_TLV_VALUES
+  length: uint16_t
+  subtype:
+    _type: eSensingTlvSubtype
+    _value_const: LAYER3_PATH_SETUP_RESPONSE
+    _comment: Layer3PathSetup Response TLV subtype 0x0006
+  Layer3ServiceType:
+    _type: uint16_t
+    _comment: |
+      0: Sensing
+      1-65535: Reserved
+  ResultCode:
+    _type: uint8_t
+    _comment: |
+      Result code indicating whether the Multi-AP Agent has successfully applied the requested operation or not.
+      0: Success
+      1: Failure (unspecified reason)
+      2-255: Reserved
+  SourceAddress:
+    _type: uint8_t
+    _length: [16]
+    _comment: |
+      Address used by the Sensing data source to transmit the CSI data.
+      This field is valid only if ResultCode=0.
+  SourcePort:
+    _type: uint16_t
+    _comment: |
+      Port used by the Sensing data source to transmit the CSI data.
+      This field is valid only if ResultCode=0.
+  reserved:
+    _type: uint8_t
+    _length: [128]
+    _value_const: 0
+    _comment: Reserved

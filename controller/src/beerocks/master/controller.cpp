@@ -15,7 +15,7 @@
 #include "tasks/agent_monitoring_task.h"
 #include "tasks/bml_task.h"
 #include "tasks/btm_request_task.h"
-#include "tasks/datapath_setup_task.h"
+#include "tasks/layer3_path_setup_task.h"
 #include "tasks/sensing_exchange_task.h"
 #include "tasks/client_association_task.h"
 #include "tasks/client_steering_task.h"
@@ -115,7 +115,7 @@
 #include <tlvf/wfa_map/tlvTunnelledProtocolType.h>
 #include <tlvf/wfa_map/tlvTunnelledSourceInfo.h>
 #include <tlvf/wfa_map/tlvWifi7AgentCapabilities.h>
-#include <tlvf/wfa_map/tlvTransportCapabilities.h>
+#include <tlvf/wfa_map/tlvLayer3TransportCapabilities.h>
 
 #include <net/if.h> // if_nametoindex
 
@@ -169,7 +169,7 @@ const std::set<ieee1905_1::eMessageType> easymesh_message_types = {
     ieee1905_1::eMessageType::TRIGGER_CHANNEL_SWITCH_ANNOUNCEMENT_RESPONSE_MESSAGE,
     ieee1905_1::eMessageType::EARLY_AP_CAPABILITY_REPORT_MESSAGE,
     ieee1905_1::eMessageType::AVAILABLE_SPECTRUM_INQUIRY_MESSAGE,
-    ieee1905_1::eMessageType::DATA_PATH_SETUP_RESPONSE_MESSAGE,
+    ieee1905_1::eMessageType::LAYER3_PATH_SETUP_RESPONSE_MESSAGE,
     ieee1905_1::eMessageType::SENSING_EXCHANGE_RESPONSE_MESSAGE,
 };
 
@@ -670,8 +670,8 @@ bool Controller::handle_cmdu_1905_1_message(uint32_t iface_index, const sMacAddr
         return handle_cmdu_1905_early_ap_capability_report_message(src_mac, cmdu_rx);
     case ieee1905_1::eMessageType::AVAILABLE_SPECTRUM_INQUIRY_MESSAGE:
         return handle_cmdu_1905_available_spectrum_inquiry_message(src_mac, cmdu_rx);
-    case ieee1905_1::eMessageType::DATA_PATH_SETUP_RESPONSE_MESSAGE:
-        return datapath_setup_task::handle_data_path_setup_response(database, cmdu_tx, src_mac,cmdu_rx);	
+    case ieee1905_1::eMessageType::LAYER3_PATH_SETUP_RESPONSE_MESSAGE:
+        return layer3_path_setup_task::handle_layer3_path_setup_response(database, cmdu_tx, src_mac,cmdu_rx);	
     case ieee1905_1::eMessageType::SENSING_EXCHANGE_RESPONSE_MESSAGE:
         return sensing_exchange_task::handle_sensing_exchange_response(database, cmdu_tx, src_mac, cmdu_rx);	
 
@@ -5437,13 +5437,13 @@ bool Controller::send_btm_request(const bool &disassoc_imminent,
     return true;
 }
 
-bool Controller::send_datapath_setup_request(const std::string &dest_ip, uint16_t dest_port,
+bool Controller::send_layer3_path_setup_request(const std::string &dest_ip, uint16_t dest_port,
                                             bool add_path,const sMacAddr &agent_mac, bool use_udp)
 {
-    LOG(DEBUG) << "ash: starting send_datapath_setup_request add_path =" << add_path;
-    LOG(DEBUG) << "ash:NBAPI SetupDataPath  agent_mac=" << agent_mac<<"dest ip:" << dest_ip << " port=" << dest_port
+    LOG(DEBUG) << "ash: starting send_layer3_path_setup_request add_path =" << add_path;
+    LOG(DEBUG) << "ash:NBAPI SetupLayer3Path  agent_mac=" << agent_mac<<"dest ip:" << dest_ip << " port=" << dest_port
                << " add=" << (add_path ? "yes" : "no");
-    son_actions::start_datapath_setup_task(database, cmdu_tx, m_task_pool, dest_ip, dest_port,
+    son_actions::start_layer3_path_setup_task(database, cmdu_tx, m_task_pool, dest_ip, dest_port,
                                            add_path,agent_mac,use_udp);
     return true;
 }
@@ -5451,12 +5451,13 @@ bool Controller::send_datapath_setup_request(const std::string &dest_ip, uint16_
 bool Controller::send_sensing_exchange_request(uint32_t exchange_id,
                                                bool add_exchange,
                                                uint8_t exchange_type,
-                                               uint16_t rate_tu10,
-                                               uint16_t bandwidth_mhz,
-                                               uint16_t ntx,
-                                               uint16_t nrx,
+                                               uint16_t sensing_period,
+                                               uint16_t sensing_bandwidth,
+                                               uint16_t sensing_ntx,
+                                               uint16_t sensing_nrx,
                                                uint32_t data_type_mask,
-                                               uint8_t csi_threshold,
+                                               uint8_t sensing_ltf_rep,
+                                               bool measurements_requested,
                                                bool tx_mac_valid,
                                                bool rx_mac_valid,
                                                const sMacAddr &tx_mac,
@@ -5466,15 +5467,19 @@ bool Controller::send_sensing_exchange_request(uint32_t exchange_id,
     LOG(DEBUG) << "send_sensing_exchange_request: exId=" << exchange_id
                << " add=" << (add_exchange ? 1 : 0)
                << " type=" << int(exchange_type)
-               << " rate(10TU)=" << rate_tu10
-               << " bw(MHz)=" << bandwidth_mhz
-               << " ntx=" << ntx
-               << " nrx=" << nrx;
+               << " period(10TU)=" << sensing_period
+               << " bw(MHz)=" << sensing_bandwidth
+               << " ntx=" << sensing_ntx
+               << " nrx=" << sensing_nrx
+               << " ltf_rep=" << int(sensing_ltf_rep)
+               << " measurements_requested=" << (measurements_requested ? 1 : 0);
 
     son_actions::start_sensing_exchange_task(database, cmdu_tx, m_task_pool,
                                              exchange_id, add_exchange, exchange_type,
-                                             rate_tu10, bandwidth_mhz, ntx, nrx,
-                                             data_type_mask, csi_threshold,
+                                             sensing_period, sensing_bandwidth,
+                                             sensing_ntx, sensing_nrx,
+                                             data_type_mask, sensing_ltf_rep,
+                                             measurements_requested,
                                              tx_mac_valid, rx_mac_valid,
                                              tx_mac, rx_mac, agent_mac);
     return true;
@@ -6165,33 +6170,88 @@ bool Controller::handle_tlv_device_inventory(Agent &agent, ieee1905_1::CmduMessa
 bool Controller::handle_tlv_transport_capabilities(Agent &agent,
                                                    ieee1905_1::CmduMessageRx &cmdu_rx)
 {
-    auto tlv = cmdu_rx.getClass<wfa_map::tlvTransportCapabilities>();
+    auto tlv = cmdu_rx.getClass<wfa_map::tlvLayer3TransportCapabilities>();
     if (!tlv) {
         return true;  // TLV is optional, absence is not an error
     }
-    agent.udp_over_ipv6_supported = tlv->transport_capabilities().udp_over_ipv6_support;
-    agent.tcp_over_ipv6_supported = tlv->transport_capabilities().tcp_over_ipv6_support;
-    LOG(DEBUG) << "Agent " << agent.al_mac << " Transport: UDP_IPv6="
-               << agent.udp_over_ipv6_supported << " TCP_IPv6=" << agent.tcp_over_ipv6_supported;
+    agent.udp_over_ipv6_supported = tlv->transport_capabilities().udp_over_ipv6;
+    agent.tcp_over_ipv6_supported = tlv->transport_capabilities().tcp_over_ipv6;
+    agent.udp_over_ipv4_supported = tlv->transport_capabilities().udp_over_ipv4;
+    agent.tcp_over_ipv4_supported = tlv->transport_capabilities().tcp_over_ipv4;
+    LOG(DEBUG) << "Agent " << agent.al_mac << " Layer3 Transport: UDP_IPv6="
+               << agent.udp_over_ipv6_supported << " TCP_IPv6=" << agent.tcp_over_ipv6_supported
+               << " UDP_IPv4=" << agent.udp_over_ipv4_supported
+               << " TCP_IPv4=" << agent.tcp_over_ipv4_supported;
+
+    std::string layer3_path_capabilities;
+    auto append_capability = [&](bool supported, const char *name) {
+        if (!supported) {
+            return;
+        }
+        if (!layer3_path_capabilities.empty()) {
+            layer3_path_capabilities += ",";
+        }
+        layer3_path_capabilities += name;
+    };
+    append_capability(agent.udp_over_ipv6_supported, "UDPoverIPv6");
+    append_capability(agent.tcp_over_ipv6_supported, "TCPoverIPv6");
+    append_capability(agent.udp_over_ipv4_supported, "UDPoverIPv4");
+    append_capability(agent.tcp_over_ipv4_supported, "TCPoverIPv4");
+
+    if (agent.dm_path.empty()) {
+        LOG(WARNING) << "Cannot update Layer3PathCapabilities: empty dm_path for agent "
+                     << agent.al_mac;
+        return true;
+    }
+
+    auto ambiorix_dm = database.get_ambiorix_obj();
+    if (!ambiorix_dm) {
+        LOG(ERROR) << "Ambiorix DM not available while updating Layer3PathCapabilities";
+        return true;
+    }
+
+    if (!ambiorix_dm->set(agent.dm_path, "Layer3PathCapabilities", layer3_path_capabilities)) {
+        LOG(ERROR) << "Failed to set " << agent.dm_path << ".Layer3PathCapabilities="
+                   << layer3_path_capabilities;
+    } else {
+        LOG(INFO) << agent.dm_path << ".Layer3PathCapabilities="
+                  << (layer3_path_capabilities.empty() ? "" : layer3_path_capabilities);
+    }
 
     // Create Device.{i}.Layer3Path.{i} when UDP over IPv6 is supported
     if (agent.udp_over_ipv6_supported) {
-        if (agent.dm_path.empty()) {
-            LOG(WARNING) << "Cannot add Layer3Path: empty dm_path for agent " << agent.al_mac;
-            return true;
-        }
-
-        auto ambiorix_dm = database.get_ambiorix_obj();
-        if (!ambiorix_dm) {
-            LOG(ERROR) << "Ambiorix DM not available while adding Layer3Path";
-            return true;
-        }
 
         const uint32_t existing_idx = ambiorix_dm->get_instance_index(
             agent.dm_path + ".Layer3Path.[ServiceName == '%s'].", "Sensing");
+        auto sync_layer3_path_count = [&](const char *reason) {
+            const uint32_t layer3_count =
+                ambiorix_dm->get_instance_index(
+                    agent.dm_path + ".Layer3Path.[ServiceName == '%s'].", "Sensing")
+                    ? 1u
+                    : 0u;
+            if (!ambiorix_dm->set(agent.dm_path, "Layer3PathNumberOfEntries", layer3_count)) {
+                LOG(ERROR) << "Failed to set " << agent.dm_path
+                           << ".Layer3PathNumberOfEntries=" << layer3_count;
+            }
+            uint32_t read_count = 0;
+            if (!ambiorix_dm->read_param(agent.dm_path, "Layer3PathNumberOfEntries",
+                                         &read_count)) {
+                LOG(ERROR) << "Failed to read " << agent.dm_path
+                           << ".Layer3PathNumberOfEntries";
+                return;
+            }
+            LOG(INFO) << agent.dm_path << ".Layer3PathNumberOfEntries=" << read_count
+                      << " (" << reason << ")";
+            if (read_count == 0) {
+                LOG(ERROR) << agent.dm_path
+                           << ".Layer3PathNumberOfEntries is 0 after Layer3Path add";
+            }
+        };
+
         if (existing_idx) {
             LOG(DEBUG) << "Layer3Path Sensing already exists under " << agent.dm_path
                        << ".Layer3Path." << existing_idx;
+            sync_layer3_path_count("existing Layer3Path");
             return true;
         }
 
@@ -6215,6 +6275,7 @@ bool Controller::handle_tlv_transport_capabilities(Agent &agent,
         }
 
         LOG(INFO) << "Added " << layer3_path << " for agent " << agent.al_mac;
+        sync_layer3_path_count("Layer3Path added");
     }
 
     return true;

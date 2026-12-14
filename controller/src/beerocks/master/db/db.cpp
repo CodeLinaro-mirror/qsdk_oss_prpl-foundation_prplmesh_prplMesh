@@ -10004,72 +10004,46 @@ bool db::dm_set_device_ap_capabilities(const Agent &agent)
     return ret_val;
 }
 
-/** Build comma-separated BSS (Access Point) exchange types from TLV flags1 and flags2. */
-static std::string bss_exchange_types_from_tlv(const wfa_map::cSensingCaps::sBssExchangeTypes &bss)
+/** Build comma-separated BSS exchange types from the Sensing Capabilities BSS flags. */
+static std::string bss_exchange_types_from_tlv(const wfa_map::cSensingCaps::sBssSensingExchange &bss)
 {
     std::string s;
     if (bss.bss_qos_null) {
-        if (!s.empty()) s += ",";
         s += "qosnull";
     }
-    if (bss.bss_opportunistic) {
-        if (!s.empty()) s += ",";
-        s += "opportunistic";
-    }
-    if (bss.bss_probe) {
-        if (!s.empty()) s += ",";
-        s += "probe";
-    }
-    if (bss.bss_tb) {
-        if (!s.empty()) s += ",";
+    if (bss.bss_trigger_based) {
+        if (!s.empty()) {
+            s += ",";
+        }
         s += "tb";
     }
-    if (bss.bss_nontb) {
-        if (!s.empty()) s += ",";
+    if (bss.bss_non_trigger_based) {
+        if (!s.empty()) {
+            s += ",";
+        }
         s += "nontb";
-    }
-    if (bss.bss_cts2self) {
-        if (!s.empty()) s += ",";
-        s += "cts2self";
-    }
-    if (bss.bss_sbp) {
-        if (!s.empty()) s += ",";
-        s += "sbp";
     }
     return s;
 }
 
-/** Build comma-separated STA (End Point) exchange types from TLV */
-static std::string sta_exchange_types_from_tlv(const wfa_map::cSensingCaps::sStaExchangeTypes &sta)
+/** Build comma-separated STA exchange types from the Sensing Capabilities STA flags. */
+static std::string sta_exchange_types_from_tlv(const wfa_map::cSensingCaps::sStaSensingExchange &sta)
 {
     std::string s;
     if (sta.sta_qos_null) {
-        if (!s.empty()) s += ",";
         s += "qosnull";
     }
-    if (sta.sta_opportunistic) {
-        if (!s.empty()) s += ",";
-        s += "opportunistic";
-    }
-    if (sta.sta_probe) {
-        if (!s.empty()) s += ",";
-        s += "probe";
-    }
-    if (sta.sta_tb) {
-        if (!s.empty()) s += ",";
+    if (sta.sta_trigger_based) {
+        if (!s.empty()) {
+            s += ",";
+        }
         s += "tb";
     }
-    if (sta.sta_nontb) {
-        if (!s.empty()) s += ",";
+    if (sta.sta_non_trigger_based) {
+        if (!s.empty()) {
+            s += ",";
+        }
         s += "nontb";
-    }
-    if (sta.sta_cts2self) {
-        if (!s.empty()) s += ",";
-        s += "cts2self";
-    }
-    if (sta.sta_sbp) {
-        if (!s.empty()) s += ",";
-        s += "sbp";
     }
     return s;
 }
@@ -10119,12 +10093,12 @@ bool db::set_sensing_capabilities(wfa_map::tlvSensingCapabilities &sensing_caps_
 	 ret_val &= m_ambiorix_datamodel->set(radio->dm_path, "SupportedSensingDataTypes",
                                           sensing_data_types_str);
 	 std::string bss_exchange_str =
-	     bss_exchange_types_from_tlv(radio_sensing_capability.bss_exchange_types());
+	     bss_exchange_types_from_tlv(radio_sensing_capability.bss_sensing_exchange());
 	 ret_val &= m_ambiorix_datamodel->set(radio->dm_path,
 	                                      "SupportedAccessPointSensingExchangeTypes",
 	                                      bss_exchange_str);
 	 std::string sta_exchange_str =
-	     sta_exchange_types_from_tlv(radio_sensing_capability.sta_exchange_types());
+	     sta_exchange_types_from_tlv(radio_sensing_capability.sta_sensing_exchange());
 	 ret_val &= m_ambiorix_datamodel->set(radio->dm_path,
 	                                      "SupportedEndPointSensingExchangeTypes",
 	                                      sta_exchange_str);
