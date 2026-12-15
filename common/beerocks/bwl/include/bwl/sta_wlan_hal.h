@@ -83,6 +83,10 @@ public:
      */
     virtual bool clear_persistent_profiles() { return true; }
 
+    // Certification reset must also work before a station HAL has been created.
+    // Clear only the specified endpoint's profiles without enabling or attaching it.
+    static bool clear_persistent_profiles_for_iface(const std::string &iface_name);
+
     virtual bool roam(const sMacAddr &bssid, ChannelFreqPair channel) = 0;
 
     virtual bool get_4addr_mode()             = 0;

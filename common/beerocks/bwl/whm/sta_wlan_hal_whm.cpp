@@ -8,6 +8,7 @@
 
 #include "sta_wlan_hal_whm.h"
 
+#include <ambiorix_connection_manager.h>
 #include <bcl/beerocks_utils.h>
 #include <bcl/network/network_utils.h>
 
@@ -782,27 +783,7 @@ bool sta_wlan_hal_whm::remove_profile(int profile_id)
 
 bool sta_wlan_hal_whm::clear_persistent_profiles()
 {
-    if (m_ep_path.empty()) {
-        LOG(ERROR) << "Cannot clear profiles: endpoint path is empty for " << get_iface_name();
-        return false;
-    }
-
-    std::vector<std::string> profile_paths;
-    m_ambiorix_cl.resolve_path_multi(m_ep_path + "Profile.*", profile_paths);
-
-    bool success = true;
-    for (const auto &profile_path : profile_paths) {
-        if (wbapi_utils::get_object_id(profile_path) <= 0) {
-            LOG(ERROR) << "Not a profile instance path: " << profile_path;
-            success = false;
-            continue;
-        }
-
-        LOG(DEBUG) << "Removing persistent profile " << profile_path;
-        success = m_ambiorix_cl.remove_instances(profile_path) && success;
-    }
-
-    return success;
+    return clear_persistent_profiles_for_iface(get_iface_name());
 }
 
 bool sta_wlan_hal_whm::set_profile_params(const Profile &profile)
@@ -1302,6 +1283,44 @@ bool sta_wlan_hal_whm::update_mld_unit(int8_t mld_unit)
 }
 
 } // namespace whm
+
+bool sta_wlan_hal::clear_persistent_profiles_for_iface(const std::string &iface_name)
+{
+    auto connection = AmbiorixConnectionManager::get_instance()->get_connection(
+        AMBIORIX_USP_BACKEND_PATH, AMBIORIX_PWHM_USP_BACKEND_URI);
+    if (!connection || iface_name.empty()) {
+        return false;
+    }
+
+    int status = AMXB_STATUS_OK;
+    std::vector<std::string> endpoints;
+    if (!connection->resolve_path(wbapi_utils::search_path_ep_by_iface(iface_name), endpoints,
+                                  status) ||
+        endpoints.size() != 1 || endpoints.front().empty()) {
+        LOG(ERROR) << "Expected one endpoint for " << iface_name << ", found " << endpoints.size()
+                   << ", status=" << status;
+        return false;
+    }
+
+    // A successful resolve with no matches means the endpoint is already clean.
+    const auto profiles_path = endpoints.front() + "Profile.";
+    std::vector<std::string> profiles;
+    connection->resolve_path(profiles_path + "*", profiles, status);
+    if (status != AMXB_STATUS_OK) {
+        LOG(ERROR) << "Failed to list profiles for " << iface_name << ", status=" << status;
+        return false;
+    }
+
+    bool success = true;
+    for (const auto &path : profiles) {
+        const auto id = path.empty() ? 0 : wbapi_utils::get_object_id(path);
+        if (id <= 0 || !connection->remove_instances(path)) {
+            LOG(ERROR) << "Failed to remove persistent profile " << path;
+            success = false;
+        }
+    }
+    return success;
+}
 
 std::shared_ptr<sta_wlan_hal> sta_wlan_hal_create(const std::string &iface_name,
                                                   base_wlan_hal::hal_event_cb_t callback,

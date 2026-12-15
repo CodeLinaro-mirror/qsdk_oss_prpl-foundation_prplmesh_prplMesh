@@ -4610,24 +4610,36 @@ void BackhaulManager::handle_dev_reset_default(
         }
     }
 
-    // Clear persistent radio state.
-    for (auto &radio_info : m_radios_info) {
-        if (!radio_info->sta_wlan_hal) {
-            continue;
+    // Wired onboarding skips WPA_ATTACH, and reset may arrive before BACKHAUL_ENABLE
+    // populates m_radios_info. Snapshot the configured endpoints before calling the HAL.
+    std::set<std::string> sta_ifaces;
+    {
+        auto db = AgentDB::get();
+        for (const auto *radio : db->get_radios_list()) {
+            if (!radio->back.iface_name.empty()) {
+                sta_ifaces.insert(radio->back.iface_name);
+            }
+        }
+    }
+
+    for (const auto &iface : sta_ifaces) {
+        auto hal = get_wireless_hal(iface);
+        if (hal) {
+            hal->update_mld_unit(DISABLED_MLDUNIT);
         }
 
-        LOG(INFO) << "Setting Invalid MLDUnit for EndPoint on Radio " << radio_info->hostap_iface;
-        radio_info->sta_wlan_hal->update_mld_unit(DISABLED_MLDUNIT);
-
-        if (!radio_info->sta_wlan_hal->clear_persistent_profiles()) {
-            LOG(ERROR) << "Failed to clear persistent profiles for " << radio_info->hostap_iface;
+        const bool cleared = hal ? hal->clear_persistent_profiles()
+                                 : bwl::sta_wlan_hal::clear_persistent_profiles_for_iface(iface);
+        if (!cleared) {
+            LOG(ERROR) << "Failed to clear persistent profiles for " << iface;
             m_agent_ucc_listener->send_reply(
                 fd, beerocks::beerocks_ucc_listener::command_failed_error_string);
             return;
         }
 
-        LOG(TRACE) << "Clearing non associated devices for radio " << radio_info->hostap_iface;
-        radio_info->sta_wlan_hal->clear_non_associated_devices();
+        if (hal) {
+            hal->clear_non_associated_devices();
+        }
     }
 
     {

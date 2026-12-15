@@ -15,11 +15,13 @@
 
 #include <ambiorix_connection.h>
 #include <ambiorix_connection_manager.h>
+#include <bwl/sta_wlan_hal.h>
 
 #include <gtest/gtest.h>
 
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -73,7 +75,9 @@ struct FakeBus {
     std::string update_path;
     bool update_success = true;
     std::vector<std::string> removed_instances;
-    bool remove_success = true;
+    std::set<std::string> profile_paths;
+    int profile_lookup_status = 0;
+    bool remove_success       = true;
 
     static FakeBus &get()
     {
@@ -96,7 +100,9 @@ struct FakeBus {
         update_path.clear();
         update_success = true;
         removed_instances.clear();
-        remove_success = true;
+        profile_paths.clear();
+        profile_lookup_status = 0;
+        remove_success        = true;
     }
 
     void set_object(const std::string &path, amxc_var_t *object)
@@ -160,6 +166,7 @@ struct FakeBus {
                          "Device.WiFi.EndPoint.1.Profile.2");
         set_object(ENDPOINT, endpoint);
         set_object(PROFILE, new_table());
+        profile_paths.insert(PROFILE);
 
         amxc_var_t *channel = nullptr;
         amxc_var_new(&channel);
@@ -228,7 +235,7 @@ bool AmbiorixConnection::remove_instances(const std::string &path)
 {
     auto &bus = FakeBus::get();
     bus.removed_instances.push_back(path);
-    return bus.remove_success;
+    return bus.remove_success && bus.profile_paths.erase(path) == 1;
 }
 
 bool AmbiorixConnection::resolve_path(const std::string &search, std::vector<std::string> &out,
@@ -243,8 +250,10 @@ bool AmbiorixConnection::resolve_path(const std::string &search, std::vector<std
         out = {AP};
     } else if (search == ENDPOINT_Q && objects.count(ENDPOINT)) {
         out = {ENDPOINT};
-    } else if (search == PROFILES_Q && objects.count(PROFILE)) {
-        out = {PROFILE};
+    } else if (search == PROFILES_Q) {
+        status = FakeBus::get().profile_lookup_status;
+        const auto &profiles = FakeBus::get().profile_paths;
+        out.assign(profiles.begin(), profiles.end());
     } else if (objects.count(search)) {
         out = {search};
     }
@@ -286,6 +295,41 @@ public:
 struct BusCleanup {
     ~BusCleanup() { FakeBus::get().clear(); }
 };
+
+TEST(whm_sta_profile_reset, clears_profiles_without_enabling_or_attaching_endpoint)
+{
+    BusCleanup cleanup;
+    auto &bus = FakeBus::get();
+    bus.populate_endpoint();
+    const std::string other_profile = "Device.WiFi.EndPoint.1.Profile.4.";
+    bus.profile_paths.insert(other_profile);
+
+    ASSERT_TRUE(bwl::sta_wlan_hal::clear_persistent_profiles_for_iface("wlan0"));
+    EXPECT_TRUE(bus.profile_paths.empty());
+    EXPECT_TRUE(bus.update_path.empty());
+    EXPECT_TRUE(bus.subscriptions.empty());
+    EXPECT_TRUE(bwl::sta_wlan_hal::clear_persistent_profiles_for_iface("wlan0"));
+    EXPECT_EQ((std::vector<std::string>{PROFILE, other_profile}), bus.removed_instances);
+}
+
+TEST(whm_sta_profile_reset, rejects_missing_endpoint_and_profile_lookup_failure)
+{
+    BusCleanup cleanup;
+    EXPECT_FALSE(bwl::sta_wlan_hal::clear_persistent_profiles_for_iface("unknown"));
+    FakeBus::get().populate_endpoint();
+    FakeBus::get().profile_lookup_status = 1;
+    EXPECT_FALSE(bwl::sta_wlan_hal::clear_persistent_profiles_for_iface("wlan0"));
+}
+
+TEST(whm_sta_profile_reset, reports_failed_removal)
+{
+    BusCleanup cleanup;
+    auto &bus = FakeBus::get();
+    bus.populate_endpoint();
+    bus.remove_success = false;
+    EXPECT_FALSE(bwl::sta_wlan_hal::clear_persistent_profiles_for_iface("wlan0"));
+    EXPECT_EQ(1U, bus.profile_paths.count(PROFILE));
+}
 
 // One object-changed event that carries Status=Disabled and WDSEnable=true for the AP.
 amxc_var_t *status_and_wds_event()

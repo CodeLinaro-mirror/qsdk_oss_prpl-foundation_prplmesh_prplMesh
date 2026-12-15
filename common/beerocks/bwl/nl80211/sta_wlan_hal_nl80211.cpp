@@ -549,6 +549,8 @@ bool sta_wlan_hal_nl80211::update_mld_unit(int8_t mld_unit)
 
 } // namespace nl80211
 
+bool sta_wlan_hal::clear_persistent_profiles_for_iface(const std::string &) { return true; }
+
 std::shared_ptr<sta_wlan_hal> sta_wlan_hal_create(const std::string &iface_name,
                                                   base_wlan_hal::hal_event_cb_t callback,
                                                   const bwl::hal_conf_t &hal_conf)
