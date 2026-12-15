@@ -261,42 +261,16 @@ void CapabilityReportingTask::create_ap_capability_report_message()
 
 bool CapabilityReportingTask::add_akm_suites_capabilities_tlv(ieee1905_1::CmduMessageTx &cmdu_tx)
 {
-    using eAkmSuiteOUI = wfa_map::tlvAkmSuiteCapabilities::eAkmSuiteOUI;
-
-    // IEEE 802.11 OUI: PSK (0x02), SAE (0x08). WEC OUI: DPP (0x02).
-    constexpr uint8_t ieee80211_psk_suite_type = 0x02;
-    constexpr uint8_t ieee80211_sae_suite_type = 0x08;
-    constexpr uint8_t wec_dpp_suite_type       = 0x02;
-
     auto db = AgentDB::get();
 
-    // The AKM suites reported in the TLV are the ones supported by at least one of the radios,
-    // as they were read from the driver and stored in the radio DB.
-    bool psk_support = false;
-    bool sae_support = false;
-    bool dpp_support = false;
+    // The AKM suites reported in the TLV are the exact selectors supported by at least one of the
+    // radios, as they were read from the driver and stored in the radio DB.
+    bwl::akm::SelectorSet akm_suites;
     for (const auto &radio : db->get_radios_list()) {
         if (!radio) {
             continue;
         }
-        psk_support |= radio->akm_suites_support.psk_support;
-        sae_support |= radio->akm_suites_support.sae_support;
-        dpp_support |= radio->akm_suites_support.dpp_support;
-    }
-
-    struct sAkmSuite {
-        eAkmSuiteOUI oui;
-        uint8_t type;
-    };
-    std::vector<sAkmSuite> akm_suites;
-    if (psk_support) {
-        akm_suites.push_back({eAkmSuiteOUI::IEEE80211, ieee80211_psk_suite_type});
-    }
-    if (sae_support) {
-        akm_suites.push_back({eAkmSuiteOUI::IEEE80211, ieee80211_sae_suite_type});
-    }
-    if (dpp_support) {
-        akm_suites.push_back({eAkmSuiteOUI::WEC, wec_dpp_suite_type});
+        akm_suites.insert(radio->akm_suites_support.begin(), radio->akm_suites_support.end());
     }
 
     auto akm_suites_capabilities_tlv = cmdu_tx.addClass<wfa_map::tlvAkmSuiteCapabilities>();
@@ -305,7 +279,8 @@ bool CapabilityReportingTask::add_akm_suites_capabilities_tlv(ieee1905_1::CmduMe
         return false;
     }
 
-    auto fill_selector = [](wfa_map::cBssAkmSuiteSelector &selector, const sAkmSuite &suite) {
+    auto fill_selector = [](wfa_map::cBssAkmSuiteSelector &selector,
+                            const bwl::akm::sSelector &suite) {
         selector.oui() = sVendorOUI(suite.oui);
         selector.oui().struct_swap();
         selector.akm_suite_type() = suite.type;
@@ -341,8 +316,7 @@ bool CapabilityReportingTask::add_akm_suites_capabilities_tlv(ieee1905_1::CmduMe
         }
     }
 
-    LOG(INFO) << "Add AKM Suites capabilities TLV [PSK=" << psk_support << ", SAE=" << sae_support
-              << ", DPP=" << dpp_support << "]";
+    LOG(INFO) << "Add AKM Suites capabilities TLV: " << bwl::akm::to_string(akm_suites);
     return true;
 }
 

@@ -451,7 +451,7 @@ std::shared_ptr<cChannelList> cACTION_APMANAGER_JOINED_NOTIFICATION::create_chan
     m_vap_list = (sVapsList *)((uint8_t *)(m_vap_list) + len);
     m_vap_type_list = (sVapTypesList *)((uint8_t *)(m_vap_type_list) + len);
     m_radio_max_bss = (uint8_t *)((uint8_t *)(m_radio_max_bss) + len);
-    m_radio_akm_suites_support = (uint8_t *)((uint8_t *)(m_radio_akm_suites_support) + len);
+    m_radio_akm_suites = (sAkmSuitesList *)((uint8_t *)(m_radio_akm_suites) + len);
     m_radio_rsn_override_support = (uint8_t *)((uint8_t *)(m_radio_rsn_override_support) + len);
     m_radio_mscs_support = (uint8_t *)((uint8_t *)(m_radio_mscs_support) + len);
     m_radio_scs_support = (uint8_t *)((uint8_t *)(m_radio_scs_support) + len);
@@ -481,7 +481,7 @@ bool cACTION_APMANAGER_JOINED_NOTIFICATION::add_channel_list(std::shared_ptr<cCh
     m_vap_list = (sVapsList *)((uint8_t *)(m_vap_list) + len - ptr->get_initial_size());
     m_vap_type_list = (sVapTypesList *)((uint8_t *)(m_vap_type_list) + len - ptr->get_initial_size());
     m_radio_max_bss = (uint8_t *)((uint8_t *)(m_radio_max_bss) + len - ptr->get_initial_size());
-    m_radio_akm_suites_support = (uint8_t *)((uint8_t *)(m_radio_akm_suites_support) + len - ptr->get_initial_size());
+    m_radio_akm_suites = (sAkmSuitesList *)((uint8_t *)(m_radio_akm_suites) + len - ptr->get_initial_size());
     m_radio_rsn_override_support = (uint8_t *)((uint8_t *)(m_radio_rsn_override_support) + len - ptr->get_initial_size());
     m_radio_mscs_support = (uint8_t *)((uint8_t *)(m_radio_mscs_support) + len - ptr->get_initial_size());
     m_radio_scs_support = (uint8_t *)((uint8_t *)(m_radio_scs_support) + len - ptr->get_initial_size());
@@ -506,8 +506,8 @@ uint8_t& cACTION_APMANAGER_JOINED_NOTIFICATION::radio_max_bss() {
     return (uint8_t&)(*m_radio_max_bss);
 }
 
-uint8_t& cACTION_APMANAGER_JOINED_NOTIFICATION::radio_akm_suites_support() {
-    return (uint8_t&)(*m_radio_akm_suites_support);
+sAkmSuitesList& cACTION_APMANAGER_JOINED_NOTIFICATION::radio_akm_suites() {
+    return (sAkmSuitesList&)(*m_radio_akm_suites);
 }
 
 uint8_t& cACTION_APMANAGER_JOINED_NOTIFICATION::radio_rsn_override_support() {
@@ -530,6 +530,7 @@ void cACTION_APMANAGER_JOINED_NOTIFICATION::class_swap()
     if (m_channel_list_ptr) { m_channel_list_ptr->class_swap(); }
     m_vap_list->struct_swap();
     m_vap_type_list->struct_swap();
+    m_radio_akm_suites->struct_swap();
 }
 
 bool cACTION_APMANAGER_JOINED_NOTIFICATION::finalize()
@@ -567,7 +568,7 @@ size_t cACTION_APMANAGER_JOINED_NOTIFICATION::get_initial_size()
     class_size += sizeof(sVapsList); // vap_list
     class_size += sizeof(sVapTypesList); // vap_type_list
     class_size += sizeof(uint8_t); // radio_max_bss
-    class_size += sizeof(uint8_t); // radio_akm_suites_support
+    class_size += sizeof(sAkmSuitesList); // radio_akm_suites
     class_size += sizeof(uint8_t); // radio_rsn_override_support
     class_size += sizeof(uint8_t); // radio_mscs_support
     class_size += sizeof(uint8_t); // radio_scs_support
@@ -623,11 +624,12 @@ bool cACTION_APMANAGER_JOINED_NOTIFICATION::init()
         LOG(ERROR) << "buffPtrIncrementSafe(" << std::dec << sizeof(uint8_t) << ") Failed!";
         return false;
     }
-    m_radio_akm_suites_support = reinterpret_cast<uint8_t*>(m_buff_ptr__);
-    if (!buffPtrIncrementSafe(sizeof(uint8_t))) {
-        LOG(ERROR) << "buffPtrIncrementSafe(" << std::dec << sizeof(uint8_t) << ") Failed!";
+    m_radio_akm_suites = reinterpret_cast<sAkmSuitesList*>(m_buff_ptr__);
+    if (!buffPtrIncrementSafe(sizeof(sAkmSuitesList))) {
+        LOG(ERROR) << "buffPtrIncrementSafe(" << std::dec << sizeof(sAkmSuitesList) << ") Failed!";
         return false;
     }
+    if (!m_parse__) { m_radio_akm_suites->struct_init(); }
     m_radio_rsn_override_support = reinterpret_cast<uint8_t*>(m_buff_ptr__);
     if (!buffPtrIncrementSafe(sizeof(uint8_t))) {
         LOG(ERROR) << "buffPtrIncrementSafe(" << std::dec << sizeof(uint8_t) << ") Failed!";

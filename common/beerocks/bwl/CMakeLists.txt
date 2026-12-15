@@ -223,6 +223,7 @@ if (BUILD_TESTS)
         ${bwl_common_sources} 
         ${bwl_platform_sources} 
         ${MODULE_PATH}/unit_tests/action_frame_parsing_test.cpp
+        ${MODULE_PATH}/unit_tests/akm_suites_test.cpp
         ${MODULE_PATH}/unit_tests/assoc_frame_body_extract_test.cpp
         ${MODULE_PATH}/unit_tests/csv_bitmask_filtering.cpp
     )

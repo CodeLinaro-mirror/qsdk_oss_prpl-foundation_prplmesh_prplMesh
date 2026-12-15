@@ -13,6 +13,8 @@
 #include <bcl/beerocks_message_structs.h>
 #include <bcl/network/net_struct.h>
 
+#include "akm_suites.h"
+
 #include <tlvf/common/eVapType.h>
 
 #include <stdint.h>
@@ -243,13 +245,8 @@ struct RadioInfo {
         bool emlmr_support = false;
     } sMloModesSupport;
     sMloModesSupport ap_modes_support, bsta_modes_support;
-    /**< AKM suites supported by the radio (used for the AKM Suite Capabilities TLV) */
-    typedef struct {
-        bool psk_support = false; ///< PSK (IEEE 802.11 OUI, suite type 0x02)
-        bool sae_support = false; ///< SAE (IEEE 802.11 OUI, suite type 0x08)
-        bool dpp_support = false; ///< DPP (WFA Easy Connect OUI, suite type 0x02)
-    } sAkmSuitesSupport;
-    sAkmSuitesSupport akm_suites_support;
+    /**< AKM suite selectors supported by the radio (for the AKM Suite Capabilities TLV) */
+    akm::SelectorSet akm_suites_support;
     uint8_t max_num_mlds       = 0;
     uint8_t ap_maximum_links   = 0;
     uint8_t bsta_maximum_links = 0;

@@ -66,7 +66,7 @@ cACTION_APMANAGER_JOINED_NOTIFICATION:
   vap_list: sVapsList
   vap_type_list: sVapTypesList
   radio_max_bss: uint8_t
-  radio_akm_suites_support: uint8_t #bitmask of beerocks_message::eAkmSuites
+  radio_akm_suites: sAkmSuitesList
   radio_rsn_override_support : uint8_t #bool
   radio_mscs_support: uint8_t #bool
   radio_scs_support: uint8_t #bool

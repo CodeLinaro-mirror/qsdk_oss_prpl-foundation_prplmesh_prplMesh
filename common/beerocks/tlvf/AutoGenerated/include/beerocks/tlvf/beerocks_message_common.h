@@ -362,11 +362,30 @@ enum eMLOModes: uint8_t {
     eMLOModes_emlmr = 0x10,
 };
 
-enum eAkmSuites: uint8_t {
-    eAkmSuites_psk = 0x1,
-    eAkmSuites_sae = 0x2,
-    eAkmSuites_dpp = 0x4,
-};
+typedef struct sAkmSuite {
+    uint32_t oui;
+    uint8_t type;
+    void struct_swap(){
+        tlvf_swap(32, reinterpret_cast<uint8_t*>(&oui));
+    }
+    void struct_init(){
+    }
+} __attribute__((packed)) sAkmSuite;
+
+typedef struct sAkmSuitesList {
+    uint8_t count;
+    sAkmSuite suites[16];
+    void struct_swap(){
+        for (size_t i = 0; i < 16; i++){
+            (suites[i]).struct_swap();
+        }
+    }
+    void struct_init(){
+            for (size_t i = 0; i < 16; i++) {
+                (suites[i]).struct_init();
+            }
+    }
+} __attribute__((packed)) sAkmSuitesList;
 
 typedef struct sNodeHostap {
     char iface_name[beerocks::message::IFACE_NAME_LENGTH];

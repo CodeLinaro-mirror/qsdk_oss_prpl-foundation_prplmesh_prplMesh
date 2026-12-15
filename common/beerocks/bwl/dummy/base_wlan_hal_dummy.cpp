@@ -418,7 +418,7 @@ bool base_wlan_hal_dummy::refresh_radio_info()
     m_radio_info.wifi6_capability     = 0;
     m_radio_info.he_mcs_set           = {};
     m_radio_info.rsn_override_support = true;
-    m_radio_info.akm_suites_support   = {true, true, true};
+    m_radio_info.akm_suites_support   = {akm::PSK, akm::SAE, akm::DPP};
 
     std::string radio_mac;
     beerocks::net::network_utils::linux_iface_get_mac(m_radio_info.iface_name, radio_mac);

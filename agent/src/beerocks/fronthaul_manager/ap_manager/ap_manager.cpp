@@ -4002,17 +4002,18 @@ void ApManager::handle_hostapd_attached()
     notification->radio_scs_support()          = ap_wlan_hal->get_radio_info().scs_supported;
 
     const auto &akm_suites_support = ap_wlan_hal->get_radio_info().akm_suites_support;
-    uint8_t akm_suites_bitmask     = 0;
-    if (akm_suites_support.psk_support) {
-        akm_suites_bitmask |= beerocks_message::eAkmSuites::eAkmSuites_psk;
+    auto &akm_suites_list          = notification->radio_akm_suites();
+    akm_suites_list.count          = 0;
+    for (const auto &selector : akm_suites_support) {
+        if (akm_suites_list.count >=
+            sizeof(akm_suites_list.suites) / sizeof(akm_suites_list.suites[0])) {
+            LOG(WARNING) << "Too many AKM suites, dropping " << bwl::akm::to_string({selector});
+            continue;
+        }
+        auto &suite = akm_suites_list.suites[akm_suites_list.count++];
+        suite.oui   = selector.oui;
+        suite.type  = selector.type;
     }
-    if (akm_suites_support.sae_support) {
-        akm_suites_bitmask |= beerocks_message::eAkmSuites::eAkmSuites_sae;
-    }
-    if (akm_suites_support.dpp_support) {
-        akm_suites_bitmask |= beerocks_message::eAkmSuites::eAkmSuites_dpp;
-    }
-    notification->radio_akm_suites_support() = akm_suites_bitmask;
 
     fill_cs_params(notification->cs_params());
 
@@ -4049,7 +4050,7 @@ void ApManager::handle_hostapd_attached()
     LOG(INFO) << " mscs_supported = " << ap_wlan_hal->get_radio_info().mscs_supported;
     LOG(INFO) << " scs_supported = " << ap_wlan_hal->get_radio_info().scs_supported;
     LOG(INFO) << " chipset_vendor = " << ap_wlan_hal->get_radio_info().chipset_vendor;
-    LOG(INFO) << " akm_suites_support = 0x" << std::hex << int(akm_suites_bitmask) << std::dec;
+    LOG(INFO) << " akm_suites_support = " << bwl::akm::to_string(akm_suites_support);
 
     copy_vaps_info_and_type(ap_wlan_hal, notification->vap_list().vaps,
                             notification->vap_type_list().vap_types);

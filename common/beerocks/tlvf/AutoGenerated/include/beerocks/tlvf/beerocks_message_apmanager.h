@@ -135,7 +135,7 @@ class cACTION_APMANAGER_JOINED_NOTIFICATION : public BaseClass
         sVapsList& vap_list();
         sVapTypesList& vap_type_list();
         uint8_t& radio_max_bss();
-        uint8_t& radio_akm_suites_support();
+        sAkmSuitesList& radio_akm_suites();
         uint8_t& radio_rsn_override_support();
         uint8_t& radio_mscs_support();
         uint8_t& radio_scs_support();
@@ -156,7 +156,7 @@ class cACTION_APMANAGER_JOINED_NOTIFICATION : public BaseClass
         sVapsList* m_vap_list = nullptr;
         sVapTypesList* m_vap_type_list = nullptr;
         uint8_t* m_radio_max_bss = nullptr;
-        uint8_t* m_radio_akm_suites_support = nullptr;
+        sAkmSuitesList* m_radio_akm_suites = nullptr;
         uint8_t* m_radio_rsn_override_support = nullptr;
         uint8_t* m_radio_mscs_support = nullptr;
         uint8_t* m_radio_scs_support = nullptr;

@@ -3651,16 +3651,15 @@ bool slave_thread::handle_cmdu_ap_manager_message(const std::string &fronthaul_i
         radio->mscs_supported = static_cast<bool>(notification->radio_mscs_support());
         radio->scs_supported  = static_cast<bool>(notification->radio_scs_support());
 
-        const uint8_t akm_suites_bitmask = notification->radio_akm_suites_support();
-        radio->akm_suites_support.psk_support =
-            (akm_suites_bitmask & beerocks_message::eAkmSuites::eAkmSuites_psk);
-        radio->akm_suites_support.sae_support =
-            (akm_suites_bitmask & beerocks_message::eAkmSuites::eAkmSuites_sae);
-        radio->akm_suites_support.dpp_support =
-            (akm_suites_bitmask & beerocks_message::eAkmSuites::eAkmSuites_dpp);
-        LOG(DEBUG) << "AKM suites support [PSK=" << radio->akm_suites_support.psk_support
-                   << ", SAE=" << radio->akm_suites_support.sae_support
-                   << ", DPP=" << radio->akm_suites_support.dpp_support << "]";
+        const auto &akm_suites_list = notification->radio_akm_suites();
+        radio->akm_suites_support.clear();
+        for (uint8_t i = 0; i < akm_suites_list.count &&
+                            i < sizeof(akm_suites_list.suites) / sizeof(akm_suites_list.suites[0]);
+             i++) {
+            radio->akm_suites_support.insert(
+                {akm_suites_list.suites[i].oui, akm_suites_list.suites[i].type});
+        }
+        LOG(DEBUG) << "AKM suites support: " << bwl::akm::to_string(radio->akm_suites_support);
 
         LOG(DEBUG) << "Radio : "
                    << beerocks::utils::convert_frequency_type_to_string(

@@ -787,27 +787,16 @@ bool base_wlan_hal_nl80211::refresh_radio_info()
                 continue;
             }
 
-            // key_mgmt is a space separated list of hostapd tokens (e.g. "WPA-PSK SAE").
-            const std::string key_mgmt = " " + key_mgmt_iter->second + " ";
-            auto has_key_mgmt          = [&key_mgmt](const char *token) {
-                return key_mgmt.find(std::string(" ") + token + " ") != std::string::npos;
-            };
-
             // OR-ing because the capability is true if at least one BSS advertises it.
-            auto &akm = m_radio_info.akm_suites_support;
-            akm.psk_support |=
-                has_key_mgmt("WPA-PSK") || has_key_mgmt("WPA-PSK-SHA256") || has_key_mgmt("FT-PSK");
-            akm.sae_support |= has_key_mgmt("SAE") || has_key_mgmt("FT-SAE") ||
-                               has_key_mgmt("SAE-EXT-KEY") || has_key_mgmt("FT-SAE-EXT-KEY");
-            akm.dpp_support |= has_key_mgmt("DPP");
+            // The exact selector of each key_mgmt token is kept (e.g. WPA-PSK-SHA256 != WPA-PSK).
+            const auto selectors = akm::from_hostapd_key_mgmt(key_mgmt_iter->second);
+            m_radio_info.akm_suites_support.insert(selectors.begin(), selectors.end());
 
             LOG(DEBUG) << "BSS " << bss_iter->second << " key_mgmt: " << key_mgmt_iter->second;
         }
 
         LOG(DEBUG) << "radio " << m_radio_info.iface_name
-                   << " AKM suites [PSK=" << m_radio_info.akm_suites_support.psk_support
-                   << ", SAE=" << m_radio_info.akm_suites_support.sae_support
-                   << ", DPP=" << m_radio_info.akm_suites_support.dpp_support << "]";
+                   << " AKM suites: " << akm::to_string(m_radio_info.akm_suites_support);
     }
 
     return true;
