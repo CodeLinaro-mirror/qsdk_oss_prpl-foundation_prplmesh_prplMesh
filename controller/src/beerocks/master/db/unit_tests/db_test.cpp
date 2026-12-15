@@ -204,7 +204,7 @@ protected:
         m_ambiorix = std::make_shared<StrictMock<beerocks::nbapi::AmbiorixMock>>();
 
         beerocks::config_file::sConfigMaster beerocks_master_conf;
-        son::db::sDbMasterConfig master_conf;
+        son::db::sDbMasterConfig master_conf{};
         beerocks::logging logger("logger", beerocks_master_conf.sLog);
         logger.set_log_level_state(beerocks::LOG_LEVEL_ERROR, true);
 

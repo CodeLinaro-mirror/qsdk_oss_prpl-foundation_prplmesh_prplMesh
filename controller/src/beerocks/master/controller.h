@@ -922,22 +922,6 @@ private:
      * @return true on success and false otherwise.
      */
     bool trigger_unassociated_sta_link_metrics_queries();
-
-    /**
-     * @brief Store the Enrollee DPP URI from a DPP Bootstrapping URI Notification.
-     *
-     * The Enrollee MAC is the backhaul STA address, else the BSSID, else the URI MAC. The entry
-     * gets the alias "auto-<mac>-<first 12 hex digits of the key hash>". dpp_onboarding_task is
-     * notified only when the stored URI set changes, so a retransmitted notification does not
-     * abort a running session.
-     *
-     * @param[in] src_mac AL MAC of the agent that sent the notification.
-     * @param[in] cmdu_rx Received DPP Bootstrapping URI Notification message.
-     * @return true if the URI was stored, false if the TLV or URI is missing or invalid, the
-     * Enrollee MAC is unknown or the store rejected the entry.
-     */
-    bool handle_cmdu_1905_dpp_bootstrapping_uri_notification(const sMacAddr &src_mac,
-                                                             ieee1905_1::CmduMessageRx &cmdu_rx);
 };
 
 } // namespace son

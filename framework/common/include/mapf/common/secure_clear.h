@@ -19,31 +19,42 @@ namespace mapf {
 namespace crypto {
 
 /**
- * @brief Overwrite a secret with zeros and empty it.
+ * @brief Irretrievably delete a secret held in a string.
  *
- * Uses OPENSSL_cleanse() so the compiler cannot drop the write.
+ * clear() only resets size(); the bytes stay in the buffer. This overwrites the
+ * whole capacity with OPENSSL_cleanse() (which the compiler may not elide),
+ * because an earlier, longer secret may sit beyond size(), and then releases it.
  *
  * @param[in,out] secret Secret to wipe. It is empty on return.
  */
 inline void secure_clear(std::string &secret)
 {
+    // Growing up to capacity() never reallocates, so the whole buffer is wiped.
+    secret.resize(secret.capacity());
     if (!secret.empty()) {
         OPENSSL_cleanse(&secret[0], secret.size());
     }
     secret.clear();
+    std::string().swap(secret);
 }
 
 /**
- * @brief Overwrite a secret byte buffer with zeros and empty it.
+ * @brief Irretrievably delete a secret held in a byte vector.
  *
- * @param[in,out] secret Secret to wipe. It is empty on return.
+ * Like the string overload, the whole capacity is wiped and then released, e.g.
+ * for the DPP Authentication secrets that Wi-Fi Easy Connect v3.0 section 6.3.4
+ * requires to be irretrievably deleted.
+ *
+ * @param[in,out] secret Secret to wipe. It is empty with no allocation on return.
  */
 template <class Alloc> void secure_clear(std::vector<uint8_t, Alloc> &secret)
 {
-    if (!secret.empty()) {
+    if (secret.capacity() > 0) {
+        secret.resize(secret.capacity());
         OPENSSL_cleanse(secret.data(), secret.size());
     }
     secret.clear();
+    std::vector<uint8_t, Alloc>(secret.get_allocator()).swap(secret);
 }
 
 /**
@@ -53,7 +64,10 @@ template <class Alloc> void secure_clear(std::vector<uint8_t, Alloc> &secret)
  */
 template <class T> class SecureClearGuard {
 public:
+    /** @brief Guard secret. It must outlive the guard. */
     explicit SecureClearGuard(T &secret) : m_secret(secret) {}
+
+    /** @brief Wipe the guarded secret with secure_clear(). */
     ~SecureClearGuard() { secure_clear(m_secret); }
 
     SecureClearGuard(const SecureClearGuard &) = delete;

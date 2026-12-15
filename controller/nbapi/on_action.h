@@ -23,6 +23,15 @@ std::vector<beerocks::nbapi::sEvents> get_events_list(void);
 std::vector<beerocks::nbapi::sFunctions> get_func_list(void);
 beerocks::nbapi::ambiorix_func_ptr get_access_point_commit(void);
 
+/**
+ * @brief Import the DPP URIs of ProvisionedDPP instances restored from saved ODL.
+ *
+ * Saved ODL is loaded with data model events off and before g_database is set, so the
+ * ProvisionedDPP event handlers never see restored instances. Call once after g_database is
+ * set and the Controller is constructed. Each URI is parsed and stored as if it was set now.
+ */
+void import_provisioned_dpp();
+
 extern son::db *g_database;
 
 /**

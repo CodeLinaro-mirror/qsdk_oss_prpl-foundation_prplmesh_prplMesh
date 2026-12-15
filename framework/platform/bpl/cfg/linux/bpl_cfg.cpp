@@ -654,6 +654,18 @@ bool cfg_get_persistent_db_aging_interval(int &persistent_db_aging_interval_sec)
     return true;
 }
 
+bool cfg_get_dpp_keystore_path(std::string &path)
+{
+    // Next to the platform DB; no fallback to non-persistent /tmp.
+    const auto install_path = mapf::utils::get_install_path();
+    if (install_path.empty()) {
+        MAPF_ERR("Install path unknown, no DPP keystore path");
+        return false;
+    }
+    path = install_path + "share/prplmesh_dpp_keystore";
+    return true;
+}
+
 bool cfg_get_link_metrics_request_interval(std::chrono::seconds &link_metrics_request_interval_sec)
 {
     int val = -1;

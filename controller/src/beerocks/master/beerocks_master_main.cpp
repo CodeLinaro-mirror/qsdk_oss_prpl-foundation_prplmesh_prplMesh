@@ -791,23 +791,24 @@ int main(int argc, char *argv[])
     }
 
     son::db master_db(master_conf, logger, tlvf::mac_from_string(bridge_info.mac), amb_dm_obj);
-    // Load DPP Configurator C-sign from DPP keystore
-    // ({install_path}/share/prplmesh_dpp_keystore, fallback /tmp/prplmesh_dpp_keystore).
-    // Generate a P-256 key first if none is stored; never into the non-persistent /tmp
-    // fallback, where it would change on every reboot.
-    if (!son::db::is_dpp_store_fallback_path(son::db::get_dpp_store_path())) {
+    // Load the DPP Configurator C-sign key from the DPP keystore (path from BPL, on persistent
+    // storage). Generate a P-256 key first if none is stored.
+    std::string dpp_keystore_path;
+    if (!beerocks::bpl::cfg_get_dpp_keystore_path(dpp_keystore_path) || dpp_keystore_path.empty()) {
+        LOG(ERROR) << "No DPP keystore path, DPP Configurator C-sign key not available";
+    } else {
+        son::db::set_dpp_store_path(dpp_keystore_path);
         bool csign_generated = false;
         std::string csign_error;
-        if (!son::controller_dpp::generate_dpp_configurator_csign_key(master_db, csign_generated,
+        if (!son::controller_dpp::generate_dpp_configurator_csign_key(csign_generated,
                                                                       csign_error)) {
             LOG(ERROR) << "DPP Configurator C-sign key generation failed: " << csign_error;
         } else if (csign_generated) {
-            LOG(INFO) << "Generated DPP Configurator C-sign key (P-256) in "
-                      << son::db::get_dpp_store_path();
+            LOG(INFO) << "Generated DPP Configurator C-sign key (P-256) in " << dpp_keystore_path;
         }
-    }
-    if (!master_db.load_dpp_configurator_csign_key_from_store()) {
-        LOG(DEBUG) << "No DPP Configurator C-sign key loaded from keystore";
+        if (!master_db.load_dpp_configurator_csign_key_from_store()) {
+            LOG(DEBUG) << "No DPP Configurator C-sign key loaded from keystore";
+        }
     }
 
 #ifdef ENABLE_NBAPI
@@ -881,6 +882,11 @@ int main(int argc, char *argv[])
 
     son::Controller controller(master_db, std::move(broker_client_factory), std::move(ucc_server),
                                std::move(cmdu_server), timer_manager, event_loop);
+
+#ifdef ENABLE_NBAPI
+    // Needs g_database and the Controller context, so it runs after both are set.
+    prplmesh::controller::actions::import_provisioned_dpp();
+#endif
 
     if (master_conf.management_mode != BPL_MGMT_MODE_NOT_MULTIAP &&
         !amb_dm_obj->set_current_time(DATAELEMENTS_ROOT_DM ".Network")) {

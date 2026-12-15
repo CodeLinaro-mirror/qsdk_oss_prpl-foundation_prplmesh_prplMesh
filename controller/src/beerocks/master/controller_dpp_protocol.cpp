@@ -9,9 +9,9 @@
 #include "controller_dpp_protocol.h"
 #include "dpp/dpp_gas.h"
 #include "dpp/dpp_internal.h"
-#include "dpp/dpp_secure_clear.h"
 #include <mapf/common/base64url.h>
 #include <mapf/common/encryption.h>
+#include <mapf/common/secure_clear.h>
 
 #include <json-c/json.h>
 #include <openssl/bn.h>
@@ -35,6 +35,8 @@
 
 namespace son {
 namespace controller_dpp {
+
+using mapf::crypto::secure_clear;
 
 DppConfiguratorSession::~DppConfiguratorSession() { reset(); }
 
@@ -213,20 +215,37 @@ bool DppConfiguratorSession::handle_authentication_response(
     }
     // Wi-Fi Easy Connect v3.0 section 6.3.4: k1 is deleted upon processing the
     // Authentication Response, and M, N, k1 and k2 on protocol completion.
-    // Callers abort the session on any failure, so erase them (and bk) on
-    // every exit; a failed exchange also drops ke. A future
-    // STATUS_RESPONSE_PENDING path would have to keep k1 for the follow-up
-    // Authentication Response.
+    // The Request went out through every Agent, so a stray or late Response (for another
+    // Enrollee, or to a replaced Request) may arrive first. Until a Response proves it answers
+    // this Request (it unwraps with k2 to our I-nonce, or refuses it with our R-bootstrap
+    // hash), only drop what it produced and keep M and k1 for the real one. From then on,
+    // erase them (and bk) on every exit; a failed exchange also drops ke. A future
+    // STATUS_RESPONSE_PENDING path would have to keep k1 for the follow-up Response.
+    // The flag lives in this function so a later write is visible to the eraser.
+    // cppcheck does not treat a write to a local-class member as a use of that member.
+    bool answers_request             = false;
+    bool *const answers_request_flag = &answers_request;
     struct IntermediatesEraser {
         DppConfiguratorSession &session;
+        bool *answers_request;
+        IntermediatesEraser(DppConfiguratorSession &session_, bool *answers_request_)
+            : session(session_), answers_request(answers_request_)
+        {
+        }
         ~IntermediatesEraser()
         {
+            if (!*answers_request) {
+                session.m_peer_protocol_key.reset(nullptr);
+                secure_clear(session.m_nx);
+                secure_clear(session.m_k2);
+                return;
+            }
             session.erase_authentication_intermediates();
             if (!session.m_authentication_success) {
                 secure_clear(session.m_ke);
             }
         }
-    } eraser{*this};
+    } eraser{*this, answers_request_flag};
 
     const uint8_t *dpp_header = nullptr;
     const uint8_t *attrs      = nullptr;
@@ -251,20 +270,15 @@ bool DppConfiguratorSession::handle_authentication_response(
         error = "DPP Authentication Response missing status";
         return false;
     }
-    if (status.data[0] != k_dpp_status_ok) {
-        error = "DPP Authentication Response returned non-OK status";
-        return false;
-    }
-
     DppAttributeView r_bootstrap_hash;
-    if (!parse_required_attr(attrs, attrs_before_len, k_dpp_attr_r_bootstrap_hash,
-                             m_peer_bootstrap_hash.size(), r_bootstrap_hash) ||
-        !std::equal(m_peer_bootstrap_hash.begin(), m_peer_bootstrap_hash.end(),
-                    r_bootstrap_hash.data)) {
-        error = "DPP Authentication Response bootstrap hash mismatch";
-        return false;
-    }
-
+    const bool our_enrollee =
+        parse_required_attr(attrs, attrs_before_len, k_dpp_attr_r_bootstrap_hash,
+                            m_peer_bootstrap_hash.size(), r_bootstrap_hash) &&
+        std::equal(m_peer_bootstrap_hash.begin(), m_peer_bootstrap_hash.end(),
+                   r_bootstrap_hash.data);
+    // Checked before the status: R-bootstrap hash is public (sent in every chirp), but our
+    // I-bootstrap hash is new per Request, so a non-OK Response to an older Request (or a
+    // forged one) must not end this exchange.
     DppAttributeView i_bootstrap_hash;
     if (get_dpp_attr(attrs, attrs_before_len, k_dpp_attr_i_bootstrap_hash, i_bootstrap_hash)) {
         if (m_own_bootstrap_hash.empty() || i_bootstrap_hash.len != m_own_bootstrap_hash.size() ||
@@ -275,11 +289,23 @@ bool DppConfiguratorSession::handle_authentication_response(
             return false;
         }
     }
+    if (status.data[0] != k_dpp_status_ok) {
+        error = "DPP Authentication Response returned non-OK status";
+        // Our Enrollee refused the Request: the exchange is over.
+        *answers_request_flag = our_enrollee;
+        return false;
+    }
+    if (!our_enrollee) {
+        error = "DPP Authentication Response bootstrap hash mismatch";
+        return false;
+    }
 
+    // Committed only on success, so a dropped Response cannot lower it.
+    uint8_t peer_version = m_version;
     DppAttributeView version;
     if (get_dpp_attr(attrs, attrs_before_len, k_dpp_attr_protocol_version, version) &&
         version.data && version.len >= 1 && version.data[0] > 0) {
-        m_version = std::min<uint8_t>(m_version, version.data[0]);
+        peer_version = std::min<uint8_t>(m_version, version.data[0]);
     }
 
     DppAttributeView r_protocol_key;
@@ -326,6 +352,7 @@ bool DppConfiguratorSession::handle_authentication_response(
         error = "DPP Authentication Response nonce mismatch";
         return false;
     }
+    *answers_request_flag = true;
     if ((r_capab.data[0] & k_dpp_role_mask) != k_dpp_capab_enrollee) {
         error = "DPP peer did not select Enrollee role";
         return false;
@@ -414,6 +441,7 @@ bool DppConfiguratorSession::handle_authentication_response(
     append_dpp_attr(auth_confirm_frame, k_dpp_attr_wrapped_data, confirm_wrapped.data(),
                     confirm_wrapped.size());
 
+    m_version                = peer_version;
     m_authentication_success = true;
     return true;
 }
