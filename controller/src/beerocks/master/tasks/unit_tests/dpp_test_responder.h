@@ -20,6 +20,12 @@ namespace dpp_test {
 // the configurator still validates the real ECDH/AES-SIV exchange.
 class Responder {
 public:
+    /**
+     * @brief Generate the bootstrap and protocol keys of the test Responder.
+     *
+     * @param[out] public_key Base64url DER of the bootstrap public key.
+     * @return Assertion result; failure if key generation or encoding fails.
+     */
     ::testing::AssertionResult init(std::string &public_key)
     {
         using namespace son::controller_dpp;
@@ -39,6 +45,13 @@ public:
         return ::testing::AssertionSuccess();
     }
 
+    /**
+     * @brief Decrypt an Authentication Request and build the matching Authentication Response.
+     *
+     * @param[in] request Authentication Request frame.
+     * @param[out] response Resulting Authentication Response frame.
+     * @return Assertion result; failure if any decryption, derivation or encryption step fails.
+     */
     ::testing::AssertionResult respond(const std::vector<uint8_t> &request,
                                        std::vector<uint8_t> &response)
     {
@@ -108,6 +121,13 @@ public:
         return ::testing::AssertionSuccess();
     }
 
+    /**
+     * @brief Build an encrypted Configuration Request (Wrapped Data attribute only).
+     *
+     * @param[out] request Resulting Configuration Request attributes.
+     * @param[in] json Configuration Attributes Object JSON text.
+     * @return Assertion result; failure if wrapping fails.
+     */
     ::testing::AssertionResult configuration_request(
         std::vector<uint8_t> &request,
         const std::string &json = R"({"name":"Task test","wi-fi_tech":"map","netRole":"mapAgent"})")
@@ -126,7 +146,14 @@ public:
         return ::testing::AssertionSuccess();
     }
 
-    /** Decrypt a direct (non-GAS) Configuration Response built by the configurator. */
+    /**
+     * @brief Decrypt a direct (non-GAS) Configuration Response built by the configurator.
+     *
+     * @param[in] response Configuration Response attributes.
+     * @param[out] first_object First Configuration Object JSON text.
+     * @param[out] send_conn_status Whether the Send Connection Status attribute is present.
+     * @return Assertion result; failure if the response is invalid or cannot be decrypted.
+     */
     ::testing::AssertionResult configuration_response(const std::vector<uint8_t> &response,
                                                       std::string &first_object,
                                                       bool &send_conn_status)
@@ -154,7 +181,14 @@ public:
             get_dpp_attr(clear.data(), clear.size(), k_dpp_attr_send_conn_status, conn_status);
         return ::testing::AssertionSuccess();
     }
-    /** Enrollee DPP Configuration Result carrying the given status. */
+
+    /**
+     * @brief Build an Enrollee DPP Configuration Result carrying the given status.
+     *
+     * @param[in] status DPP Status value.
+     * @param[out] frame Resulting Configuration Result frame.
+     * @return Assertion result; failure if wrapping fails.
+     */
     ::testing::AssertionResult configuration_result(uint8_t status, std::vector<uint8_t> &frame)
     {
         using namespace son::controller_dpp;
@@ -165,7 +199,13 @@ public:
         return result_frame(k_dpp_configuration_result, clear, frame);
     }
 
-    /** Enrollee DPP Connection Status Result with the given JSON result code. */
+    /**
+     * @brief Build an Enrollee DPP Connection Status Result with the given JSON result code.
+     *
+     * @param[in] result Value of the "result" JSON field.
+     * @param[out] frame Resulting Connection Status Result frame.
+     * @return Assertion result; failure if wrapping fails.
+     */
     ::testing::AssertionResult connection_status_result(uint8_t result, std::vector<uint8_t> &frame)
     {
         using namespace son::controller_dpp;
@@ -179,8 +219,17 @@ public:
     }
 
 private:
-    // Public Action prefix + Wrapped Data. The AD is the DPP header and the (empty) attribute
-    // list before Wrapped Data, matching the configurator's unwrap of the result frames.
+    /**
+     * @brief Build a Public Action prefix + Wrapped Data frame.
+     *
+     * The associated data is the DPP header and the (empty) attribute list before Wrapped
+     * Data, matching the configurator's unwrap of the result frames.
+     *
+     * @param[in] type DPP Public Action frame type.
+     * @param[in] clear Cleartext attributes to encrypt.
+     * @param[out] frame Resulting frame.
+     * @return Assertion result; failure if wrapping fails.
+     */
     ::testing::AssertionResult result_frame(uint8_t type, const std::vector<uint8_t> &clear,
                                             std::vector<uint8_t> &frame)
     {

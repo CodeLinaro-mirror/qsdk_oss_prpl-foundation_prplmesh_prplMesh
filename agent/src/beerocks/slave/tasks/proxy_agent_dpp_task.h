@@ -12,9 +12,28 @@ class slave_thread;
 
 class ProxyAgentDppTask : public Task {
 public:
+    /**
+     * @brief Create the Proxy Agent DPP task.
+     *
+     * @param[in] btl_ctx Slave thread used to reach the ap_manager and the Controller.
+     * @param[in] cmdu_tx CMDU transmit buffer shared with the slave thread.
+     */
     ProxyAgentDppTask(slave_thread &btl_ctx, ieee1905_1::CmduMessageTx &cmdu_tx);
+
+    /** @brief Destroy the task. */
     ~ProxyAgentDppTask() {}
 
+    /**
+     * @brief Handle DPP related CMDUs (DPP CCE Indication, Chirp Notification, Proxied Encap DPP).
+     *
+     * @param[in] cmdu_rx Received CMDU.
+     * @param[in] iface_index Index of the interface the CMDU arrived on.
+     * @param[in] dst_mac Destination MAC address of the CMDU.
+     * @param[in] src_mac Source MAC address of the CMDU.
+     * @param[in] fd File descriptor of the socket the CMDU arrived on.
+     * @param[in] beerocks_header Beerocks header of the CMDU, if any.
+     * @return true if the message was handled by this task, false otherwise.
+     */
     bool handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx, uint32_t iface_index,
                      const sMacAddr &dst_mac, const sMacAddr &src_mac, int fd,
                      std::shared_ptr<beerocks_header> beerocks_header) override;
@@ -25,26 +44,27 @@ private:
     int active_onboarding_ap_manager_fd = beerocks::net::FileDescriptor::invalid_descriptor;
 
     /**
-     * @brief Parse DPP CCE Indication message.
+     * @brief Handle a DPP CCE Indication message by forwarding it to the ap_manager of every
+     * radio.
      *
-     * @param cmdu_rx Received CMDU.
-     * @return true on success, otherwise false.
+     * @param[in] cmdu_rx Received CMDU.
      */
     void handle_dpp_cce_indication(ieee1905_1::CmduMessageRx &cmdu_rx);
 
     /**
-     * @brief Parse Chirp Notification Message.
+     * @brief Handle a Chirp Notification message received from the ap_manager and forward it
+     * to the Controller.
      *
-     * @param cmdu_rx Received CMDU.
-     * @return true on success, otherwise false.
+     * @param[in] cmdu_rx Received CMDU, must contain a DPP Chirp Value TLV.
      */
     void handle_chirp_notification(ieee1905_1::CmduMessageRx &cmdu_rx);
 
     /**
-     * @brief Parse Proxied Encap DPP Message.
+     * @brief Handle a Proxied Encap DPP message.
      *
-     * @param cmdu_rx Received CMDU.
-     * @return true on success, otherwise false.
+     * @param[in] fd File descriptor of the socket the message arrived on.
+     * @param[in] src_mac Source MAC address of the message (Controller bridge MAC or Agent).
+     * @param[in] cmdu_rx Received CMDU, must contain a 1905 Encap DPP TLV.
      */
     void handle_proxied_encap_dpp(int fd, const sMacAddr &src_mac,
                                   ieee1905_1::CmduMessageRx &cmdu_rx);

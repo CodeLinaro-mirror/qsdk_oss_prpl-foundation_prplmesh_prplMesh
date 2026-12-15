@@ -156,6 +156,16 @@ bool cfg_set_daisy_chaining_disabled(bool daisy_chaining_disabled)
     return set_controller_config_param("DaisyChainingDisabled", daisy_chaining_disabled);
 }
 
+bool cfg_get_enable_dpp_cce(bool &enable_dpp_cce)
+{
+    return read_controller_config_param("EnableDPPCCE", enable_dpp_cce);
+}
+
+bool cfg_set_enable_dpp_cce(bool enable_dpp_cce)
+{
+    return set_controller_config_param("EnableDPPCCE", enable_dpp_cce);
+}
+
 bool cfg_get_client_11k_roaming(bool &eleven_k_roaming)
 {
     return read_controller_config_param("Client11kRoamingEnabled", eleven_k_roaming);

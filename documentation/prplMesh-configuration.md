@@ -64,6 +64,7 @@ All Controller config options are located in path:
 | `DFSReentryEnabled`                           | bool   | false         | Currently not used; placeholder for DFS reentry.                            |
 | `DFSTaskEnabled`                              | bool   | false         | Currently not used; placeholder for DFS task.                               |
 | `DaisyChainingDisabled`                       | bool   | false         | Prevents sending credentials to extenders if enabled.                       |
+| `EnableDPPCCE`                                | bool   | true          | Advertise the DPP CCE from start; if false, only once the first DPP URI is stored. |
 | `DiagnosticsMeasurements`                     | bool   | true          | Enables diagnostics measurement via statistics polling.                     |
 | `DiagnosticsMeasurementsRate`                 | uint32 | 10            | Measurement request interval (seconds) to known agents.                     |
 | `UnsuccessfulAssocReportPolicy`               | bool   | true          | Enables reporting for unsuccessful STA associations.                        |

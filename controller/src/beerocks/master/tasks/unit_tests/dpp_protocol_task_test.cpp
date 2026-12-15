@@ -52,6 +52,12 @@ bool son_actions::send_cmdu_to_agent(const sMacAddr &destination,
 // Ages the Authentication Request timer so the 5 s takeover rule is tested without sleeping.
 class DppProtocolTaskTestPeer {
 public:
+    /**
+     * @brief Move the Authentication Request timestamp into the past.
+     *
+     * @param[in,out] task Protocol task whose session timer is modified.
+     * @param[in] age Amount of time to subtract from the request-sent timestamp.
+     */
     static void age_auth_request(dpp_protocol_task &task, std::chrono::milliseconds age)
     {
         task.m_session.auth_request_sent_at -= age;
@@ -79,6 +85,13 @@ protected:
         agent->dpp_onboarding_support = true;
     }
 
+    /**
+     * @brief Add the "protocol-test" bootstrap entry to the database.
+     *
+     * @param[in] onboarded Initial onboarded state of the entry.
+     * @param[in] public_key Base64url bootstrap public key; a fresh key is generated if empty.
+     * @param[in] with_mac Include the Enrollee MAC ("M:020000000002;") in the URI.
+     */
     void insert_bootstrap(bool onboarded = false, std::string public_key = {}, bool with_mac = true)
     {
         if (public_key.empty()) {
@@ -102,15 +115,27 @@ protected:
         info.onboarded = onboarded;
         ASSERT_TRUE(database->add_dpp_bootstrap_info(std::move(info), error)) << error;
     }
+
+    /**
+     * @brief Dispatch the built message from the test Agent and check the handler result.
+     *
+     * @param[in] expected Expected handler return value.
+     */
     void dispatch(bool expected) { dispatch_from(agent_mac, expected); }
 
-    /** Pretend the pending Authentication Request was sent @a age ago. */
+    /**
+     * @brief Pretend the pending Authentication Request was sent @a age ago.
+     *
+     * @param[in] age Time elapsed since the request was sent.
+     */
     void age_auth_request(std::chrono::milliseconds age)
     {
         son::DppProtocolTaskTestPeer::age_auth_request(*protocol, age);
     }
 
-    /** Expect the last CMDU sent to be a Proxied Encap DPP Authentication Request. */
+    /**
+     * @brief Expect the last CMDU sent to be a Proxied Encap DPP Authentication Request.
+     */
     void expect_last_sent_auth_request()
     {
         ieee1905_1::CmduMessageRx rx(transport.wire.data(), transport.wire.size());
@@ -121,6 +146,12 @@ protected:
         EXPECT_EQ(wfa_map::tlv1905EncapDpp::DPP_AUTHENTICATION_REQUEST, encap->frame_type());
     }
 
+    /**
+     * @brief Finalize the incoming message, dispatch it from a source and check the result.
+     *
+     * @param[in] src_mac MAC address of the sender.
+     * @param[in] expected Expected handler return value.
+     */
     void dispatch_from(const sMacAddr &src_mac, bool expected)
     {
         ASSERT_TRUE(incoming.finalize());
@@ -129,6 +160,11 @@ protected:
         EXPECT_EQ(expected, protocol->handle_ieee1905_1_msg(src_mac, rx));
     }
 
+    /**
+     * @brief Build a Chirp Notification for the "protocol-test" bootstrap entry.
+     *
+     * @param[in] valid Value of the Hash Validity flag.
+     */
     void add_chirp(bool valid = true)
     {
         ASSERT_TRUE(incoming.create(1, MessageType::CHIRP_NOTIFICATION_MESSAGE));
@@ -140,6 +176,15 @@ protected:
         ASSERT_TRUE(chirp->set_hash(info->chirp_hash.data(), info->chirp_hash.size()));
     }
 
+    /**
+     * @brief Build a Proxied Encap DPP message.
+     *
+     * @param[in] frame_type 1905 Encap DPP frame type.
+     * @param[in] gas true if the encapsulated frame is a GAS frame.
+     * @param[in] frame Encapsulated frame bytes.
+     * @param[in] mid CMDU message id.
+     * @param[in] enrollee Enrollee MAC address, or nullptr to omit it.
+     */
     void add_proxied(uint8_t frame_type, bool gas, const std::vector<uint8_t> &frame, uint16_t mid,
                      const sMacAddr *enrollee)
     {
@@ -155,6 +200,12 @@ protected:
         ASSERT_TRUE(encap->set_encapsulated_frame(frame.data(), frame.size()));
     }
 
+    /**
+     * @brief Build a Direct Encap DPP message.
+     *
+     * @param[in] frame Encapsulated DPP frame bytes.
+     * @param[in] mid CMDU message id.
+     */
     void add_direct(const std::vector<uint8_t> &frame, uint16_t mid)
     {
         ASSERT_TRUE(incoming.create(mid, MessageType::DIRECT_ENCAP_DPP_MESSAGE));
@@ -163,7 +214,11 @@ protected:
         ASSERT_TRUE(tlv->set_dpp_frame(frame.data(), frame.size()));
     }
 
-    /** Enrollee MAC Address Present flag of the last Proxied Encap DPP CMDU sent. */
+    /**
+     * @brief Get the Enrollee MAC Address Present flag of the last Proxied Encap DPP CMDU sent.
+     *
+     * @return The flag value; false (with a recorded failure) if the CMDU is unexpected.
+     */
     bool last_sent_enrollee_mac_present()
     {
         auto wire = transport.wire;
@@ -180,7 +235,12 @@ protected:
         return encap->frame_flags().enrollee_mac_address_present;
     }
 
-    /** DPP frame carried by the last CMDU sent by the task (empty on type mismatch). */
+    /**
+     * @brief Get the DPP frame carried by the last CMDU sent by the task.
+     *
+     * @param[in] type Expected message type of the last CMDU.
+     * @return Encapsulated DPP frame bytes, empty on type mismatch.
+     */
     std::vector<uint8_t> last_sent_frame(MessageType type)
     {
         std::vector<uint8_t> frame;
@@ -205,7 +265,13 @@ protected:
         return frame;
     }
 
-    /** GAS Initial Request (Action, Dialog Token, Advertisement Protocol, Query Request). */
+    /**
+     * @brief Build a GAS Initial Request (Action, Dialog Token, Advertisement Protocol, Query).
+     *
+     * @param[in] attrs DPP attributes carried in the Query Request.
+     * @param[in] token Dialog Token.
+     * @return GAS Initial Request frame.
+     */
     static std::vector<uint8_t> gas_request(const std::vector<uint8_t> &attrs, uint8_t token)
     {
         std::vector<uint8_t> frame{0x0A, token, 0x6C, 0x08, 0x7f, 0xdd,
@@ -216,7 +282,9 @@ protected:
         return frame;
     }
 
-    /** Chirp -> Authentication Request -> Response -> Confirm through the Proxy Agent. */
+    /**
+     * @brief Run Chirp -> Authentication Request -> Response -> Confirm through the Proxy Agent.
+     */
     void authenticate_proxied()
     {
         std::string key;
@@ -241,7 +309,12 @@ protected:
         EXPECT_EQ(dpp::k_dpp_authentication_confirm, auth_confirm[7]);
     }
 
-    /** GAS Configuration Request -> staged Configuration Response through the Proxy Agent. */
+    /**
+     * @brief Run GAS Configuration Request -> staged Configuration Response via the Proxy Agent.
+     *
+     * @param[out] gas GAS Initial Request sent by the Enrollee.
+     * @param[out] gas_response GAS Initial Response frame sent by the task.
+     */
     void configure_proxied(std::vector<uint8_t> &gas, std::vector<uint8_t> &gas_response)
     {
         std::vector<uint8_t> attrs;
@@ -862,5 +935,34 @@ TEST_F(DppProtocolTaskTest, UnsolicitedDirectEncapIsRejectedWithoutReply)
     dispatch(false);
     EXPECT_EQ(1U, transport.calls);
 }
+
+// No Enrollee MAC known (no URI M:, no chirp MAC): a chirp right after the Configuration Result
+// is ignored, but only for a limited time.
+TEST_F(DppProtocolTaskTest, OnboardedBootstrapWithoutMacIgnoredWithinWindow)
+{
+    insert_bootstrap(true, {}, false);
+    ASSERT_FALSE(HasFatalFailure());
+    database->get_dpp_bootstrap_info("protocol-test")->onboarded_time =
+        std::chrono::steady_clock::now();
+    add_chirp();
+    ASSERT_FALSE(HasFatalFailure());
+    dispatch(true);
+    EXPECT_EQ(0U, transport.calls);
+    EXPECT_TRUE(database->get_dpp_bootstrap_info("protocol-test")->onboarded);
+}
+
+TEST_F(DppProtocolTaskTest, OnboardedBootstrapWithoutMacOnboardsAgainAfterWindow)
+{
+    insert_bootstrap(true, {}, false);
+    ASSERT_FALSE(HasFatalFailure());
+    database->get_dpp_bootstrap_info("protocol-test")->onboarded_time =
+        std::chrono::steady_clock::now() - std::chrono::minutes(10);
+    add_chirp();
+    ASSERT_FALSE(HasFatalFailure());
+    dispatch(true);
+    ASSERT_EQ(1U, transport.calls);
+    EXPECT_FALSE(database->get_dpp_bootstrap_info("protocol-test")->onboarded);
+}
+
 // namespace
 } // namespace

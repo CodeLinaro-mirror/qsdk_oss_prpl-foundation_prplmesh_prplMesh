@@ -22,15 +22,24 @@ public:
     ///
     /// @brief trim whitespace in place from the head of a string.
     ///
+    /// @param[in,out] str String to trim.
+    /// @param[in] additional_chars Extra characters to trim besides whitespace.
+    ///
     static void ltrim(std::string &, const std::string &additional_chars = std::string());
 
     ///
     /// @brief trim whitespace in place from the tail of a string.
     ///
+    /// @param[in,out] str String to trim.
+    /// @param[in] additional_chars Extra characters to trim besides whitespace.
+    ///
     static void rtrim(std::string &, const std::string &additional_chars = std::string());
 
     ///
     /// @brief trim whitespace in place from the head and tail of a string.
+    ///
+    /// @param[in,out] str String to trim.
+    /// @param[in] additional_chars Extra characters to trim besides whitespace.
     ///
     static void trim(std::string &, const std::string &additional_chars = std::string());
 
@@ -63,14 +72,30 @@ public:
     static bool is_empty(const std::string &);
 
     ///
-    /// @brief get a head and tail trimmed substring from provided string
+    /// @brief convert a boolean to its string representation
     ///
+    /// @param[in] val Boolean value.
     /// @return string representation of the boolean value ["true" | "false"]
     ///
     static std::string bool_str(bool val);
 
+    /**
+     * @brief Split a string on a delimiter character.
+     *
+     * @param[in] s String to split.
+     * @param[in] delim Delimiter character.
+     * @return The tokens between delimiters; empty tokens in the middle are kept, a trailing
+     * empty token is not.
+     */
     static std::vector<std::string> str_split(const std::string &s, char delim);
 
+    /**
+     * @brief Compare two strings for equality, ignoring ASCII case.
+     *
+     * @param[in] lstr First string.
+     * @param[in] rstr Second string.
+     * @return true if both strings have the same length and equal characters ignoring case.
+     */
     static bool case_insensitive_compare(const std::string &, const std::string &);
 
     /**
@@ -87,6 +112,18 @@ public:
 #define __builtin_LINE() __LINE__
 #endif
 
+    /**
+     * @brief Convert a decimal string to a 64-bit integer.
+     *
+     * Leading and trailing whitespace is ignored. An empty string, a string with characters
+     * other than '-' and digits, or a failed conversion is logged as a warning (naming the
+     * caller) and yields 0.
+     *
+     * @param[in] str String to convert.
+     * @param[in] calling_file Source file of the caller, for the warning log (default: caller).
+     * @param[in] calling_line Source line of the caller, for the warning log (default: caller).
+     * @return The converted value, or 0 on failure.
+     */
     static int64_t stoi(const std::string &str, const char *calling_file = __builtin_FILE(),
                         int calling_line = __builtin_LINE());
 
@@ -113,6 +150,15 @@ public:
         return data;
     }
 
+    /**
+     * @brief Convert an integer to a lowercase hexadecimal string, left padded with zeroes.
+     *
+     * For example, (255, 4) gives "00ff" and (255, 1) gives "ff".
+     *
+     * @param[in] integer Value to convert.
+     * @param[in] number_of_digits Minimum number of digits in the result.
+     * @return Hexadecimal string.
+     */
     static std::string int_to_hex_string(const unsigned int integer,
                                          const uint8_t number_of_digits);
 
@@ -139,7 +185,7 @@ public:
     /**
      * @brief Convert bytes string to a string, e.g. "7072706c4d657368" -> "prplMesh".
      * 
-     * @param byte_string Bytes string.
+     * @param [in] bytes_string Bytes string.
      * @return std::string Converted string.
      */
     static std::string bytes_string_to_string(const std::string &bytes_string);
@@ -155,6 +201,15 @@ public:
      */
     static bool base64_url_decode(const std::string &input, std::string &output);
 
+    /**
+     * @brief Copy a C string into a fixed-size buffer, always null terminating it.
+     *
+     * If @a src does not fit, it is truncated and an error is logged.
+     *
+     * @param[out] dst Destination buffer.
+     * @param[in] src Null-terminated source string.
+     * @param[in] dst_len Size of @a dst in bytes.
+     */
     static void copy_string(char *dst, const char *src, size_t dst_len);
 };
 } // namespace beerocks

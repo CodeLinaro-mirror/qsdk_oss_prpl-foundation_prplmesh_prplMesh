@@ -116,6 +116,16 @@ public:
      * @brief Clear session + Configurator crypto state (URI replace / success / fail cleanup).
      */
     void reset_session();
+
+    /**
+     * @brief Tell whether the URI of the active session was removed or replaced.
+     *
+     * @return true if a session is active (a URI was matched) and its entry is gone from the
+     *         store or now has a different public key; false when no session is active or the
+     *         entry is unchanged.
+     */
+    bool matched_bootstrap_lost() const;
+
     /**
      * @brief Wire progress events into dpp_onboarding_task via task_pool::push_event.
      *
@@ -314,6 +324,10 @@ private:
      * The Enrollee MAC is taken from the Chirp Notification, else from the URI M: field,
      * else from the onboarding session. The entry is onboarded again only when that MAC is
      * not a connected station in the current topology (backhaul lost, re-chirping).
+     *
+     * When no Enrollee MAC is known, presence cannot be checked: the chirp is ignored only for
+     * a limited time after the Configuration Result (see k_onboarded_no_mac_ignore in the
+     * .cpp), then the entry is onboarded again.
      *
      * @param[in] info Onboarded bootstrapping entry the chirp matched.
      * @param[in] chirp_enrollee Enrollee MAC from the Chirp Notification, ZERO_MAC if absent.

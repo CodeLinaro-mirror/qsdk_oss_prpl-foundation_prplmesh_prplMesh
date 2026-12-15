@@ -34,6 +34,12 @@ constexpr size_t k_hash_len               = 32;
 constexpr size_t k_nonce_len              = 16;
 constexpr uint8_t k_status_not_compatible = 0x01;
 
+/**
+ * @brief Copy the bytes referenced by an attribute view.
+ *
+ * @param[in] view Attribute view to copy.
+ * @return Vector holding a copy of the viewed bytes.
+ */
 std::vector<uint8_t> view_bytes(const DppAttributeView &view)
 {
     return std::vector<uint8_t>(view.data, view.data + view.len);
@@ -46,8 +52,24 @@ size_t g_non_zero_bytes_freed = 0;
 template <class T> struct RecordingAllocator {
     using value_type     = T;
     RecordingAllocator() = default;
+
+    /** @brief Converting copy constructor; the allocator is stateless. */
     template <class U> RecordingAllocator(const RecordingAllocator<U> &) {}
+
+    /**
+     * @brief Allocate raw storage for @a n objects.
+     *
+     * @param[in] n Number of objects.
+     * @return Pointer to uninitialized storage.
+     */
     T *allocate(std::size_t n) { return static_cast<T *>(::operator new(n * sizeof(T))); }
+
+    /**
+     * @brief Release storage and record the deallocation.
+     *
+     * @param[in] p Storage returned by allocate().
+     * @param[in] n Number of objects originally requested.
+     */
     void deallocate(T *p, std::size_t n)
     {
         const auto *bytes = reinterpret_cast<const uint8_t *>(p);
@@ -57,16 +79,29 @@ template <class T> struct RecordingAllocator {
         ::operator delete(p);
     }
 };
+
+/**
+ * @brief All RecordingAllocator instances compare equal.
+ *
+ * @return Always true.
+ */
 template <class T, class U>
 bool operator==(const RecordingAllocator<T> &, const RecordingAllocator<U> &)
 {
     return true;
 }
+
+/**
+ * @brief All RecordingAllocator instances compare equal, so none differ.
+ *
+ * @return Always false.
+ */
 template <class T, class U>
 bool operator!=(const RecordingAllocator<T> &, const RecordingAllocator<U> &)
 {
     return false;
 }
+
 using RecordedBytes = std::vector<uint8_t, RecordingAllocator<uint8_t>>;
 
 class SecureClearTest : public ::testing::Test {
@@ -127,6 +162,12 @@ using ::testing::AssertionSuccess;
 // built from the same primitives, to drive DppConfiguratorSession.
 class TestResponder {
 public:
+    /**
+     * @brief Generate the Responder's bootstrap and protocol keys.
+     *
+     * @param[out] bootstrap_key_b64 Base64url DER of the bootstrap public key.
+     * @return Assertion result describing success or the failing step.
+     */
     AssertionResult init(std::string &bootstrap_key_b64)
     {
         if (!generate_ec_key(k_curve_nid, m_bootstrap_key) ||
@@ -145,6 +186,12 @@ public:
         return AssertionSuccess();
     }
 
+    /**
+     * @brief Validate an Authentication Request and derive the Responder session keys.
+     *
+     * @param[in] request Authentication Request frame.
+     * @return Assertion result describing success or the failing step.
+     */
     AssertionResult process_request(const std::vector<uint8_t> &request)
     {
         const uint8_t *hdr   = nullptr;
@@ -191,6 +238,13 @@ public:
         return AssertionSuccess();
     }
 
+    /**
+     * @brief Build an encrypted Authentication Response.
+     *
+     * @param[in] status DPP Status value to send.
+     * @param[out] frame Resulting Authentication Response frame.
+     * @return Assertion result describing success or the failing step.
+     */
     AssertionResult build_response(uint8_t status, std::vector<uint8_t> &frame)
     {
         std::vector<uint8_t> nx;
@@ -249,6 +303,12 @@ public:
         return AssertionSuccess();
     }
 
+    /**
+     * @brief Verify the controller's Authentication Confirm frame.
+     *
+     * @param[in] confirm Authentication Confirm frame.
+     * @return Assertion result describing success or the failing step.
+     */
     AssertionResult verify_confirm(const std::vector<uint8_t> &confirm)
     {
         const uint8_t *hdr   = nullptr;
@@ -291,7 +351,12 @@ public:
         return AssertionSuccess();
     }
 
-    // Raw DPP attributes, as carried in a GAS Configuration Request query.
+    /**
+     * @brief Build raw DPP attributes, as carried in a GAS Configuration Request query.
+     *
+     * @param[out] request Resulting encrypted Configuration Request attributes.
+     * @return Assertion result describing success or the failing step.
+     */
     AssertionResult build_config_request(std::vector<uint8_t> &request)
     {
         static const std::string config_attr =
@@ -313,6 +378,12 @@ public:
         return AssertionSuccess();
     }
 
+    /**
+     * @brief Verify the Configuration Response attributes.
+     *
+     * @param[in] response Configuration Response attributes.
+     * @return Assertion result describing success or the failing step.
+     */
     AssertionResult verify_config_response(const std::vector<uint8_t> &response)
     {
         DppAttributeView status;
@@ -338,6 +409,14 @@ public:
     }
 
 private:
+    /**
+     * @brief Get the x-coordinates of the protocol and bootstrap public keys.
+     *
+     * @param[out] pi_x Initiator protocol key x-coordinate.
+     * @param[out] pr_x Responder protocol key x-coordinate.
+     * @param[out] br_x Responder bootstrap key x-coordinate.
+     * @return true on success, false otherwise.
+     */
     bool public_x(std::vector<uint8_t> &pi_x, std::vector<uint8_t> &pr_x,
                   std::vector<uint8_t> &br_x) const
     {
@@ -368,7 +447,9 @@ protected:
         ASSERT_TRUE(m_responder.process_request(m_auth_request));
     }
 
-    // Valid Authentication Response -> Confirm the Responder accepts.
+    /**
+     * @brief Run a valid Authentication Response -> Confirm exchange the Responder accepts.
+     */
     void authenticate()
     {
         ASSERT_TRUE(m_responder.build_response(k_dpp_status_ok, m_auth_response));
@@ -379,8 +460,12 @@ protected:
         ASSERT_TRUE(m_responder.verify_confirm(confirm));
     }
 
-    // Authentication Response with a non-OK status, as from an Enrollee
-    // that cannot act in the requested role.
+    /**
+     * @brief Send an Authentication Response with a non-OK status, as from an Enrollee
+     *        that cannot act in the requested role.
+     *
+     * @param[out] error Error reported by the session.
+     */
     void fail_authentication(std::string &error)
     {
         std::vector<uint8_t> response;

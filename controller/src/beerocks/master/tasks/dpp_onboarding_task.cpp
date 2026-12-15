@@ -18,11 +18,8 @@
 
 namespace {
 
-constexpr int k_poll_interval_ms      = 1000;
-constexpr int k_retry_delay_ms        = 5000;
-constexpr int k_retry_delay_max_ms    = 60000;
-constexpr int k_retry_backoff_max_exp = 4;
-constexpr int k_event_timeout_ms      = 30000;
+constexpr int k_poll_interval_ms = 1000;
+constexpr int k_event_timeout_ms = 30000;
 
 /**
  * @brief Take the reason string passed with a task event.
@@ -48,8 +45,7 @@ namespace son {
 
 dpp_onboarding_task::dpp_onboarding_task(db &database_,
                                          std::shared_ptr<dpp_protocol_task> protocol_task_)
-    : task("dpp_onboarding_task"), database(database_), m_protocol_task(std::move(protocol_task_)),
-      next_retry_time(std::chrono::steady_clock::now())
+    : task("dpp_onboarding_task"), database(database_), m_protocol_task(std::move(protocol_task_))
 {
 }
 
@@ -72,10 +68,12 @@ void dpp_onboarding_task::enable_cce()
 
 void dpp_onboarding_task::reconcile_cce_policy()
 {
-    // The CCE is desired for the whole Controller lifetime, independent of pending URIs and
-    // of the backhaul type: an Enrollee can find a CCE BSS before its URI is stored, and
-    // EasyMesh 5.3.1 recommends keeping it advertised. It is never withdrawn.
-    if (!cce_advertised) {
+    // EnableDPPCCE on (default): CCE is desired from the start, so an Enrollee can find a CCE
+    // BSS before its URI is stored (EasyMesh 5.3.1 recommends keeping it advertised).
+    // EnableDPPCCE off: CCE is enabled only once the first URI is stored.
+    // Once enabled it is never withdrawn.
+    if (!cce_advertised &&
+        (database.settings_enable_dpp_cce() || database.has_dpp_bootstrap_info())) {
         enable_cce();
     }
 }
@@ -105,14 +103,6 @@ void dpp_onboarding_task::reset_active_session()
     }
 }
 
-void dpp_onboarding_task::schedule_retry(std::chrono::steady_clock::time_point now)
-{
-    const int exp      = std::min(failure_count, k_retry_backoff_max_exp);
-    const int delay_ms = std::min(k_retry_delay_ms * (1 << exp), k_retry_delay_max_ms);
-    next_retry_time    = now + std::chrono::milliseconds(delay_ms);
-    wait_for(delay_ms);
-}
-
 void dpp_onboarding_task::restart_for_bootstrap_trigger(const std::string &reason)
 {
     if (!reason.empty()) {
@@ -134,14 +124,13 @@ void dpp_onboarding_task::finish_success()
     failure_count = 0;
     last_failure_reason.clear();
     // Allow the next pending URI or a later URI clear/replace to start immediately.
-    next_retry_time = std::chrono::steady_clock::now();
     clear_pending_events();
     // The CCE stays enabled after onboarding: EasyMesh 5.3.1 recommends keeping it advertised
     // so bSTAs and DPP STAs can (re)configure. It is never withdrawn.
     wait_for(k_poll_interval_ms);
 }
 
-void dpp_onboarding_task::finish_failure(const std::string &reason, bool retry)
+void dpp_onboarding_task::finish_failure(const std::string &reason)
 {
     auto failure_reason = reason.empty() ? std::string("DPP onboarding failed") : reason;
     failure_count++;
@@ -152,11 +141,9 @@ void dpp_onboarding_task::finish_failure(const std::string &reason, bool retry)
     clear_pending_events();
     // CCE stays desired after failure;
     // agents that rejoin get ENABLE from their AP Capability Report (controller.cpp).
-    if (retry) {
-        schedule_retry(std::chrono::steady_clock::now());
-    } else {
-        wait_for(k_poll_interval_ms);
-    }
+    // No backoff here: the next attempt starts when dpp_protocol_task matches a chirp and
+    // reports AUTH_STARTED, so a delay in this task would not throttle anything.
+    wait_for(k_poll_interval_ms);
 }
 
 void dpp_onboarding_task::enter_wait_auth()
@@ -189,7 +176,6 @@ bool dpp_onboarding_task::sync_bootstrap_uri()
         last_bootstrap_fingerprint.clear();
         failure_count = 0;
         last_failure_reason.clear();
-        next_retry_time = std::chrono::steady_clock::now();
         clear_pending_events();
         reconcile_cce_policy();
         state = State::IDLE;
@@ -203,14 +189,21 @@ bool dpp_onboarding_task::sync_bootstrap_uri()
                        << " URIs; onboarding one Enrollee at a time";
     }
 
-    // URI replace / update abandons the prior Configurator session so a new Enrollee
-    // (or replaced URI, stored as not onboarded) can onboard.
-    TASK_LOG(INFO) << "DPP bootstrap URI store updated (fingerprint changed); resetting session";
-    reset_active_session();
     last_bootstrap_fingerprint = fingerprint;
-    failure_count              = 0;
+
+    // Only a removed or replaced URI of the active session invalidates it. Adding or changing
+    // an unrelated entry must not abort an Authentication in flight.
+    if (!m_protocol_task || !m_protocol_task->matched_bootstrap_lost()) {
+        TASK_LOG(INFO) << "DPP bootstrap URI store updated; active session (if any) not affected";
+        reconcile_cce_policy();
+        return false;
+    }
+
+    TASK_LOG(INFO) << "DPP bootstrap URI of the active session removed or replaced; "
+                      "resetting session";
+    reset_active_session();
+    failure_count = 0;
     last_failure_reason.clear();
-    next_retry_time = std::chrono::steady_clock::now();
     clear_pending_events();
     // URI changes and Wi-Fi-backhaul observations share one CCE policy owner.
     reconcile_cce_policy();
@@ -220,21 +213,17 @@ bool dpp_onboarding_task::sync_bootstrap_uri()
 
 void dpp_onboarding_task::work()
 {
-    auto now = std::chrono::steady_clock::now();
     reconcile_cce_policy();
 
     // URI replace / clear must abort wait states and reset protocol session.
     if (state != State::IDLE) {
         const std::string fingerprint = database.calculate_dpp_bootstrap_map_fingerprint();
         if (fingerprint != last_bootstrap_fingerprint) {
-            sync_bootstrap_uri();
-            if (database.has_pending_dpp_bootstrap_info()) {
-                // Immediately wait for Auth on a pending URI (do not leave a gap in IDLE).
-                enter_wait_auth();
+            if (sync_bootstrap_uri()) {
+                // Session was reset: stay IDLE until the next Authentication Request.
+                wait_for(k_poll_interval_ms);
                 return;
             }
-            wait_for(k_poll_interval_ms);
-            return;
         }
     }
 
@@ -248,7 +237,6 @@ void dpp_onboarding_task::work()
             last_bootstrap_fingerprint.clear();
             failure_count = 0;
             last_failure_reason.clear();
-            next_retry_time = std::chrono::steady_clock::now();
             wait_for(k_poll_interval_ms);
             return;
         }
@@ -257,18 +245,10 @@ void dpp_onboarding_task::work()
 
         // Per entry: idle while every stored URI is onboarded. dpp_protocol_task sets the flag
         // on Configuration Result OK and clears it when an absent Enrollee chirps again.
-        if (!database.has_pending_dpp_bootstrap_info()) {
-            wait_for(k_poll_interval_ms);
-            return;
-        }
-
-        if (now < next_retry_time) {
-            wait_for(k_poll_interval_ms);
-            return;
-        }
-
-        // Protocol task starts Auth on chirp match; onboarding only waits.
-        enter_wait_auth();
+        // A pending URI alone is not a failure: stay IDLE until dpp_protocol_task starts
+        // Authentication on a chirp match and reports AUTH_STARTED (handle_event() then enters
+        // WAIT_AUTH and arms the timeout from the request).
+        wait_for(k_poll_interval_ms);
         return;
     }
     case State::WAIT_AUTH:
@@ -330,12 +310,12 @@ void dpp_onboarding_task::handle_event(int event_type, void *obj)
         finish_success();
         break;
     case CONN_STATUS_FAILED:
-        finish_failure(reason.empty() ? "DPP connection status failed" : reason, true);
+        finish_failure(reason.empty() ? "DPP connection status failed" : reason);
         break;
     case AUTH_INIT_FAILED:
     case CONF_FAILED:
     case FAIL:
-        finish_failure(reason.empty() ? "DPP onboarding failed" : reason, true);
+        finish_failure(reason.empty() ? "DPP onboarding failed" : reason);
         break;
     case BOOTSTRAP_TRIGGERED:
         restart_for_bootstrap_trigger(reason.empty() ? "DPP bootstrapping trigger updated"
@@ -357,11 +337,11 @@ void dpp_onboarding_task::handle_events_timeout(std::multiset<int> pending_event
 {
     (void)pending_events;
     if (state == State::WAIT_CONN_STATUS) {
-        finish_failure("DPP onboarding timed out waiting for connection status result", true);
+        finish_failure("DPP onboarding timed out waiting for connection status result");
         return;
     }
 
-    finish_failure("DPP onboarding timed out waiting for events", true);
+    finish_failure("DPP onboarding timed out waiting for events");
 }
 
 void dpp_onboarding_task::handle_task_end() { reset_active_session(); }
