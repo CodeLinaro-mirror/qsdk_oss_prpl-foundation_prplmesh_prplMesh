@@ -21,7 +21,9 @@
 namespace mapf {
 namespace crypto {
 
+/** Deleter for EvpPkeyPtr. */
 struct EvpPkeyDeleter {
+    /** Free key with EVP_PKEY_free(). Null is allowed. */
     void operator()(EVP_PKEY *key) const noexcept;
 };
 using EvpPkeyPtr = std::unique_ptr<EVP_PKEY, EvpPkeyDeleter>;
@@ -54,16 +56,21 @@ struct EcCurveInfo {
 /**
  * @brief Get the constants of a curve.
  *
- * @return false if the curve value is not known.
+ * @param[in] curve Curve to look up.
+ * @param[out] info Curve constants; unchanged on failure.
+ * @return true on success, false if the curve value is not known.
  */
 bool curve_info(EcCurve curve, EcCurveInfo &info);
 
 /**
  * @brief Map an OpenSSL NID to a supported curve.
  *
- * @return false if the NID is not P-256, P-384 or P-521.
+ * @param[in] nid OpenSSL curve NID.
+ * @param[out] curve Matching curve; unchanged on failure.
+ * @return true on success, false if the NID is not P-256, P-384 or P-521.
  */
 bool curve_from_nid(int nid, EcCurve &curve);
+
 /**
  * @brief An EC key pair or public key on a supported curve.
  *
@@ -123,6 +130,7 @@ public:
 
     /** @brief Load a public key from X || Y (2 * coord_len bytes). */
     static bool from_public_xy(EcCurve curve, const uint8_t *xy, size_t len, EcKey &out);
+    /** @brief true if the EcKey holds a key. */
     explicit operator bool() const { return static_cast<bool>(m_key); }
 
     /** @brief Non-owning access for OpenSSL calls. Null when empty. */
@@ -134,6 +142,7 @@ public:
     /** @brief Curve of the key. Only meaningful when the key is not empty. */
     EcCurve curve() const { return m_curve; }
 
+    /** @brief true if the key holds a private part, false for a public-only key. */
     bool has_private_key() const;
 
     /** @brief Hex of the DER ECPrivateKey. The caller must wipe out. */
@@ -167,8 +176,11 @@ public:
      * All return false if key is null, not EC or on an unsupported curve.
      * @{
      */
+    /** Same as curve(). */
     static bool curve_of(EVP_PKEY *key, EcCurve &curve);
+    /** Same as public_xy(). */
     static bool public_xy_of(EVP_PKEY *key, std::vector<uint8_t> &out);
+    /** Same as public_der(). */
     static bool public_der_of(EVP_PKEY *key, PointFormat format, std::vector<uint8_t> &out);
     /** The caller must wipe out. */
     static bool private_hex_of(EVP_PKEY *key, std::string &out);

@@ -83,10 +83,6 @@ if (BUILD_TESTS)
         install(TARGETS ${test_target} DESTINATION tests)
         add_test(NAME ${test_target} COMMAND $<TARGET_FILE:${test_target}>)
     endforeach()
-    # Rename both declaration and calls in this target's db.cpp; libraries are unchanged.
-    # This also works with BUILD_SHARED_LIBS=OFF, without duplicate utility symbols.
-    target_compile_definitions(dpp_csign_test PRIVATE
-        get_install_path=dpp_test_install_path)
     target_link_libraries(dpp_protocol_task_test btl)
     target_link_libraries(dpp_cce_indication_task_test btl)
 endif()

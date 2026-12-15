@@ -73,7 +73,8 @@ protected:
             std::vector<beerocks::nbapi::sEvents>{}, std::vector<beerocks::nbapi::sFunctions>{});
         ASSERT_TRUE(m_ambiorix->load_datamodel(IEEE1905_ODL_PATH));
 
-        m_database = std::make_unique<son::db>(
+        m_master_conf.enable_dpp_cce = m_enable_dpp_cce;
+        m_database                   = std::make_unique<son::db>(
             m_master_conf, *m_logger, tlvf::mac_from_string("11:22:33:44:55:66"), m_ambiorix);
         m_task = std::make_unique<TestableDppOnboardingTask>(*m_database, nullptr);
     }
@@ -120,6 +121,9 @@ protected:
     std::shared_ptr<beerocks::nbapi::Amxrt> m_amxrt;
     std::shared_ptr<beerocks::EventLoopImpl> m_event_loop;
     std::shared_ptr<beerocks::nbapi::AmbiorixImpl> m_ambiorix;
+    // Controller.Configuration.EnableDPPCCE; true is the production default (sDbMasterConfig{}
+    // is false).
+    bool m_enable_dpp_cce = true;
     son::db::sDbMasterConfig m_master_conf{};
     std::unique_ptr<son::db> m_database;
     std::unique_ptr<TestableDppOnboardingTask> m_task;
@@ -131,6 +135,43 @@ TEST_F(DppOnboardingTaskTest, no_uri_cce_desired)
     EXPECT_FALSE(m_task->is_cce_desired());
     m_task->work();
     EXPECT_TRUE(m_task->is_cce_desired());
+}
+
+/** Controller started with Controller.Configuration.EnableDPPCCE = false. */
+class DppOnboardingTaskCceDisabledTest : public DppOnboardingTaskTest {
+protected:
+    DppOnboardingTaskCceDisabledTest() { m_enable_dpp_cce = false; }
+};
+
+// EnableDPPCCE=false: no CCE until the first URI is stored, then it is never withdrawn.
+TEST_F(DppOnboardingTaskCceDisabledTest, cce_waits_for_first_uri)
+{
+    m_task->work();
+    EXPECT_FALSE(m_task->is_cce_desired());
+    // A joining agent (AP Capability Report) does not enable it either.
+    m_task->send_cce_to_agent(tlvf::mac_from_string("02:00:00:00:00:01"));
+    EXPECT_FALSE(m_task->is_cce_desired());
+
+    add_uri("enrollee1", "KEY1");
+    m_task->work();
+    EXPECT_TRUE(m_task->is_cce_desired());
+    ASSERT_TRUE(m_database->remove_dpp_bootstrap_info("enrollee1"));
+    m_task->work();
+    EXPECT_TRUE(m_task->is_cce_desired());
+}
+
+// EnableDPPCCE=false: an Agent with a Wi-Fi backhaul enables CCE without any URI
+// (EasyMesh 5.3.10.2), and it stays enabled.
+TEST_F(DppOnboardingTaskCceDisabledTest, wifi_backhaul_enables_cce_without_uri)
+{
+    m_task->work();
+    EXPECT_FALSE(m_task->is_cce_desired());
+    m_task->event_received(son::dpp_onboarding_task::WIFI_BACKHAUL_OBSERVED);
+    m_task->execute();
+    EXPECT_TRUE(m_task->is_cce_desired());
+    m_task->work();
+    EXPECT_TRUE(m_task->is_cce_desired());
+    EXPECT_EQ(0U, m_database->get_dpp_bootstrap_info_count());
 }
 
 TEST_F(DppOnboardingTaskTest, uri_provisioned_cce_desired)
@@ -323,6 +364,26 @@ TEST_F(DppOnboardingTaskTest, wifi_observation_and_resend_preserve_configuration
                                       Task::FAIL, Task::BOOTSTRAP_TRIGGERED};
     EXPECT_EQ(expected, m_task->timed_out_events);
     EXPECT_TRUE(m_task->is_cce_desired());
+}
+
+// A new Authentication Request while waiting for Configuration means the session was
+// replaced: the task waits for Authentication again instead of for the old Configuration.
+TEST_F(DppOnboardingTaskTest, auth_started_in_configuration_wait_restarts_auth_wait)
+{
+    add_uri("enrollee1", "KEY1");
+    m_task->work();
+    m_task->event_received(son::dpp_onboarding_task::AUTH_STARTED);
+    m_task->event_received(son::dpp_onboarding_task::AUTH_SUCCESS);
+    m_task->event_received(son::dpp_onboarding_task::AUTH_STARTED);
+    m_task->expire_event_wait();
+    m_task->execute();
+    EXPECT_EQ(1, m_task->timeout_count);
+    using Task = son::dpp_onboarding_task;
+    const std::multiset<int> expected{Task::AUTH_SUCCESS,       Task::AUTH_INIT_FAILED,
+                                      Task::CONF_SENT,          Task::CONF_RECEIVED,
+                                      Task::CONF_FAILED,        Task::FAIL,
+                                      Task::BOOTSTRAP_TRIGGERED};
+    EXPECT_EQ(expected, m_task->timed_out_events);
 }
 
 TEST_F(DppOnboardingTaskTest, repeated_wifi_observation_keeps_empty_store_idle)

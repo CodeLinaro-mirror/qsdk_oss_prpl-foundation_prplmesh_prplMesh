@@ -21,7 +21,7 @@ bool ProxyAgentDppTask::handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx, uint32_t
         return true;
     }
     case ieee1905_1::eMessageType::CHIRP_NOTIFICATION_MESSAGE: {
-        handle_chirp_notification(cmdu_rx);
+        handle_chirp_notification(src_mac, cmdu_rx);
         return true;
     }
     case ieee1905_1::eMessageType::PROXIED_ENCAP_DPP_MESSAGE: {
@@ -47,9 +47,18 @@ void ProxyAgentDppTask::handle_dpp_cce_indication(ieee1905_1::CmduMessageRx &cmd
     }
 }
 
-void ProxyAgentDppTask::handle_chirp_notification(ieee1905_1::CmduMessageRx &cmdu_rx)
+void ProxyAgentDppTask::handle_chirp_notification(const sMacAddr &src_mac,
+                                                  ieee1905_1::CmduMessageRx &cmdu_rx)
 {
-    // cmdu message received from ap_manager
+    // Only Chirp Notifications from the ap_manager go uplink. One received over 1905 (for
+    // example the Controller clearing a hash with Hash Validity=0) would bounce back to the
+    // Controller. Nothing is stored per hash yet (PPM-2160), so there is nothing to clear.
+    if (src_mac != net::network_utils::ZERO_MAC) {
+        LOG(DEBUG) << "Dropping Chirp Notification from " << src_mac
+                   << ": only ap_manager chirps are forwarded to the Controller";
+        return;
+    }
+
     auto chirp_notification_tlv = cmdu_rx.getClass<wfa_map::tlvDppChirpValue>();
     if (!chirp_notification_tlv) {
         LOG(ERROR) << "Chirp notification message doesn't contain DPP chirp value tlv";

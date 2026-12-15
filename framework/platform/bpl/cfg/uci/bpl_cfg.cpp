@@ -263,6 +263,13 @@ bool cfg_set_enable_dpp_cce(bool enable_dpp_cce)
     return cfg_set_prplmesh_config_no_commit(option, value);
 }
 
+bool cfg_get_dpp_keystore_path(std::string &path)
+{
+    // Fixed persistent path, not a UCI option: a config write must not move the C-sign key.
+    path = DEFAULT_DPP_KEYSTORE_PATH;
+    return true;
+}
+
 bool cfg_get_client_11k_roaming(bool &eleven_k_roaming)
 {
     int retVal = -1;

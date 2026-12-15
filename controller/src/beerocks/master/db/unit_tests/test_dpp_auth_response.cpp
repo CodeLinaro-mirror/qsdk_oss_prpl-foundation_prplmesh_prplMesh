@@ -105,7 +105,7 @@ protected:
         EXPECT_TRUE(confirm.empty());
         EXPECT_TRUE(session.authentication_started());
         EXPECT_FALSE(session.authentication_success());
-        // Failed response processing erases intermediates; refresh for the next check.
+        // Failed response processing may erase intermediates; refresh for the next check.
         ASSERT_NO_FATAL_FAILURE(restart_session());
     }
 

@@ -55,9 +55,13 @@ private:
      * @brief Handle a Chirp Notification message received from the ap_manager and forward it
      * to the Controller.
      *
+     * Chirp Notifications received over 1905 (src_mac not zero) are dropped, so that a
+     * Controller notification (e.g. Hash Validity=0) is not bounced back to the Controller.
+     *
+     * @param[in] src_mac Sender AL MAC, ZERO_MAC when the CMDU comes from the ap_manager.
      * @param[in] cmdu_rx Received CMDU, must contain a DPP Chirp Value TLV.
      */
-    void handle_chirp_notification(ieee1905_1::CmduMessageRx &cmdu_rx);
+    void handle_chirp_notification(const sMacAddr &src_mac, ieee1905_1::CmduMessageRx &cmdu_rx);
 
     /**
      * @brief Handle a Proxied Encap DPP message.

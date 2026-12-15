@@ -8,6 +8,9 @@
 
 #include <bcl/beerocks_secure_file.h>
 
+#include <mapf/common/secure_clear.h>
+#include <openssl/crypto.h>
+
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -24,14 +27,7 @@ namespace {
 
 constexpr mode_t k_owner_only = S_IRUSR | S_IWUSR;
 
-void secure_zero(void *data, size_t size)
-{
-    auto *bytes = static_cast<volatile unsigned char *>(data);
-    while (size-- > 0) {
-        *bytes++ = 0;
-    }
-}
-
+/** @return Error text "<what> <path>: <strerror(err)>". */
 std::string errno_text(const std::string &what, const std::string &path, int err)
 {
     return what + " " + path + ": " + std::strerror(err);
@@ -106,16 +102,6 @@ bool write_all(int fd, const std::string &content)
 
 constexpr size_t SecureFile::k_default_max_size;
 
-void secure_wipe(std::string &secret)
-{
-    // Overwrite the spare capacity too: an earlier, longer secret may still be there.
-    secret.resize(secret.capacity());
-    if (!secret.empty()) {
-        secure_zero(&secret[0], secret.size());
-    }
-    secret.clear();
-}
-
 SecureFile::SecureFile(std::string path, size_t max_size)
     : m_path(std::move(path)), m_max_size(max_size)
 {
@@ -124,7 +110,7 @@ SecureFile::SecureFile(std::string path, size_t max_size)
 SecureFile::eReadResult SecureFile::read(std::string &content, std::string &error,
                                          std::string &warning) const
 {
-    secure_wipe(content);
+    mapf::crypto::secure_clear(content);
     error.clear();
     warning.clear();
 
@@ -174,9 +160,9 @@ SecureFile::eReadResult SecureFile::read(std::string &content, std::string &erro
         }
         content.append(buf, static_cast<size_t>(n));
     }
-    secure_zero(buf, sizeof(buf));
+    OPENSSL_cleanse(buf, sizeof(buf));
     if (result != eReadResult::OK) {
-        secure_wipe(content);
+        mapf::crypto::secure_clear(content);
     }
     return result;
 }

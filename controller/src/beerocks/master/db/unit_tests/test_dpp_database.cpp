@@ -233,7 +233,7 @@ TEST_F(DppDatabaseTest, ParsedBootstrapRawChirpMatchAndMismatch)
 }
 
 // PUBLIC_INTERFACE
-/** Malformed URI syntax, duplicate fields, and invalid numeric/base64 fields are rejected. */
+/** Bad URI syntax, duplicate fields, bad numeric/base64 fields and non-EC keys are rejected. */
 TEST_F(DppDatabaseTest, RejectsMalformedUris)
 {
     const std::vector<std::pair<std::string, std::string>> cases{
@@ -256,6 +256,16 @@ TEST_F(DppDatabaseTest, RejectsMalformedUris)
         {"DPP:K:!invalid;;", "invalid character in public key"},
         {"DPP:K:A;;", "invalid base64 length in public key"},
         {"DPP:K:YWJj;;", "decoded public key too short"},
+        // Long enough, but not an EC SubjectPublicKeyInfo: not DER, secp256k1 (unsupported curve),
+        // P-256 point off the curve (x = 1), valid P-256 key followed by a trailing byte.
+        {"DPP:K:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA;;",
+         "public key is not a valid EC key on a supported curve"},
+        {"DPP:K:MDYwEAYHKoZIzj0CAQYFK4EEAAoDIgACeb5mfvncu6xVoGKVzocLBwKb/NstzijZWfKBWxb4F5g=;;",
+         "public key is not a valid EC key on a supported curve"},
+        {"DPP:K:MDkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDIgACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE=;;",
+         "public key is not a valid EC key on a supported curve"},
+        {"DPP:K:MDkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDIgADesMV9KvHJ+ih374aYRoZlNHUdSjV1uZx2mHhRgotxmIA;;",
+         "public key is not a valid EC key on a supported curve"},
         {"DPP:K:" + public_key + ";K:" + public_key + ";;", "duplicate K field"}};
     for (const auto &entry : cases) {
         SCOPED_TRACE(entry.first);
@@ -346,9 +356,17 @@ TEST_F(DppDatabaseTest, StableFingerprintAndKeyReplacement)
     insert("z");
     ASSERT_FALSE(HasFatalFailure());
     EXPECT_EQ(first, database->calculate_dpp_bootstrap_map_fingerprint());
-    // The URI parser accepts arbitrary decoded keys >=32 bytes, independently of session DER parsing.
-    const std::vector<uint8_t> replacement(32, 0x42);
-    insert("a", dpp::base64url_encode(replacement.data(), replacement.size()));
+    // K: must be a DER SubjectPublicKeyInfo, so the replacement is a second P-256 key.
+    dpp::DppKeyPtr replacement_key;
+    ASSERT_TRUE(dpp::generate_ec_key(NID_X9_62_prime256v1, replacement_key));
+    const int replacement_length = i2d_PUBKEY(replacement_key.get(), nullptr);
+    ASSERT_GT(replacement_length, 0);
+    std::vector<uint8_t> replacement_der(static_cast<size_t>(replacement_length));
+    auto *replacement_ptr = replacement_der.data();
+    ASSERT_EQ(replacement_length, i2d_PUBKEY(replacement_key.get(), &replacement_ptr));
+    const auto replacement = dpp::base64url_encode(replacement_der.data(), replacement_der.size());
+    ASSERT_NE(public_key, replacement);
+    insert("a", replacement);
     ASSERT_FALSE(HasFatalFailure());
     EXPECT_NE(first, database->calculate_dpp_bootstrap_map_fingerprint());
 }

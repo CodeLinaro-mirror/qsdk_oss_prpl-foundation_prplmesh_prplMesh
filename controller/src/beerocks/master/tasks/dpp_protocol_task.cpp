@@ -172,8 +172,8 @@ const db::sDppBootstrappingInfo *dpp_protocol_task::matched_bootstrap() const
     if (m_matched_alias.empty()) {
         return nullptr;
     }
-    // Looked up on every use: the URI can be removed or replaced (ProvisionedDPP, Bootstrapping
-    // URI Notification) while the session is active.
+    // Looked up on every use: the URI can be removed or replaced (ProvisionedDPP, CAPI) while
+    // the session is active.
     const auto *info = m_database.get_dpp_bootstrap_info(m_matched_alias);
     if (!info || info->public_key != m_matched_public_key) {
         return nullptr;
@@ -195,6 +195,7 @@ void dpp_protocol_task::set_matched_bootstrap(const db::sDppBootstrappingInfo &i
 
 void dpp_protocol_task::reset_session()
 {
+    send_chirp_hash_clear();
     m_matched_alias.clear();
     m_matched_public_key.clear();
     m_active_request_conn_status = false;
@@ -244,8 +245,15 @@ bool dpp_protocol_task::handle_cmdu_1905_proxied_encap_dpp(const sMacAddr &src_m
     // second, before processing it (also when it is rejected below).
     send_1905_ack(src_mac, cmdu_rx.getMessageId());
 
+    // EasyMesh v6.1 section 5.3.4: the Authentication Request went to every Agent, so the
+    // Authentication Response may come through any of them. Once one is accepted, the session
+    // uses only that Proxy Agent.
+    const bool any_agent_auth_response =
+        !m_session.proxy_agent_pinned && encap &&
+        static_cast<uint8_t>(encap->frame_type()) ==
+            static_cast<uint8_t>(wfa_map::tlv1905EncapDpp::eFrameType::DPP_AUTHENTICATION_RESPONSE);
     if (m_session.proxy_agent == beerocks::net::network_utils::ZERO_MAC ||
-        src_mac != m_session.proxy_agent) {
+        (src_mac != m_session.proxy_agent && !any_agent_auth_response)) {
         LOG(WARNING) << "PROXIED_ENCAP_DPP_MESSAGE from Agent " << src_mac
                      << " does not match active Proxy Agent " << m_session.proxy_agent;
         return false;
@@ -269,6 +277,8 @@ bool dpp_protocol_task::handle_cmdu_1905_proxied_encap_dpp(const sMacAddr &src_m
     std::vector<uint8_t> frame(frame_data, frame_data + frame_len);
 
     sMacAddr enrollee_mac = m_session.last_chirp_enrollee;
+    // Stored in the session only once the frame is accepted (see learn_enrollee below).
+    bool learned_enrollee = false;
     if (encap->frame_flags().enrollee_mac_address_present) {
         auto received_enrollee = encap->dest_sta_mac();
         if (!received_enrollee) {
@@ -283,19 +293,15 @@ bool dpp_protocol_task::handle_cmdu_1905_proxied_encap_dpp(const sMacAddr &src_m
                          << tlvf::mac_to_string(m_session.last_chirp_enrollee);
             return false;
         }
-        enrollee_mac = *received_enrollee;
-        if (!m_session.last_chirp_enrollee_valid) {
-            m_session.last_chirp_enrollee       = enrollee_mac;
-            m_session.last_chirp_enrollee_valid = true;
-        }
+        enrollee_mac     = *received_enrollee;
+        learned_enrollee = !m_session.last_chirp_enrollee_valid;
     } else if (!m_session.last_chirp_enrollee_valid) {
         // Chirp TLV and uplink often omit STA MAC (TCP Presence has no SA).
         // Fall back to URI M: from the matched bootstrap, same as Auth Request TX.
         const sMacAddr uri_mac = matched_bootstrap_mac();
         if (uri_mac != beerocks::net::network_utils::ZERO_MAC) {
-            enrollee_mac                        = uri_mac;
-            m_session.last_chirp_enrollee       = enrollee_mac;
-            m_session.last_chirp_enrollee_valid = true;
+            enrollee_mac     = uri_mac;
+            learned_enrollee = true;
             LOG(DEBUG) << "DPP: uplink PROXIED_ENCAP has no Enrollee MAC; using URI M: "
                        << tlvf::mac_to_string(enrollee_mac);
         } else {
@@ -323,6 +329,18 @@ bool dpp_protocol_task::handle_cmdu_1905_proxied_encap_dpp(const sMacAddr &src_m
                << " len=" << frame_len << " prefix=" << dpp_prefix_hex(frame_data, frame_len)
                << " enrollee=" << tlvf::mac_to_string(enrollee_mac);
     std::string error;
+    auto learn_enrollee = [&]() {
+        if (learned_enrollee) {
+            m_session.last_chirp_enrollee       = enrollee_mac;
+            m_session.last_chirp_enrollee_valid = true;
+        }
+    };
+    // Until an Authentication Response is accepted, any Agent may carry one, and it may be a
+    // stray frame: it must not set the session Enrollee before it is validated.
+    if (frame_type !=
+        static_cast<uint8_t>(wfa_map::tlv1905EncapDpp::eFrameType::DPP_AUTHENTICATION_RESPONSE)) {
+        learn_enrollee();
+    }
 
     switch (frame_type) {
     case static_cast<uint8_t>(wfa_map::tlv1905EncapDpp::eFrameType::DPP_AUTHENTICATION_RESPONSE): {
@@ -331,6 +349,10 @@ bool dpp_protocol_task::handle_cmdu_1905_proxied_encap_dpp(const sMacAddr &src_m
             return false;
         }
 
+        // A byte-identical copy of the accepted Response is trusted to reveal the Enrollee.
+        if (!m_session.auth_response_frame.empty() && frame == m_session.auth_response_frame) {
+            learn_enrollee();
+        }
         // Enrollee retransmits the Response when it missed our Confirm: resend that Confirm.
         if (replay_cached_authentication_confirm(frame)) {
             return true;
@@ -344,10 +366,29 @@ bool dpp_protocol_task::handle_cmdu_1905_proxied_encap_dpp(const sMacAddr &src_m
                 LOG(INFO) << "Ignoring duplicate DPP Authentication Response after success";
                 return true;
             }
+            // A Response that does not answer our Request (late Response to a replaced
+            // Request, another Enrollee, forged) leaves the session untouched: drop it and
+            // keep waiting for the Enrollee's Response, through whichever Agent carries it.
+            if (m_configurator.awaiting_authentication_response()) {
+                LOG(WARNING) << "Dropping DPP Authentication Response from Agent " << src_mac
+                             << ": " << error;
+                return false;
+            }
             LOG(WARNING) << "Failed processing DPP Authentication Response: " << error;
             push_dpp_onboarding_task_event(dpp_onboarding_task::AUTH_INIT_FAILED, error);
             return false;
         }
+
+        if (!m_session.proxy_agent_pinned) {
+            if (src_mac != m_session.proxy_agent) {
+                LOG(INFO) << "DPP Authentication Response came through Agent " << src_mac
+                          << ", not the chirp Agent " << m_session.proxy_agent
+                          << "; using it as Proxy Agent";
+            }
+            m_session.proxy_agent        = src_mac;
+            m_session.proxy_agent_pinned = true;
+        }
+        learn_enrollee();
 
         if (!send_dpp_authentication_confirm(enrollee_mac, auth_confirm)) {
             LOG(ERROR) << "Failed sending DPP Authentication Confirm through Proxy Agent "
@@ -700,7 +741,9 @@ bool dpp_protocol_task::handle_cmdu_1905_chirp_notification(const sMacAddr &src_
         }
 
         if (!chirp_tlv->flags().hash_validity) {
-            LOG(WARNING) << "DPP chirp hash invalid from agent " << src_mac;
+            // A clear request (send_chirp_hash_clear()); on a Controller+Agent device our own
+            // arrives here too. Only an Agent acts on it.
+            LOG(DEBUG) << "DPP: ignoring Chirp Value TLV with Hash Validity=0 from " << src_mac;
             continue;
         }
 
@@ -928,6 +971,7 @@ bool dpp_protocol_task::send_dpp_authentication_request()
     m_session.auth_response_frame.clear();
     m_session.auth_confirm_dest = beerocks::net::network_utils::ZERO_MAC;
     m_session.auth_confirm_frame.clear();
+    m_session.proxy_agent_pinned = false;
 
     auto session_agent = m_database.m_agents.get(m_session.proxy_agent);
     if (!session_agent || !session_agent->dpp_onboarding_support) {
@@ -980,27 +1024,56 @@ bool dpp_protocol_task::send_dpp_authentication_request()
         message.chirp_hash_valid = true;
     }
 
-    LOG(DEBUG) << "DPP: sending Auth Request PROXIED_ENCAP to proxy " << m_session.proxy_agent
-               << " dest_sta=" << tlvf::mac_to_string(enrollee_mac)
+    LOG(DEBUG) << "DPP: sending Auth Request PROXIED_ENCAP to all Agents, chirp Agent "
+               << m_session.proxy_agent << " dest_sta=" << tlvf::mac_to_string(enrollee_mac)
                << " tlv_frame_type=" << static_cast<unsigned>(message.frame_type)
                << " frame_len=" << message.frame.size()
                << " prefix=" << dpp_prefix_hex(message.frame.data(), message.frame.size())
                << " chirp_tlv=" << (message.chirp_hash_valid ? "yes" : "no")
                << " uri_version=" << static_cast<unsigned>(uri_version);
 
-    if (!send_proxied_encap_dpp_to_agent(m_session.proxy_agent, message)) {
-        LOG(WARNING) << "Chirp-selected Proxy Agent rejected the DPP Authentication Request";
+    // A takeover for another URI replaces the outstanding request: the Agents drop the old one.
+    if (!m_sent_chirp_hash.empty() && m_sent_chirp_hash != message.chirp_hash) {
+        send_chirp_hash_clear();
+    }
+
+    const size_t sent = send_auth_request_to_all_agents(message);
+    if (sent == 0) {
+        LOG(WARNING) << "DPP Authentication Request was not sent to any Agent";
         m_configurator.reset();
         push_dpp_onboarding_task_event(dpp_onboarding_task::AUTH_INIT_FAILED,
                                        "Failed sending DPP Authentication Request");
         return false;
     }
 
+    if (message.chirp_hash_valid) {
+        m_sent_chirp_hash     = message.chirp_hash;
+        m_sent_chirp_enrollee = enrollee_mac;
+    }
     m_session.auth_request_sent_at = std::chrono::steady_clock::now();
     push_dpp_onboarding_task_event(dpp_onboarding_task::AUTH_STARTED);
-    LOG(INFO) << "Controller DPP Authentication Request sent through Proxy Agent "
-              << m_session.proxy_agent << " dest_sta=" << tlvf::mac_to_string(enrollee_mac);
+    LOG(INFO) << "Controller DPP Authentication Request sent to " << sent
+              << " Agent(s), chirp Agent " << m_session.proxy_agent
+              << " dest_sta=" << tlvf::mac_to_string(enrollee_mac);
     return true;
+}
+
+size_t
+dpp_protocol_task::send_auth_request_to_all_agents(const db::sProxiedEncapDppMessage &message)
+{
+    size_t sent = 0;
+    for (const auto &entry : m_database.m_agents) {
+        const auto &agent = entry.second;
+        if (!agent || !agent->dpp_onboarding_support || agent->state != beerocks::STATE_CONNECTED) {
+            continue;
+        }
+        if (!send_proxied_encap_dpp_to_agent(entry.first, message)) {
+            LOG(WARNING) << "Failed sending DPP Authentication Request to Agent " << entry.first;
+            continue;
+        }
+        ++sent;
+    }
+    return sent;
 }
 
 void dpp_protocol_task::set_pending_configuration_objects(
@@ -1062,6 +1135,13 @@ bool dpp_protocol_task::send_dpp_configuration_response(
         return false;
     }
     if (m_session.use_direct_encap) {
+        // EasyMesh 5.3.5: an Enrollee onboarded over Ethernet does not send a Connection Status
+        // Result, so never request one on a Direct Encap session.
+        if (send_conn_status) {
+            LOG(DEBUG) << "Not requesting DPP Connection Status Result on Direct Encap session";
+            send_conn_status = false;
+        }
+
         // Direct / logical Ethernet: non-GAS Configuration Response in tlvDppMessage.
         std::vector<uint8_t> response_frame;
         std::string error;
@@ -1085,14 +1165,10 @@ bool dpp_protocol_task::send_dpp_configuration_response(
         m_session.configuration_response_sent = true;
         m_session.pending_configuration_objects.clear();
         m_session.pending_send_conn_status = false;
-        m_active_request_conn_status       = send_conn_status;
+        m_active_request_conn_status       = false; // never requested on Direct Encap (see above)
         LOG(INFO) << "DPP Configuration Response sent via Direct Encap to Agent "
                   << m_session.proxy_agent << " netRole=" << m_session.requested_net_role;
-        if (send_conn_status) {
-            push_dpp_onboarding_task_event(dpp_onboarding_task::CONF_SENT, "wait_conn_status=1");
-        } else {
-            push_dpp_onboarding_task_event(dpp_onboarding_task::CONF_SENT);
-        }
+        push_dpp_onboarding_task_event(dpp_onboarding_task::CONF_SENT);
         return true;
     }
 
@@ -1263,6 +1339,52 @@ bool dpp_protocol_task::send_1905_ack(const sMacAddr &dest_mac, uint16_t mid)
     return true;
 }
 
+void dpp_protocol_task::send_chirp_hash_clear()
+{
+    if (m_sent_chirp_hash.empty()) {
+        return;
+    }
+    const std::vector<uint8_t> hash = std::move(m_sent_chirp_hash);
+    const sMacAddr enrollee         = m_sent_chirp_enrollee;
+    m_sent_chirp_hash.clear();
+    m_sent_chirp_enrollee = beerocks::net::network_utils::ZERO_MAC;
+
+    const bool enrollee_present = enrollee != beerocks::net::network_utils::ZERO_MAC;
+    size_t sent                 = 0;
+    for (const auto &entry : m_database.m_agents) {
+        const auto &agent = entry.second;
+        if (!agent || !agent->dpp_onboarding_support || agent->state != beerocks::STATE_CONNECTED) {
+            continue;
+        }
+        if (!m_cmdu_tx.create(0, ieee1905_1::eMessageType::CHIRP_NOTIFICATION_MESSAGE)) {
+            LOG(ERROR) << "cmdu creation of type CHIRP_NOTIFICATION_MESSAGE failed";
+            return;
+        }
+        auto chirp_tlv = m_cmdu_tx.addClass<wfa_map::tlvDppChirpValue>();
+        if (!chirp_tlv) {
+            LOG(ERROR) << "addClass wfa_map::tlvDppChirpValue failed";
+            return;
+        }
+        chirp_tlv->flags().hash_validity                = false;
+        chirp_tlv->flags().enrollee_mac_address_present = enrollee_present;
+        if (enrollee_present) {
+            chirp_tlv->set_dest_sta_mac(enrollee);
+        }
+        if (!chirp_tlv->set_hash(hash.data(), hash.size())) {
+            LOG(ERROR) << "Failed setting chirp hash payload";
+            return;
+        }
+        chirp_tlv->hash_length() = hash.size();
+        if (!son_actions::send_cmdu_to_agent(entry.first, m_cmdu_tx, m_database)) {
+            LOG(WARNING) << "Failed sending DPP chirp hash clear to Agent " << entry.first;
+            continue;
+        }
+        ++sent;
+    }
+    LOG(INFO) << "DPP: Chirp Notification with Hash Validity=0 sent to " << sent
+              << " Agent(s), Enrollee "
+              << (enrollee_present ? tlvf::mac_to_string(enrollee) : std::string("unknown"));
+}
 bool dpp_protocol_task::send_proxied_encap_dpp_to_agent(const sMacAddr &agent_mac,
                                                         const db::sProxiedEncapDppMessage &message)
 {
@@ -1277,10 +1399,9 @@ bool dpp_protocol_task::send_proxied_encap_dpp_to_agent(const sMacAddr &agent_ma
 
     const bool dest_present = message.dest_sta_mac != beerocks::net::network_utils::ZERO_MAC;
 
-    // DEPENDENCY: the downlink PROXIED_ENCAP_DPP_MESSAGE is forwarded by the Proxy Agent
-    // (ProxyAgentDppTask) to the fronthaul ApManager, which currently handles only
-    // DIRECT_ENCAP_DPP_MESSAGE. The matching Agent-side PROXIED_ENCAP relay must be
-    // merged together with this change for the frame to reach the Enrollee.
+    // DEPENDENCY: the Proxy Agent (ProxyAgentDppTask) forwards this message to the fronthaul
+    // ApManager, which handles only DIRECT_ENCAP_DPP_MESSAGE today. Until ApManager relays
+    // PROXIED_ENCAP_DPP_MESSAGE, the frame does not reach the Enrollee.
     if (!m_cmdu_tx.create(0, ieee1905_1::eMessageType::PROXIED_ENCAP_DPP_MESSAGE)) {
         LOG(ERROR) << "cmdu creation of type PROXIED_ENCAP_DPP_MESSAGE failed!";
         return false;
