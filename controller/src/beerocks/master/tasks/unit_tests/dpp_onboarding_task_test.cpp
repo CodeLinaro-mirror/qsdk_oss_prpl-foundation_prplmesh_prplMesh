@@ -30,6 +30,9 @@ public:
     using son::dpp_onboarding_task::handle_event;
     using son::dpp_onboarding_task::work;
 
+    /**
+     * @brief Make the task's event wait expire immediately.
+     */
     void expire_event_wait()
     {
         set_events_timeout(0);
@@ -84,6 +87,12 @@ protected:
         m_amxrt.reset();
     }
 
+    /**
+     * @brief Add a bootstrap URI entry to the database.
+     *
+     * @param[in] alias Alias of the entry.
+     * @param[in] public_key Public key of the entry.
+     */
     void add_uri(const std::string &alias, const std::string &public_key)
     {
         son::db::sDppBootstrappingInfo info;
@@ -93,7 +102,11 @@ protected:
         ASSERT_TRUE(m_database->add_dpp_bootstrap_info(std::move(info), error)) << error;
     }
 
-    // dpp_protocol_task marks the matched entry onboarded before it pushes CONF_RECEIVED.
+    /**
+     * @brief Mark an entry onboarded, as dpp_protocol_task does before pushing CONF_RECEIVED.
+     *
+     * @param[in] alias Alias of the bootstrap entry to mark.
+     */
     void onboard(const std::string &alias)
     {
         auto *info = m_database->get_dpp_bootstrap_info(alias);
@@ -277,7 +290,7 @@ TEST_F(DppOnboardingTaskTest, wifi_observation_preserves_auth_events_and_deadlin
 {
     add_uri("enrollee1", "KEY1");
     m_task->work();
-    // The first work() can defer to next_retry_time; enter WAIT_AUTH deterministically.
+    // A pending URI keeps the task IDLE; AUTH_STARTED enters WAIT_AUTH.
     m_task->event_received(son::dpp_onboarding_task::AUTH_STARTED);
     m_task->expire_event_wait();
     m_task->event_received(son::dpp_onboarding_task::WIFI_BACKHAUL_OBSERVED);
@@ -330,6 +343,29 @@ TEST_F(DppOnboardingTaskTest, targeted_resend_reconciles_pending_uri_before_work
     add_uri("enrollee1", "KEY1");
     m_task->send_cce_to_agent(tlvf::mac_from_string("02:00:00:00:00:01"));
     EXPECT_TRUE(m_task->is_cce_desired());
+}
+
+// A pending URI without any Authentication Request is not a failure: no event wait is armed.
+TEST_F(DppOnboardingTaskTest, pending_uri_stays_idle_without_failure)
+{
+    add_uri("enrollee1", "KEY1");
+    m_task->work();
+    m_task->expire_event_wait();
+    m_task->execute();
+    EXPECT_EQ(0, m_task->timeout_count);
+}
+
+// Adding an unrelated URI while waiting for Authentication keeps the session and its wait.
+TEST_F(DppOnboardingTaskTest, unrelated_uri_added_keeps_wait_auth)
+{
+    add_uri("enrollee1", "KEY1");
+    m_task->work();
+    m_task->event_received(son::dpp_onboarding_task::AUTH_STARTED);
+    add_uri("enrollee2", "KEY2");
+    m_task->work();
+    m_task->expire_event_wait();
+    m_task->execute();
+    EXPECT_EQ(1, m_task->timeout_count);
 }
 
 } // namespace

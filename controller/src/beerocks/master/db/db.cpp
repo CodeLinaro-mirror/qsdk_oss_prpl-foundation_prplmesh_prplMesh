@@ -8824,6 +8824,7 @@ bool db::update_master_configuration(const sDbNbapiConfig &nbapi_config)
     config.roaming_hysteresis_percent_bonus = nbapi_config.roaming_hysteresis_percent_bonus;
     config.steering_disassoc_timer_msec     = nbapi_config.steering_disassoc_timer_msec;
     config.daisy_chaining_disabled          = nbapi_config.daisy_chaining_disabled;
+    config.enable_dpp_cce                   = nbapi_config.enable_dpp_cce;
 
     // Update persistent configuration.
     ret_val &= beerocks::bpl::cfg_set_band_steering(config.load_client_band_steering);
@@ -8848,6 +8849,7 @@ bool db::update_master_configuration(const sDbNbapiConfig &nbapi_config)
     ret_val &=
         beerocks::bpl::cfg_set_steering_disassoc_timer_msec(config.steering_disassoc_timer_msec);
     ret_val &= beerocks::bpl::cfg_set_daisy_chaining_disabled(config.daisy_chaining_disabled);
+    ret_val &= beerocks::bpl::cfg_set_enable_dpp_cce(config.enable_dpp_cce);
 
     ret_val &= beerocks::bpl::cfg_commit_changes();
 
@@ -8871,6 +8873,7 @@ void db::update_master_settings_from_config()
     settings_ire_roaming(true);
     settings_load_balancing(true);
     settings_daisy_chaining_disabled(true);
+    settings_enable_dpp_cce(true);
 }
 
 uint64_t db::recalculate_attr_to_byte_units(

@@ -244,6 +244,25 @@ bool cfg_set_daisy_chaining_disabled(bool daisy_chaining_disabled)
     return cfg_set_prplmesh_config_no_commit(option, value);
 }
 
+bool cfg_get_enable_dpp_cce(bool &enable_dpp_cce)
+{
+    int retVal = -1;
+    if (cfg_get_prplmesh_param_int("enable_dpp_cce", &retVal) == RETURN_ERR) {
+        return false;
+    }
+
+    enable_dpp_cce = (retVal == 1);
+    return true;
+}
+
+bool cfg_set_enable_dpp_cce(bool enable_dpp_cce)
+{
+    std::string option = "enable_dpp_cce";
+    std::string value  = std::to_string(((int)enable_dpp_cce));
+
+    return cfg_set_prplmesh_config_no_commit(option, value);
+}
+
 bool cfg_get_client_11k_roaming(bool &eleven_k_roaming)
 {
     int retVal = -1;

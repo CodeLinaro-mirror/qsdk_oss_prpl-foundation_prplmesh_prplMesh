@@ -20,7 +20,12 @@ namespace {
 namespace dpp = son::controller_dpp;
 
 // PUBLIC_INTERFACE
-/** Decode a literal known-answer vector, failing visibly on an invalid test vector. */
+/**
+ * @brief Decode a literal known-answer vector, failing visibly on an invalid test vector.
+ *
+ * @param[in] hex Hex string to decode.
+ * @return Decoded bytes.
+ */
 std::vector<uint8_t> hex_bytes(const std::string &hex)
 {
     std::vector<uint8_t> result;
