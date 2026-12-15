@@ -16,6 +16,7 @@
 #include <tlvf/wfa_map/tlvDppChirpValue.h>
 #include <tlvf/wfa_map/tlvDppMessage.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <memory>
@@ -28,6 +29,7 @@ struct TransportCapture {
     bool result    = true;
     unsigned calls = 0;
     sMacAddr destination{};
+    std::vector<sMacAddr> destinations; // every destination, in send order
     std::vector<uint8_t> wire;
 };
 TransportCapture transport;
@@ -41,6 +43,7 @@ bool son_actions::send_cmdu_to_agent(const sMacAddr &destination,
 {
     ++transport.calls;
     transport.destination = destination;
+    transport.destinations.push_back(destination);
     if (!message.finalize()) {
         return false;
     }
@@ -131,6 +134,38 @@ protected:
     void age_auth_request(std::chrono::milliseconds age)
     {
         son::DppProtocolTaskTestPeer::age_auth_request(*protocol, age);
+    }
+
+    /**
+     * @brief Add another Agent to the database.
+     *
+     * @param[in] mac AL MAC of the Agent.
+     * @param[in] dpp DPP Onboarding support of the Agent.
+     * @param[in] connected true for STATE_CONNECTED, false for STATE_DISCONNECTED.
+     * @return AL MAC of the added Agent.
+     */
+    sMacAddr add_agent(const std::string &mac, bool dpp = true, bool connected = true)
+    {
+        const sMacAddr al_mac = tlvf::mac_from_string(mac);
+        auto agent            = database->m_agents.add(al_mac);
+        EXPECT_NE(nullptr, agent);
+        if (agent) {
+            agent->dpp_onboarding_support = dpp;
+            agent->state = connected ? beerocks::STATE_CONNECTED : beerocks::STATE_DISCONNECTED;
+        }
+        return al_mac;
+    }
+
+    /**
+     * @brief Count the CMDUs sent to an Agent.
+     *
+     * @param[in] al_mac AL MAC of the Agent.
+     * @return Number of CMDUs sent to @a al_mac.
+     */
+    static size_t sent_to(const sMacAddr &al_mac)
+    {
+        return static_cast<size_t>(
+            std::count(transport.destinations.begin(), transport.destinations.end(), al_mac));
     }
 
     /**
@@ -465,16 +500,14 @@ TEST_F(DppProtocolTaskTest, DuplicateChirpDuringActiveSessionIsIgnored)
 
 TEST_F(DppProtocolTaskTest, ChirpThroughAnotherProxyDuringActiveSessionIsIgnored)
 {
-    const sMacAddr other_proxy = tlvf::mac_from_string("02:00:00:00:00:03");
-    auto other_agent           = database->m_agents.add(other_proxy);
-    ASSERT_NE(nullptr, other_agent);
-    other_agent->dpp_onboarding_support = true;
     insert_bootstrap();
     ASSERT_FALSE(HasFatalFailure());
     add_chirp();
     ASSERT_FALSE(HasFatalFailure());
     dispatch(true);
     ASSERT_EQ(1U, transport.calls);
+    // The second Agent joins after the Authentication Request went out.
+    const sMacAddr other_proxy = add_agent("02:00:00:00:00:03");
 
     // The same Enrollee relayed by a second Proxy Agent: the session keeps the first one.
     add_chirp();
@@ -533,47 +566,93 @@ TEST_F(DppProtocolTaskTest, ChirpAfterAuthResponseTimeoutRestartsSession)
 
 TEST_F(DppProtocolTaskTest, ChirpThroughAnotherProxyAfterTimeoutTakesOverSession)
 {
-    const sMacAddr other_proxy = tlvf::mac_from_string("02:00:00:00:00:03");
-    auto other_agent           = database->m_agents.add(other_proxy);
-    ASSERT_NE(nullptr, other_agent);
-    other_agent->dpp_onboarding_support = true;
     insert_bootstrap();
     ASSERT_FALSE(HasFatalFailure());
     add_chirp();
     ASSERT_FALSE(HasFatalFailure());
     dispatch(true);
     ASSERT_EQ(1U, transport.calls);
+    // The second Agent joins after the first Authentication Request went out.
+    const sMacAddr other_proxy = add_agent("02:00:00:00:00:03");
 
     age_auth_request(std::chrono::seconds(5));
     add_chirp();
     ASSERT_FALSE(HasFatalFailure());
     dispatch_from(other_proxy, true);
-    ASSERT_EQ(2U, transport.calls);
-    EXPECT_EQ(other_proxy, transport.destination);
+    // The new Authentication Request goes to both Agents.
+    ASSERT_EQ(3U, transport.calls);
+    EXPECT_EQ(2U, sent_to(agent_mac));
+    EXPECT_EQ(1U, sent_to(other_proxy));
     EXPECT_EQ(other_proxy, protocol->session_state().proxy_agent);
+    EXPECT_FALSE(protocol->session_state().proxy_agent_pinned);
     expect_last_sent_auth_request();
     ASSERT_FALSE(HasFatalFailure());
 
-    // A late Authentication Response through the replaced Proxy Agent is acked but rejected.
+    // A late Response to the replaced Authentication Request: until a Response is accepted any
+    // Agent may carry it, so it is processed; it fails against the new request and is dropped.
     add_proxied(k_auth_response, false, {0x04, 0x09, 0x50, 0x6f, 0x9a, 0x1a, 0x01, 0x01}, 3,
                 &agent_mac);
     ASSERT_FALSE(HasFatalFailure());
     dispatch(false);
-    EXPECT_EQ(3U, transport.calls);
+    EXPECT_EQ(4U, transport.calls); // Ack only
     EXPECT_EQ(agent_mac, transport.destination);
     EXPECT_EQ(other_proxy, protocol->session_state().proxy_agent);
+    EXPECT_FALSE(protocol->session_state().proxy_agent_pinned);
     EXPECT_FALSE(protocol->session_state().authentication_confirm_sent);
+}
+
+// Until a Response is accepted, a Response that does not answer the Request (late, for another
+// Enrollee, corrupted) must not end the session nor set its Enrollee: the Enrollee's real
+// Response still authenticates.
+TEST_F(DppProtocolTaskTest, BadAuthResponseBeforeAcceptanceIsDroppedWithoutAbortingSession)
+{
+    std::string key;
+    ASSERT_TRUE(enrollee.init(key));
+    insert_bootstrap(false, key, false);
+    ASSERT_FALSE(HasFatalFailure());
+    add_chirp();
+    ASSERT_FALSE(HasFatalFailure());
+    dispatch(true);
+    ASSERT_EQ(1U, transport.calls);
+    const sMacAddr other_proxy = add_agent("02:00:00:00:00:03");
+
+    auth_response.clear();
+    ASSERT_TRUE(
+        enrollee.respond(last_sent_frame(MessageType::PROXIED_ENCAP_DPP_MESSAGE), auth_response));
+    auto bad_response = auth_response;
+    bad_response.back() ^= 0x01; // does not unwrap with k2
+
+    const sMacAddr other_enrollee = tlvf::mac_from_string("02:00:00:00:00:77");
+    add_proxied(k_auth_response, false, bad_response, 2, &other_enrollee);
+    ASSERT_FALSE(HasFatalFailure());
+    dispatch_from(other_proxy, false);
+    EXPECT_EQ(2U, transport.calls); // Ack only
+    EXPECT_EQ(1U, sent_to(other_proxy));
+    EXPECT_FALSE(protocol->session_state().last_chirp_enrollee_valid);
+    EXPECT_EQ(agent_mac, protocol->session_state().proxy_agent);
+    EXPECT_FALSE(protocol->session_state().proxy_agent_pinned);
+    EXPECT_FALSE(protocol->session_state().authentication_confirm_sent);
+
+    // Fails with "secrets were erased" if the bad Response wiped k1 and M, or with an Enrollee
+    // mismatch if it set the session Enrollee.
+    add_proxied(k_auth_response, false, auth_response, 3, &agent_mac);
+    ASSERT_FALSE(HasFatalFailure());
+    dispatch(true);
+    ASSERT_EQ(4U, transport.calls); // Ack + Authentication Confirm
+    EXPECT_EQ(3U, sent_to(agent_mac));
+    EXPECT_TRUE(protocol->session_state().authentication_confirm_sent);
+    EXPECT_TRUE(protocol->session_state().proxy_agent_pinned);
+    const auto confirm = last_sent_frame(MessageType::PROXIED_ENCAP_DPP_MESSAGE);
+    ASSERT_GT(confirm.size(), 8U);
+    EXPECT_EQ(dpp::k_dpp_authentication_confirm, confirm[7]);
 }
 
 TEST_F(DppProtocolTaskTest, AuthenticatedSessionIsNotTakenOverAfterTimeout)
 {
-    const sMacAddr other_proxy = tlvf::mac_from_string("02:00:00:00:00:03");
-    auto other_agent           = database->m_agents.add(other_proxy);
-    ASSERT_NE(nullptr, other_agent);
-    other_agent->dpp_onboarding_support = true;
     authenticate_proxied();
     ASSERT_FALSE(HasFatalFailure());
     ASSERT_EQ(3U, transport.calls);
+    const sMacAddr other_proxy = add_agent("02:00:00:00:00:03");
 
     // The timeout only applies while the Authentication Response is outstanding.
     age_auth_request(std::chrono::seconds(10));
@@ -586,6 +665,63 @@ TEST_F(DppProtocolTaskTest, AuthenticatedSessionIsNotTakenOverAfterTimeout)
     EXPECT_EQ(3U, transport.calls);
     EXPECT_EQ(agent_mac, protocol->session_state().proxy_agent);
     EXPECT_TRUE(protocol->session_state().authentication_confirm_sent);
+}
+
+TEST_F(DppProtocolTaskTest, AuthenticationRequestGoesToEveryConnectedDppAgent)
+{
+    const sMacAddr other  = add_agent("02:00:00:00:00:03");
+    const sMacAddr no_dpp = add_agent("02:00:00:00:00:04", false);
+    const sMacAddr gone   = add_agent("02:00:00:00:00:05", true, false);
+    insert_bootstrap();
+    ASSERT_FALSE(HasFatalFailure());
+    add_chirp();
+    ASSERT_FALSE(HasFatalFailure());
+    dispatch(true);
+    // EasyMesh v6.1 section 5.3.4: the Authentication Request goes to all Agents.
+    ASSERT_EQ(2U, transport.calls);
+    EXPECT_EQ(1U, sent_to(agent_mac));
+    EXPECT_EQ(1U, sent_to(other));
+    EXPECT_EQ(0U, sent_to(no_dpp));
+    EXPECT_EQ(0U, sent_to(gone));
+    expect_last_sent_auth_request();
+    ASSERT_FALSE(HasFatalFailure());
+    EXPECT_EQ(agent_mac, protocol->session_state().proxy_agent);
+    EXPECT_FALSE(protocol->session_state().proxy_agent_pinned);
+}
+
+TEST_F(DppProtocolTaskTest, AuthenticationResponseThroughAnotherAgentPinsIt)
+{
+    const sMacAddr other = add_agent("02:00:00:00:00:03");
+    std::string key;
+    ASSERT_TRUE(enrollee.init(key));
+    insert_bootstrap(false, key);
+    ASSERT_FALSE(HasFatalFailure());
+    add_chirp();
+    ASSERT_FALSE(HasFatalFailure());
+    dispatch(true);
+    ASSERT_EQ(2U, transport.calls);
+
+    // The Enrollee answers through the second Agent, not the chirp Agent.
+    std::vector<uint8_t> response;
+    ASSERT_TRUE(
+        enrollee.respond(last_sent_frame(MessageType::PROXIED_ENCAP_DPP_MESSAGE), response));
+    add_proxied(k_auth_response, false, response, 2, &agent_mac);
+    ASSERT_FALSE(HasFatalFailure());
+    dispatch_from(other, true);
+    ASSERT_EQ(4U, transport.calls); // Ack + Authentication Confirm
+    EXPECT_EQ(other, transport.destination);
+    const auto &state = protocol->session_state();
+    EXPECT_EQ(other, state.proxy_agent);
+    EXPECT_TRUE(state.proxy_agent_pinned);
+    EXPECT_TRUE(state.authentication_confirm_sent);
+
+    // From now on only that Proxy Agent is used: the chirp Agent is acked but rejected.
+    add_proxied(k_gas_frame, true, gas_request({}, 0x21), 3, &agent_mac);
+    ASSERT_FALSE(HasFatalFailure());
+    dispatch(false);
+    EXPECT_EQ(5U, transport.calls); // Ack only
+    EXPECT_EQ(agent_mac, transport.destination);
+    EXPECT_FALSE(state.configuration_request_received);
 }
 
 TEST_F(DppProtocolTaskTest, InvalidChirpDoesNotStartAuthentication)
@@ -714,6 +850,42 @@ TEST_F(DppProtocolTaskTest, ResetClearsSelectedAgentAndStagedConfiguration)
     EXPECT_TRUE(state.requested_net_role.empty());
     EXPECT_FALSE(protocol->send_dpp_authentication_request());
     EXPECT_EQ(0U, transport.calls);
+}
+
+TEST_F(DppProtocolTaskTest, ResetAfterProxiedAuthenticationRequestClearsChirpHashOnAgents)
+{
+    const sMacAddr other = add_agent("02:00:00:00:00:03");
+    insert_bootstrap();
+    ASSERT_FALSE(HasFatalFailure());
+    add_chirp();
+    ASSERT_FALSE(HasFatalFailure());
+    dispatch(true);
+    ASSERT_EQ(2U, transport.calls);
+
+    // EasyMesh v6.1 section 5.3.4: Hash Validity=0 tells the Agents to stop comparing the hash
+    // and drop the stored Authentication Request.
+    protocol->reset_session();
+    ASSERT_EQ(4U, transport.calls);
+    EXPECT_EQ(2U, sent_to(agent_mac));
+    EXPECT_EQ(2U, sent_to(other));
+    ieee1905_1::CmduMessageRx rx(transport.wire.data(), transport.wire.size());
+    ASSERT_TRUE(rx.parse());
+    ASSERT_EQ(MessageType::CHIRP_NOTIFICATION_MESSAGE, rx.getMessageType());
+    auto chirp = rx.getClass<wfa_map::tlvDppChirpValue>();
+    ASSERT_NE(nullptr, chirp);
+    EXPECT_FALSE(chirp->flags().hash_validity);
+    ASSERT_TRUE(chirp->flags().enrollee_mac_address_present);
+    ASSERT_NE(nullptr, chirp->dest_sta_mac());
+    EXPECT_EQ(agent_mac, *chirp->dest_sta_mac());
+    const auto *info = database->get_dpp_bootstrap_info("protocol-test");
+    ASSERT_NE(nullptr, info);
+    ASSERT_NE(nullptr, chirp->hash());
+    EXPECT_EQ(std::vector<uint8_t>(info->chirp_hash.begin(), info->chirp_hash.end()),
+              std::vector<uint8_t>(chirp->hash(), chirp->hash() + chirp->hash_length()));
+
+    // Nothing outstanding any more: a second reset sends nothing.
+    protocol->reset_session();
+    EXPECT_EQ(4U, transport.calls);
 }
 
 // ---- handle_cmdu_1905_proxied_encap_dpp: success paths ----
@@ -930,10 +1102,11 @@ TEST_F(DppProtocolTaskTest, UnsolicitedDirectEncapIsRejectedWithoutReply)
 
     // No session at all: rejected the same way.
     protocol->reset_session();
+    ASSERT_EQ(2U, transport.calls); // Chirp Notification with Hash Validity=0
     add_direct(response, 3);
     ASSERT_FALSE(HasFatalFailure());
     dispatch(false);
-    EXPECT_EQ(1U, transport.calls);
+    EXPECT_EQ(2U, transport.calls);
 }
 
 // No Enrollee MAC known (no URI M:, no chirp MAC): a chirp right after the Configuration Result

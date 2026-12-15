@@ -14,6 +14,7 @@
 #include <bcl/beerocks_ini_document.h>
 #include <bcl/beerocks_os_utils.h>
 #include <bcl/beerocks_secure_file.h>
+#include <mapf/common/secure_clear.h>
 #include <openssl/obj_mac.h>
 
 #include <sys/stat.h>
@@ -47,7 +48,7 @@ std::string with_csign_key(std::string content, bool has_section, const std::str
     }
     beerocks::IniDocument doc;
     doc.parse(content);
-    beerocks::secure_wipe(content);
+    mapf::crypto::secure_clear(content);
     doc.set(k_dpp_controller_keys_section, k_dpp_csign_key, key_hex);
     return doc.serialize();
 }
@@ -60,24 +61,22 @@ bool load_dpp_configurator_csign_key(const db &database, DppKeyPtr &out, std::st
     error.clear();
 
     std::string key_hex;
+    mapf::crypto::SecureClearGuard<std::string> key_hex_guard(key_hex);
     if (!database.get_dpp_configurator_csign_key_hex(key_hex)) {
         // Fall back to reading the keystore file directly (same layout as startup load).
-        db::DppStoreSections sections;
-        if (!database.get_dpp_store_sections(sections)) {
+        beerocks::IniDocument doc;
+        if (!db::read_dpp_store(doc)) {
             error = "Failed reading DPP keystore";
             return false;
         }
-        auto sec_it = sections.find(k_dpp_controller_keys_section);
-        if (sec_it == sections.end()) {
+        if (!doc.has_section(k_dpp_controller_keys_section)) {
             error = "Missing [dpp_controller_keys] in DPP keystore";
             return false;
         }
-        auto key_it = sec_it->second.find(k_dpp_csign_key);
-        if (key_it == sec_it->second.end() || key_it->second.empty()) {
+        if (!doc.get(k_dpp_controller_keys_section, k_dpp_csign_key, key_hex) || key_hex.empty()) {
             error = "Missing csign_key in DPP keystore";
             return false;
         }
-        key_hex = key_it->second;
     }
 
     if (!parse_ec_private_key_hex(key_hex, out)) {
@@ -88,31 +87,43 @@ bool load_dpp_configurator_csign_key(const db &database, DppKeyPtr &out, std::st
     return true;
 }
 
-bool generate_dpp_configurator_csign_key(const db &database, bool &generated, std::string &error)
+bool generate_dpp_configurator_csign_key(bool &generated, std::string &error)
 {
     generated = false;
     error.clear();
 
-    // Missing/empty file just means "no key yet".
-    db::DppStoreSections sections;
-    database.get_dpp_store_sections(sections);
-    const auto sec_it      = sections.find(k_dpp_controller_keys_section);
-    const bool has_section = sec_it != sections.end();
-    if (has_section && !sec_it->second[k_dpp_csign_key].empty()) {
-        return true;
+    const auto &path = db::get_dpp_store_path();
+    if (path.empty()) {
+        error = "DPP keystore path not set";
+        return false;
     }
-
-    const auto path = db::get_dpp_store_path();
     std::string content;
+    // Holds the whole keystore (C-sign and pp keys): wiped on every return path.
+    mapf::crypto::SecureClearGuard<std::string> content_guard(content);
     // A missing keystore reads as empty and is created below.
     if (beerocks::os_utils::file_exists(path) && !db::read_dpp_store_file(path, content)) {
         error = "cannot read DPP keystore " + path;
         return false;
     }
 
+    bool has_section = false;
+    {
+        beerocks::IniDocument doc;
+        doc.parse(content);
+        std::string existing;
+        const bool has_key =
+            doc.get(k_dpp_controller_keys_section, k_dpp_csign_key, existing) && !existing.empty();
+        mapf::crypto::secure_clear(existing);
+        if (has_key) {
+            return true;
+        }
+        has_section = doc.has_section(k_dpp_controller_keys_section);
+    }
+
     DppKeyPtr key;
     DppKeyPtr decoded;
     std::string key_hex;
+    mapf::crypto::SecureClearGuard<std::string> key_hex_guard(key_hex);
     if (!generate_ec_key(NID_X9_62_prime256v1, key) ||
         !encode_ec_private_key_hex(key.get(), key_hex) ||
         !parse_ec_private_key_hex(key_hex, decoded)) {
@@ -133,15 +144,19 @@ bool generate_dpp_configurator_csign_key(const db &database, bool &generated, st
     std::string updated = with_csign_key(std::move(content), has_section, key_hex);
     std::string write_error;
     const bool written = beerocks::SecureFile(path).write(updated, write_error);
-    beerocks::secure_wipe(updated);
+    mapf::crypto::secure_clear(updated);
     if (!written) {
         error = "failed writing " + path + ": " + write_error;
         return false;
     }
 
-    sections.clear();
-    database.get_dpp_store_sections(sections);
-    if (sections[k_dpp_controller_keys_section][k_dpp_csign_key] != key_hex) {
+    beerocks::IniDocument stored;
+    std::string stored_hex;
+    const bool matches = db::read_dpp_store(stored) &&
+                         stored.get(k_dpp_controller_keys_section, k_dpp_csign_key, stored_hex) &&
+                         stored_hex == key_hex;
+    mapf::crypto::secure_clear(stored_hex);
+    if (!matches) {
         error = "csign_key read back from " + path + " does not match the generated key";
         return false;
     }

@@ -8,7 +8,6 @@
 
 #include <gtest/gtest.h>
 #include <json-c/json.h>
-#include <mapf/common/utils.h>
 #include <openssl/obj_mac.h>
 #include <openssl/x509.h>
 
@@ -20,23 +19,6 @@
 #include <unistd.h>
 
 namespace {
-std::string install_root;
-}
-
-// CMake renames references to get_install_path only in this executable, including
-// db.cpp. No production library or installed keystore is modified.
-namespace mapf {
-namespace utils {
-/**
- * @brief Test replacement for the install-path lookup used by db.cpp.
- *
- * @return The temporary install root of the current fixture.
- */
-std::string dpp_test_install_path() { return install_root; }
-} // namespace utils
-} // namespace mapf
-
-namespace {
 namespace dpp = son::controller_dpp;
 
 class DppCsignTest : public ::testing::Test {
@@ -46,11 +28,10 @@ protected:
         char pattern[]       = "/tmp/prplmesh-csign-test-XXXXXX";
         const auto directory = mkdtemp(pattern);
         ASSERT_NE(nullptr, directory);
-        root         = directory;
-        install_root = root + "/";
-        path         = root + "/share/prplmesh_dpp_keystore";
-        target       = root + "/share/keystore-target";
-        ASSERT_EQ(path, son::db::get_dpp_store_path());
+        root   = directory;
+        path   = root + "/share/prplmesh_dpp_keystore";
+        target = root + "/share/keystore-target";
+        son::db::set_dpp_store_path(path);
         ASSERT_EQ(0, mkdir((root + "/share").c_str(), 0700));
         logging_config.sLog.global_levels = "error,fatal,warning";
         logging_config.sLog.syslog_levels = "off";
@@ -73,7 +54,7 @@ protected:
             rmdir((root + "/share").c_str());
             rmdir(root.c_str());
         }
-        install_root.clear();
+        son::db::set_dpp_store_path("");
     }
 
     /**
@@ -122,7 +103,7 @@ protected:
     void generate()
     {
         bool generated = false;
-        ASSERT_TRUE(dpp::generate_dpp_configurator_csign_key(*database, generated, error)) << error;
+        ASSERT_TRUE(dpp::generate_dpp_configurator_csign_key(generated, error)) << error;
         ASSERT_TRUE(generated);
         ASSERT_TRUE(error.empty());
     }
@@ -235,7 +216,7 @@ TEST_F(DppCsignTest, GeneratesLoadableKeyAndDoesNotRotateIt)
     EXPECT_EQ(NID_X9_62_prime256v1, nid);
     bool generated = true;
     error          = "stale";
-    ASSERT_TRUE(dpp::generate_dpp_configurator_csign_key(*database, generated, error));
+    ASSERT_TRUE(dpp::generate_dpp_configurator_csign_key(generated, error));
     EXPECT_FALSE(generated);
     EXPECT_TRUE(error.empty());
     EXPECT_EQ(original, read());
@@ -275,7 +256,7 @@ TEST_F(DppCsignTest, ExistingInvalidKeyIsNotSilentlyReplaced)
     write(original);
     ASSERT_FALSE(HasFatalFailure());
     bool generated = true;
-    ASSERT_TRUE(dpp::generate_dpp_configurator_csign_key(*database, generated, error));
+    ASSERT_TRUE(dpp::generate_dpp_configurator_csign_key(generated, error));
     EXPECT_FALSE(generated);
     EXPECT_EQ(original, read());
     dpp::DppKeyPtr key;
@@ -298,6 +279,88 @@ TEST_F(DppCsignTest, MissingSectionAndEmptyKeyClearOutput)
         EXPECT_FALSE(error.empty());
         EXPECT_NE("stale", error);
     }
+}
+
+TEST_F(DppCsignTest, MissingKeystoreReportsReadFailure)
+{
+    dpp::DppKeyPtr key;
+    ASSERT_TRUE(dpp::generate_ec_key(NID_X9_62_prime256v1, key));
+    EXPECT_FALSE(database->load_dpp_configurator_csign_key_from_store());
+    EXPECT_FALSE(dpp::load_dpp_configurator_csign_key(*database, key, error));
+    EXPECT_EQ(nullptr, key.get());
+    EXPECT_EQ("Failed reading DPP keystore", error);
+}
+
+TEST_F(DppCsignTest, UnsetPathDisablesKeystore)
+{
+    // Without a path from startup there is no default or /tmp fallback.
+    write("[dpp_controller_keys]\ncsign_key=00112233\n");
+    ASSERT_FALSE(HasFatalFailure());
+    son::db::set_dpp_store_path("");
+    bool generated = true;
+    EXPECT_FALSE(dpp::generate_dpp_configurator_csign_key(generated, error));
+    EXPECT_FALSE(generated);
+    EXPECT_EQ("DPP keystore path not set", error);
+    EXPECT_FALSE(database->load_dpp_configurator_csign_key_from_store());
+    beerocks::IniDocument doc;
+    EXPECT_FALSE(son::db::read_dpp_store(doc));
+}
+
+TEST_F(DppCsignTest, EmptyKeystoreIsReadableButHasNoKey)
+{
+    write("");
+    ASSERT_FALSE(HasFatalFailure());
+    // An empty file is a readable keystore: the failure is the missing section.
+    EXPECT_FALSE(database->load_dpp_configurator_csign_key_from_store());
+    EXPECT_FALSE(database->has_dpp_configurator_csign_key());
+    dpp::DppKeyPtr key;
+    ASSERT_TRUE(dpp::generate_ec_key(NID_X9_62_prime256v1, key));
+    EXPECT_FALSE(dpp::load_dpp_configurator_csign_key(*database, key, error));
+    EXPECT_EQ(nullptr, key.get());
+    EXPECT_EQ("Missing [dpp_controller_keys] in DPP keystore", error);
+}
+
+TEST_F(DppCsignTest, EmptyKeystoreIsFilledByGenerate)
+{
+    write("");
+    ASSERT_FALSE(HasFatalFailure());
+    generate();
+    ASSERT_FALSE(HasFatalFailure());
+    // No leading blank line is added when the original file was empty.
+    EXPECT_EQ(0U, read().find("[dpp_controller_keys]\ncsign_key="));
+    EXPECT_EQ(static_cast<mode_t>(0600), permissions(path));
+    EXPECT_TRUE(database->load_dpp_configurator_csign_key_from_store());
+    dpp::DppKeyPtr key;
+    EXPECT_TRUE(dpp::load_dpp_configurator_csign_key(*database, key, error)) << error;
+    EXPECT_NE(nullptr, key.get());
+}
+
+TEST_F(DppCsignTest, StartupLoadRejectsMalformedHex)
+{
+    // Odd length, non-hex digit, embedded space and a trailing non-hex suffix.
+    for (const auto &value : {"abc", "0g", "ab cd", "abcdzz"}) {
+        SCOPED_TRACE(value);
+        write(std::string("[dpp_controller_keys]\ncsign_key=") + value + "\n");
+        ASSERT_FALSE(HasFatalFailure());
+        EXPECT_FALSE(database->load_dpp_configurator_csign_key_from_store());
+        EXPECT_FALSE(database->has_dpp_configurator_csign_key());
+        std::string output = "stale";
+        EXPECT_FALSE(database->get_dpp_configurator_csign_key_hex(output));
+        EXPECT_TRUE(output.empty());
+    }
+}
+
+TEST_F(DppCsignTest, WellFormedHexThatIsNotAKeyFailsToParse)
+{
+    // Even-length hex passes the startup check but is not EC private key DER.
+    write("[dpp_controller_keys]\ncsign_key=00112233\n");
+    ASSERT_FALSE(HasFatalFailure());
+    EXPECT_TRUE(database->load_dpp_configurator_csign_key_from_store());
+    dpp::DppKeyPtr key;
+    ASSERT_TRUE(dpp::generate_ec_key(NID_X9_62_prime256v1, key));
+    EXPECT_FALSE(dpp::load_dpp_configurator_csign_key(*database, key, error));
+    EXPECT_EQ(nullptr, key.get());
+    EXPECT_EQ("Invalid C-sign private key (expected EC private key DER hex)", error);
 }
 
 TEST_F(DppCsignTest, FailedReloadClearsPreviouslyCachedKey)
@@ -331,7 +394,7 @@ TEST_F(DppCsignTest, MissingParentReportsWriteFailureWithoutGenerating)
 {
     ASSERT_EQ(0, rmdir((root + "/share").c_str()));
     bool generated = true;
-    EXPECT_FALSE(dpp::generate_dpp_configurator_csign_key(*database, generated, error));
+    EXPECT_FALSE(dpp::generate_dpp_configurator_csign_key(generated, error));
     EXPECT_FALSE(generated);
     EXPECT_NE(std::string::npos, error.find("failed writing"));
     EXPECT_NE(0, access(path.c_str(), F_OK));
@@ -344,7 +407,7 @@ TEST_F(DppCsignTest, BlockedTemporaryFilePreservesOriginalStore)
     ASSERT_FALSE(HasFatalFailure());
     ASSERT_EQ(0, mkdir((path + ".tmp").c_str(), 0700));
     bool generated = true;
-    EXPECT_FALSE(dpp::generate_dpp_configurator_csign_key(*database, generated, error));
+    EXPECT_FALSE(dpp::generate_dpp_configurator_csign_key(generated, error));
     EXPECT_FALSE(generated);
     EXPECT_FALSE(error.empty());
     EXPECT_EQ(original, read());

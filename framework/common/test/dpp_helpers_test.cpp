@@ -57,6 +57,7 @@ TEST(Base64Test, UrlEncodeUsesUrlAlphabetWithoutPadding)
     const auto f = bytes("f");
     EXPECT_EQ(base64url_encode(f.data(), f.size()), "Zg");
 }
+
 TEST(Base64Test, UrlDecodeRoundTrip)
 {
     std::vector<uint8_t> out;
@@ -111,7 +112,9 @@ TEST(SecureClearTest, ClearsStringAndVector)
     mapf::crypto::secure_clear(secret);
     EXPECT_TRUE(secret.empty());
     EXPECT_TRUE(data.empty());
+    EXPECT_EQ(data.capacity(), 0u);
 }
+
 TEST(EcKeyTest, CurveInfo)
 {
     mapf::crypto::EcCurveInfo info{};
@@ -172,6 +175,7 @@ TEST(EcKeyTest, FromPrivateHexRejectsBadInput)
     EXPECT_FALSE(EcKey::from_private_hex(EcCurve::P384, hex, out));        // wrong curve
     EXPECT_FALSE(static_cast<bool>(out));
 }
+
 TEST(EcKeyTest, PublicDerRoundTrip)
 {
     for (const auto curve : k_all_curves) {
@@ -242,6 +246,7 @@ TEST(EcKeyTest, PublicXyRoundTrip)
         EXPECT_FALSE(EcKey::from_public_xy(curve, off_curve.data(), off_curve.size(), out));
     }
 }
+
 TEST(EcKeyTest, PublicKeyHashAndCompare)
 {
     EcKey first;

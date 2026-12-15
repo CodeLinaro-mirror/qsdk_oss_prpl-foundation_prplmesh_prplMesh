@@ -25,10 +25,17 @@ namespace beerocks {
 class IniDocument {
 public:
     IniDocument() = default;
+
+    /** @brief Wipe all strings, as clear() does. */
     ~IniDocument();
+
     IniDocument(const IniDocument &) = delete;
     IniDocument &operator=(const IniDocument &) = delete;
+
+    /** @brief Take the content of other. other is left empty. */
     IniDocument(IniDocument &&other) noexcept;
+
+    /** @brief Wipe this document, then take the content of other. other is left empty. */
     IniDocument &operator=(IniDocument &&other) noexcept;
 
     /**
@@ -46,6 +53,9 @@ public:
      * @return true if found.
      */
     bool get(const std::string &section, const std::string &key, std::string &value) const;
+
+    /** @return true if the document has a '[section]' header for section. */
+    bool has_section(const std::string &section) const;
 
     /**
      * @brief Set key in section.

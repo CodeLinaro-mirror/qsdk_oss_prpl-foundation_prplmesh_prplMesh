@@ -8,9 +8,9 @@
 
 #include "controller_dpp_protocol.h"
 #include "dpp/dpp_internal.h"
-#include "dpp/dpp_secure_clear.h"
 
 #include <gtest/gtest.h>
+#include <mapf/common/secure_clear.h>
 
 #include <openssl/crypto.h>
 #include <openssl/obj_mac.h>
@@ -27,6 +27,8 @@
 namespace {
 
 using namespace son::controller_dpp;
+using mapf::crypto::secure_clear;
+using mapf::crypto::SecureClearGuard;
 
 constexpr int k_curve_nid                 = NID_X9_62_prime256v1;
 constexpr size_t k_coord_len              = 32;
@@ -148,7 +150,7 @@ TEST(SecureClearGuardTest, ClearsOnScopeExit)
 {
     std::vector<uint8_t> secret(32, 0xA5);
     {
-        SecureClearGuard guard(secret);
+        SecureClearGuard<std::vector<uint8_t>> guard(secret);
     }
     EXPECT_TRUE(secret.empty());
     EXPECT_EQ(secret.capacity(), 0u);
@@ -533,8 +535,40 @@ TEST_F(DppConfiguratorSessionTest, NonOkStatusErasesIntermediates)
     ASSERT_NO_FATAL_FAILURE(fail_authentication(error));
     EXPECT_NE(error.find("non-OK"), std::string::npos) << error;
     EXPECT_FALSE(m_session.authentication_success());
+    EXPECT_FALSE(m_session.awaiting_authentication_response());
     EXPECT_FALSE(m_session.has_authentication_intermediates());
     EXPECT_FALSE(m_session.has_session_key());
+}
+
+// The R-bootstrap hash is public, the I-bootstrap hash is new per Request: a non-OK Response
+// with another I-bootstrap hash (late answer to an older Request, or forged) is dropped.
+TEST_F(DppConfiguratorSessionTest, NonOkResponseWithForeignInitiatorHashIsDropped)
+{
+    std::vector<uint8_t> response;
+    ASSERT_TRUE(m_responder.build_response(k_status_not_compatible, response));
+    const uint8_t *hdr   = nullptr;
+    const uint8_t *attrs = nullptr;
+    size_t attrs_len     = 0;
+    DppAttributeView wrapped;
+    ASSERT_TRUE(split_dpp_public_action_frame(response, k_dpp_authentication_response, hdr, attrs,
+                                              attrs_len));
+    ASSERT_TRUE(get_dpp_attr(attrs, attrs_len, k_dpp_attr_wrapped_data, wrapped));
+    ASSERT_NE(nullptr, wrapped.header);
+    const auto at = static_cast<size_t>(wrapped.header - response.data());
+    const std::vector<uint8_t> foreign_hash(k_hash_len, 0xa5);
+    std::vector<uint8_t> attr;
+    append_dpp_attr(attr, k_dpp_attr_i_bootstrap_hash, foreign_hash.data(), foreign_hash.size());
+    response.insert(response.begin() + at, attr.begin(), attr.end());
+
+    std::vector<uint8_t> confirm;
+    std::string error;
+    EXPECT_FALSE(m_session.handle_authentication_response(response, confirm, error));
+    EXPECT_TRUE(confirm.empty());
+    EXPECT_TRUE(m_session.awaiting_authentication_response());
+    EXPECT_TRUE(m_session.has_authentication_intermediates());
+
+    ASSERT_NO_FATAL_FAILURE(authenticate());
+    EXPECT_TRUE(m_session.authentication_success());
 }
 
 // Once k1 is gone the session cannot be resumed; callers restart it.
@@ -553,7 +587,9 @@ TEST_F(DppConfiguratorSessionTest, ResponseAfterFailedResponseIsRejected)
     EXPECT_FALSE(m_session.has_session_key());
 }
 
-TEST_F(DppConfiguratorSessionTest, TamperedResponseErasesIntermediates)
+// A Response that does not unwrap does not answer the Request (stray, late or forged frame):
+// the session keeps k1 and M so the Enrollee's real Response still authenticates.
+TEST_F(DppConfiguratorSessionTest, TamperedResponseIsDroppedAndRealResponseAuthenticates)
 {
     std::vector<uint8_t> response;
     ASSERT_TRUE(m_responder.build_response(k_dpp_status_ok, response));
@@ -563,8 +599,14 @@ TEST_F(DppConfiguratorSessionTest, TamperedResponseErasesIntermediates)
     std::string error;
     EXPECT_FALSE(m_session.handle_authentication_response(response, confirm, error));
     EXPECT_NE(error.find("unwrapping"), std::string::npos) << error;
-    EXPECT_FALSE(m_session.has_authentication_intermediates());
+    EXPECT_TRUE(confirm.empty());
+    EXPECT_TRUE(m_session.awaiting_authentication_response());
+    EXPECT_TRUE(m_session.has_authentication_intermediates());
     EXPECT_FALSE(m_session.has_session_key());
+
+    ASSERT_NO_FATAL_FAILURE(authenticate());
+    EXPECT_TRUE(m_session.authentication_success());
+    EXPECT_FALSE(m_session.awaiting_authentication_response());
 }
 
 // hostapd may deliver the Authentication Response twice; the duplicate must

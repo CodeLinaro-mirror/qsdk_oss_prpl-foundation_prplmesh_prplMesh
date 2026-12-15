@@ -14,6 +14,7 @@
 #include "unassociatedStation.h"
 
 #include <bcl/beerocks_defines.h>
+#include <bcl/beerocks_ini_document.h>
 #include <bcl/beerocks_logging.h>
 #include <bcl/beerocks_qos_utils.h>
 #include <bcl/beerocks_wifi_channel.h>
@@ -393,13 +394,16 @@ public:
      * mandatory and unknown fields are ignored. For K, pkhash = SHA-256(DER) and
      * chirp_hash = SHA-256("chirp" || DER) are computed.
      *
+     * Uses no database state, so the NBAPI DPPURI validator can call it before the database
+     * exists (saved ODL is loaded before g_database is set).
+     *
      * @param[in] dpp_uri Bootstrapping URI string.
      * @param[out] info Parsed entry; reset first, so the caller must set alias.
      * @param[out] error Reason for the failure; cleared on success.
      * @return true if the URI is valid, false otherwise.
      */
-    bool parse_dpp_bootstrap_info(const std::string &dpp_uri, sDppBootstrappingInfo &info,
-                                  std::string &error);
+    static bool parse_dpp_bootstrap_info(const std::string &dpp_uri, sDppBootstrappingInfo &info,
+                                         std::string &error);
 
     /**
      * @brief Store a bootstrap entry under its alias, replacing any entry with that alias.
@@ -3050,33 +3054,35 @@ public:
     std::string calculate_dpp_bootstrapping_str(const sDppBootstrappingInfo &info);
 
     /**
-     * @brief INI-like section map for the Controller DPP keystore file.
+     * @brief Read the Controller DPP keystore file into an INI document.
      *
-     * Key = section name (e.g. "dpp_controller_keys"), value = key/value params.
+     * The path is set once at startup by set_dpp_store_path().
+     *
+     * The writer (generate_dpp_configurator_csign_key()) uses the same IniDocument, so
+     * both sides agree on comments, section names and duplicate keys (first one wins).
+     *
+     * @param[out] doc Parsed keystore; cleared on failure.
+     * @return true if the file was read, false if no path is set or the file is missing or
+     *         unsafe.
      */
-    using DppStoreSections =
-        std::unordered_map<std::string, std::unordered_map<std::string, std::string>>;
+    static bool read_dpp_store(beerocks::IniDocument &doc);
 
     /**
-     * @brief Read the Controller DPP keystore file into section maps.
+     * @brief Set the path of the DPP keystore file.
      *
-     * Path (prplMesh DPP keystore convention; FEAT-68 Architecture names manufacturing /
-     * secure store but does not specify a concrete path in this series):
-     *   {install_path}/share/prplmesh_dpp_keystore
-     *   fallback: /tmp/prplmesh_dpp_keystore
+     * Called once at startup with the path from bpl::cfg_get_dpp_keystore_path(). There is no
+     * default: with an empty path the Controller has no keystore and no C-sign key.
      *
-     * @param[out] sections Parsed sections on success
-     * @return true if the file was read and at least one section was parsed
+     * @param[in] path Absolute keystore file path, or empty to disable the keystore.
      */
-    bool get_dpp_store_sections(DppStoreSections &sections) const;
+    static void set_dpp_store_path(const std::string &path);
 
     /**
-     * @brief Get the path of the DPP keystore file read by get_dpp_store_sections().
+     * @brief Get the path of the DPP keystore file read by read_dpp_store().
      *
-     * @return {install_path}/share/prplmesh_dpp_keystore, or /tmp/prplmesh_dpp_keystore
-     *         when the install path is unknown.
+     * @return Path set by set_dpp_store_path(), or empty if none was set.
      */
-    static std::string get_dpp_store_path();
+    static const std::string &get_dpp_store_path();
 
     /**
      * @brief Read the DPP keystore file with the same safety rules as the Agent keystore.
@@ -3091,14 +3097,6 @@ public:
      *         or unreadable.
      */
     static bool read_dpp_store_file(const std::string &path, std::string &content);
-
-    /**
-     * @brief Check whether @a path is the non-persistent /tmp fallback keystore path.
-     *
-     * @param[in] path Keystore path, e.g. from get_dpp_store_path().
-     * @return true if @a path equals /tmp/prplmesh_dpp_keystore.
-     */
-    static bool is_dpp_store_fallback_path(const std::string &path);
 
     /**
      * @brief Load DPP Configurator C-sign private key hex from the DPP keystore file.
@@ -3761,7 +3759,9 @@ public:
         settings.daisy_chaining_disabled = en && config.daisy_chaining_disabled;
     }
     bool settings_daisy_chaining_disabled() { return settings.daisy_chaining_disabled; }
+    /** @brief Enable DPP CCE advertisement. It stays off if the config disables it. */
     void settings_enable_dpp_cce(bool en) { settings.enable_dpp_cce = en && config.enable_dpp_cce; }
+    /** @return true if DPP CCE advertisement is enabled. */
     bool settings_enable_dpp_cce() { return settings.enable_dpp_cce; }
     void settings_client_band_steering(bool en)
     {

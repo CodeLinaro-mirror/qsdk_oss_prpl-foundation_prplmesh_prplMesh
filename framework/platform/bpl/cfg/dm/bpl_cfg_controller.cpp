@@ -234,6 +234,13 @@ bool cfg_get_persistent_db_aging_interval(int &persistent_db_aging_interval_sec)
                                         persistent_db_aging_interval_sec);
 }
 
+bool cfg_get_dpp_keystore_path(std::string &path)
+{
+    // Fixed path, not a DM parameter: a northbound write must not move the C-sign key.
+    path = DEFAULT_DPP_KEYSTORE_PATH;
+    return true;
+}
+
 bool cfg_set_link_metrics_request_interval(std::chrono::seconds &link_metrics_request_interval_sec)
 {
     return set_controller_config_param("LinkMetricsRequestIntervalSec",

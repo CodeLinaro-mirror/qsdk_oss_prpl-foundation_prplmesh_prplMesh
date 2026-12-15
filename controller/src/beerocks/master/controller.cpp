@@ -83,7 +83,6 @@
 #include <tlvf/wfa_map/tlvClientInfo.h>
 #include <tlvf/wfa_map/tlvControllerCapability.h>
 #include <tlvf/wfa_map/tlvDeviceInventory.h>
-#include <tlvf/wfa_map/tlvDppBootstrappingUriNotification.h>
 #include <tlvf/wfa_map/tlvDscpMappingTable.h>
 #include <tlvf/wfa_map/tlvEHTOperations.h>
 #include <tlvf/wfa_map/tlvErrorCode.h>
@@ -169,8 +168,6 @@ const std::set<ieee1905_1::eMessageType> easymesh_message_types = {
     ieee1905_1::eMessageType::CHIRP_NOTIFICATION_MESSAGE,
     ieee1905_1::eMessageType::PROXIED_ENCAP_DPP_MESSAGE,
     ieee1905_1::eMessageType::DIRECT_ENCAP_DPP_MESSAGE,
-    // EasyMesh 5.3.6 / 17.1.50: Proxy Agent forwards an Enrollee DPP URI received in PBC M7
-    ieee1905_1::eMessageType::DPP_BOOTSTRAPPING_URI_NOTIFICATION_MESSAGE,
 };
 
 } // namespace
@@ -681,8 +678,6 @@ bool Controller::handle_cmdu_1905_1_message(uint32_t iface_index, const sMacAddr
         return handle_cmdu_1905_early_ap_capability_report_message(src_mac, cmdu_rx);
     case ieee1905_1::eMessageType::AVAILABLE_SPECTRUM_INQUIRY_MESSAGE:
         return handle_cmdu_1905_available_spectrum_inquiry_message(src_mac, cmdu_rx);
-    case ieee1905_1::eMessageType::DPP_BOOTSTRAPPING_URI_NOTIFICATION_MESSAGE:
-        return handle_cmdu_1905_dpp_bootstrapping_uri_notification(src_mac, cmdu_rx);
 
     // Empty cases are used to prevent error logs. Below message types are processed within tasks.
     case ieee1905_1::eMessageType::TOPOLOGY_RESPONSE_MESSAGE:
@@ -2011,8 +2006,8 @@ bool Controller::handle_cmdu_1905_error_response_message(const sMacAddr &src_mac
 
     for (const auto &error_tlv : error_tlvs) {
         const auto reason = error_tlv->reason_code();
-        if (reason == wfa_map::tlvProfile2ErrorCode::eReasonCode::DPP_ONBOARDING_NOT_SUPPORTED) {
 
+        if (reason == wfa_map::tlvProfile2ErrorCode::eReasonCode::DPP_ONBOARDING_NOT_SUPPORTED) {
             // EasyMesh 5.3.4: the Agent does not support DPP Onboarding (or could not advertise
             // the CCE). Only logged; the Controller does not retry or change its CCE state.
             LOG(WARNING) << "Agent " << src_mac
@@ -2553,77 +2548,6 @@ bool Controller::handle_cmdu_1905_available_spectrum_inquiry_message(
     }
     LOG(DEBUG) << "sending ACK message back to agent, mid=" << std::hex << int(mid);
     return son_actions::send_cmdu_to_agent(src_mac, cmdu_tx, database);
-}
-
-bool Controller::handle_cmdu_1905_dpp_bootstrapping_uri_notification(
-    const sMacAddr &src_mac, ieee1905_1::CmduMessageRx &cmdu_rx)
-{
-    // EasyMesh 5.3: only an onboarded Proxy Agent sends this message. Do not let an unknown
-    // or disconnected sender add a trusted bootstrapping key and trigger onboarding.
-    auto proxy_agent = database.get_agent(src_mac);
-    if (!proxy_agent || proxy_agent->state != beerocks::STATE_CONNECTED ||
-        !proxy_agent->dpp_onboarding_support) {
-        LOG(WARNING) << "Ignoring DPP Bootstrapping URI Notification from " << src_mac
-                     << ": not a connected Agent with DPP onboarding support";
-        return false;
-    }
-
-    auto uri_tlv = cmdu_rx.getClass<wfa_map::tlvDppBootstrappingUriNotification>();
-    if (!uri_tlv) {
-        LOG(ERROR) << "addClass wfa_map::tlvDppBootstrappingUriNotification failed";
-        return false;
-    }
-
-    auto dpp_uri = uri_tlv->dpp_uri_str();
-    if (dpp_uri.empty()) {
-        return false;
-    }
-
-    son::db::sDppBootstrappingInfo info;
-    std::string error;
-
-    if (!database.parse_dpp_bootstrap_info(dpp_uri, info, error)) {
-        LOG(ERROR) << "Failed parsing DPP URI : " << error;
-        return false;
-    }
-
-    sMacAddr enrollee_mac = uri_tlv->backhaul_sta_address();
-
-    if (enrollee_mac == beerocks::net::network_utils::ZERO_MAC) {
-        enrollee_mac = uri_tlv->bssid();
-    }
-
-    if (enrollee_mac != beerocks::net::network_utils::ZERO_MAC) {
-        info.mac = enrollee_mac;
-    }
-
-    if (info.mac == beerocks::net::network_utils::ZERO_MAC) {
-        LOG(WARNING) << "Unable to determine enrollee MAC";
-        return false;
-    }
-    info.ruid           = uri_tlv->ruid();
-    info.bssid          = uri_tlv->bssid();
-    std::string mac_str = tlvf::mac_to_string(info.mac);
-    mac_str.erase(std::remove(mac_str.begin(), mac_str.end(), ':'), mac_str.end());
-    std::string hash_hex =
-        beerocks::string_utils::bytes_to_hex_string(info.pkhash.data(), info.pkhash.size());
-    info.alias = "auto-" + mac_str + "-" + hash_hex.substr(0, 12);
-
-    const std::string alias            = info.alias;
-    const std::string prev_fingerprint = database.calculate_dpp_bootstrap_map_fingerprint();
-    if (!database.add_dpp_bootstrap_info(std::move(info), error)) {
-        LOG(ERROR) << "Failed to add DPP Bootstrap info: " << error;
-        return false;
-    }
-
-    // Sync dpp_onboarding_task now, as for ProvisionedDPP: work() does not run while it waits
-    // for events. A retransmitted notification of the same URI does not abort the session.
-    if (database.calculate_dpp_bootstrap_map_fingerprint() != prev_fingerprint) {
-        notify_dpp_bootstrapping_trigger("DPP Bootstrapping URI Notification alias=" + alias +
-                                         " from agent " + tlvf::mac_to_string(src_mac));
-    }
-
-    return true;
 }
 
 bool Controller::handle_tlv_associated_sta_extended_link_metrics(const sMacAddr &src_mac,

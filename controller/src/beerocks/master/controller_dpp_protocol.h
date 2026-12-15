@@ -340,10 +340,24 @@ public:
     bool authentication_success() const { return m_authentication_success; }
 
     /**
+     * @brief Check whether the session can still accept a DPP Authentication Response.
+     *
+     * Stays true after a Response that did not answer this Request (stray, late or forged)
+     * was rejected, so the caller can wait for the Enrollee's real Response.
+     *
+     * @return true after start() until a Response answering the Request has been processed.
+     */
+    bool awaiting_authentication_response() const
+    {
+        return m_authentication_started && !m_authentication_success && !m_k1.empty() &&
+               !m_mx.empty();
+    }
+
+    /**
      * @brief Check whether M, N, k1, k2 or bk are held.
      *
-     * Set by start(); erased once a DPP Authentication Response has been processed, whatever
-     * the outcome (Wi-Fi Easy Connect v3.0 section 6.3.4).
+     * Set by start(); erased once a DPP Authentication Response answering the Request has
+     * been processed, whatever the outcome (Wi-Fi Easy Connect v3.0 section 6.3.4).
      *
      * @return true if any of these secrets is held, false otherwise.
      */
