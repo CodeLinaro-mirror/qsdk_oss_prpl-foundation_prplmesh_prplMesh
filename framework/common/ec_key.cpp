@@ -48,6 +48,7 @@ const uint8_t k_alg_p384[] = {0x30, 0x10, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x
 const uint8_t k_alg_p521[] = {0x30, 0x10, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d,
                               0x02, 0x01, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x23};
 
+/** DER AlgorithmIdentifier of curve. Unknown values fall back to P-256. */
 void algorithm_id(EcCurve curve, const uint8_t *&der, size_t &len)
 {
     switch (curve) {
@@ -67,6 +68,7 @@ void algorithm_id(EcCurve curve, const uint8_t *&der, size_t &len)
     }
 }
 
+/** Append a DER length field (short form, or long form up to 0xffff). */
 void append_der_length(std::vector<uint8_t> &out, size_t len)
 {
     if (len < 0x80) {
@@ -81,6 +83,7 @@ void append_der_length(std::vector<uint8_t> &out, size_t len)
     }
 }
 
+/** Value of one hex digit (either case), or -1 if ch is not a hex digit. */
 int hex_value(char ch)
 {
     if (ch >= '0' && ch <= '9') {
@@ -115,6 +118,7 @@ bool from_hex(const std::string &hex, std::vector<uint8_t> &out)
     return true;
 }
 
+/** Lower-case hex of len bytes of data. */
 std::string to_hex(const uint8_t *data, size_t len)
 {
     static const char digits[] = "0123456789abcdef";
@@ -390,6 +394,7 @@ bool EcKey::from_public_xy(EcCurve curve, const uint8_t *xy, size_t len, EcKey &
 
 namespace {
 
+/** true if key is set and holds a private part. */
 bool key_has_private(EVP_PKEY *key)
 {
     if (!key) {
@@ -407,6 +412,7 @@ bool key_has_private(EVP_PKEY *key)
 #endif
 }
 
+/** Hex of the DER ECPrivateKey of key. Temporaries are wiped. out is empty on failure. */
 bool key_private_hex(EVP_PKEY *key, std::string &out)
 {
     secure_clear(out);
@@ -437,6 +443,7 @@ bool key_private_hex(EVP_PKEY *key, std::string &out)
     return true;
 }
 
+/** X || Y of key on curve, each zero-padded to coord_len. out is empty on failure. */
 bool key_public_xy(EVP_PKEY *key, EcCurve curve, std::vector<uint8_t> &out)
 {
     out.clear();
@@ -444,6 +451,7 @@ bool key_public_xy(EVP_PKEY *key, EcCurve curve, std::vector<uint8_t> &out)
     return key && curve_info(curve, info) && read_xy(key, info.coord_len, out);
 }
 
+/** DER SubjectPublicKeyInfo of key on curve with the requested point format. */
 bool key_public_der(EVP_PKEY *key, EcCurve curve, EcKey::PointFormat format,
                     std::vector<uint8_t> &out)
 {

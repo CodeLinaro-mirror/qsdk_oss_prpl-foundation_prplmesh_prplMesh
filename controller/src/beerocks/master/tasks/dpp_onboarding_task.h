@@ -127,7 +127,9 @@ private:
      */
     bool sync_bootstrap_uri();
     /**
-     * @brief Enable the CCE if it is not already desired and EnableDPPCCE is set or a URI is stored. It is never withdrawn.
+     * @brief Enable the CCE if it is not already desired and EnableDPPCCE is set, a URI is
+     * stored or an Agent with a Wi-Fi backhaul was seen (EasyMesh 5.3.10.2). It is never
+     * withdrawn.
      */
     void reconcile_cce_policy();
     /**
@@ -175,7 +177,8 @@ private:
     std::shared_ptr<dpp_protocol_task> m_protocol_task;
     State state = State::IDLE;
     std::string last_bootstrap_fingerprint;
-    // Only used to log the first observation; the CCE is desired regardless.
+    // Set on the first Agent seen with a Wi-Fi backhaul; never cleared. Forces the CCE on
+    // even when EnableDPPCCE is false (EasyMesh 5.3.10.2).
     bool wifi_backhaul_observed = false;
     // Desired state, not confirmation that any agent is advertising on air.
     bool cce_advertised     = false;

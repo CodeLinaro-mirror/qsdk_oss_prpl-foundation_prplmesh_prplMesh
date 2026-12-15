@@ -15,11 +15,56 @@
 #include <tlvf/wfa_map/tlvProfile2Default802dotQSettings.h>
 #include <tlvf/wfa_map/tlvProfile2TrafficSeparationPolicy.h>
 
+#include <algorithm>
+
 using namespace beerocks;
 
 namespace {
 // std::string so the params map lookup does not build a temporary key on every call.
 const std::string k_ucc_param_alias = "alias";
+
+/**
+ * @brief Choose the alias under which a DPP URI received over UCC is stored.
+ *
+ * The alias is the key of the bootstrapping entry in the database (and in the
+ * NBAPI DPP URI list), so it must be stable for the same Enrollee. In order:
+ * - the "alias" parameter, if present and not empty;
+ * - otherwise "cpe-" + the URI M: MAC address without colons;
+ * - otherwise "cpe-" + the first 12 hex digits of the public key hash.
+ *
+ * Example UCC command (DPPBootstrappingData is hex encoded, shown decoded here):
+ * @code
+ * dev_exec_action,program,map,DPPActionType,SetPeerBootstrap,
+ *     DPPBootstrappingData,DPP:M:aabbccddeeff;K:...;;,alias,dpp-1
+ * @endcode
+ * Resulting alias:
+ * - with "alias,dpp-1"                  -> "dpp-1"
+ * - without alias, URI with M:          -> "cpe-aabbccddeeff"
+ * - without alias, URI DPP:K:...;; only -> "cpe-" + 12 hex digits of the key hash,
+ *                                          e.g. "cpe-3f1a09c2b7d4"
+ *
+ * @param[in] params UCC command parameters (keys in lower case).
+ * @param[in] info Parsed bootstrapping information of the URI.
+ * @return Alias for the bootstrapping entry.
+ */
+std::string make_ucc_dpp_alias(const std::unordered_map<std::string, std::string> &params,
+                               const son::db::sDppBootstrappingInfo &info)
+{
+    const auto alias_it = params.find(k_ucc_param_alias);
+    if (alias_it != params.end() && !alias_it->second.empty()) {
+        return alias_it->second;
+    }
+
+    if (info.mac != beerocks::net::network_utils::ZERO_MAC) {
+        std::string mac_str = tlvf::mac_to_string(info.mac);
+        mac_str.erase(std::remove(mac_str.begin(), mac_str.end(), ':'), mac_str.end());
+        return "cpe-" + mac_str;
+    }
+
+    const std::string hash_hex =
+        beerocks::string_utils::bytes_to_hex_string(info.pkhash.data(), info.pkhash.size());
+    return "cpe-" + hash_hex.substr(0, std::min<size_t>(12, hash_hex.size()));
+}
 } // namespace
 
 controller_ucc_listener::controller_ucc_listener(db &database, ieee1905_1::CmduMessageTx &cmdu,
@@ -208,26 +253,9 @@ bool controller_ucc_listener::handle_dev_exec_action(
             return false;
         }
 
-        std::string alias;
-        auto alias_it = params.find(k_ucc_param_alias);
-        if ((alias_it != params.end()) && !alias_it->second.empty()) {
-            alias = alias_it->second;
-        } else {
-            if (enrollee_bootstrapping_info.mac != beerocks::net::network_utils::ZERO_MAC) {
-                std::string mac_str = tlvf::mac_to_string(enrollee_bootstrapping_info.mac);
-                mac_str.erase(std::remove(mac_str.begin(), mac_str.end(), ':'), mac_str.end());
-                alias = "cpe-" + mac_str;
-            } else {
-                std::string hash_hex = beerocks::string_utils::bytes_to_hex_string(
-                    enrollee_bootstrapping_info.pkhash.data(),
-                    enrollee_bootstrapping_info.pkhash.size());
-                alias = "cpe-" + hash_hex.substr(0, std::min<size_t>(12, hash_hex.size()));
-            }
-        }
+        enrollee_bootstrapping_info.alias = make_ucc_dpp_alias(params, enrollee_bootstrapping_info);
 
-        enrollee_bootstrapping_info.alias = alias;
-
-        LOG(DEBUG) << "UCC DPP URI alias=" << alias
+        LOG(DEBUG) << "UCC DPP URI alias=" << enrollee_bootstrapping_info.alias
                    << " mac=" << tlvf::mac_to_string(enrollee_bootstrapping_info.mac);
 
         if (!m_database.add_dpp_bootstrap_info(std::move(enrollee_bootstrapping_info),

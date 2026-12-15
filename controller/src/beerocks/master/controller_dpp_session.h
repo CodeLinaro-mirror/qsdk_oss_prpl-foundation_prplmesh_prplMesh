@@ -41,6 +41,12 @@ struct SessionState {
     bool configuration_response_sent = false;
     /** True when this session uses DIRECT_ENCAP_DPP_MESSAGE (logical Ethernet). */
     bool use_direct_encap = false;
+    /**
+     * True once a valid Authentication Response has fixed the Proxy Agent. Until then the
+     * Authentication Request is pending at every DPP-capable Agent (EasyMesh v6.1 section
+     * 5.3.4), so the Response may come through any of them.
+     */
+    bool proxy_agent_pinned = false;
     /** When this session's Authentication Request was sent (chirp guard stale check). */
     std::chrono::steady_clock::time_point auth_request_sent_at{};
     /**

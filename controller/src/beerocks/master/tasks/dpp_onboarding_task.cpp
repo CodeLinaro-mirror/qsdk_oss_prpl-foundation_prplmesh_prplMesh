@@ -70,10 +70,11 @@ void dpp_onboarding_task::reconcile_cce_policy()
 {
     // EnableDPPCCE on (default): CCE is desired from the start, so an Enrollee can find a CCE
     // BSS before its URI is stored (EasyMesh 5.3.1 recommends keeping it advertised).
-    // EnableDPPCCE off: CCE is enabled only once the first URI is stored.
+    // EnableDPPCCE off: CCE is enabled once the first URI is stored.
+    // Either way, an Agent with a Wi-Fi backhaul enables it on all Agents (EasyMesh 5.3.10.2).
     // Once enabled it is never withdrawn.
-    if (!cce_advertised &&
-        (database.settings_enable_dpp_cce() || database.has_dpp_bootstrap_info())) {
+    if (!cce_advertised && (database.settings_enable_dpp_cce() ||
+                            database.has_dpp_bootstrap_info() || wifi_backhaul_observed)) {
         enable_cce();
     }
 }
@@ -266,7 +267,7 @@ void dpp_onboarding_task::handle_event(int event_type, void *obj)
     case WIFI_BACKHAUL_OBSERVED:
         if (!wifi_backhaul_observed) {
             TASK_LOG(INFO)
-                << "Wi-Fi backhaul observed; CCE stays enabled for the Controller lifetime";
+                << "Wi-Fi backhaul observed; CCE is enabled on all Agents (EasyMesh 5.3.10.2)";
             wifi_backhaul_observed = true;
         }
         // Do not reset the protocol session, pending events, retry or authentication deadline.
@@ -323,10 +324,10 @@ void dpp_onboarding_task::handle_event(int event_type, void *obj)
         break;
     case AUTH_STARTED:
         // Time the Authentication wait from this request: a request restarted by a later chirp
-        // must not inherit the deadline armed when WAIT_AUTH was first entered.
-        if (state == State::IDLE || state == State::WAIT_AUTH) {
-            enter_wait_auth();
-        }
+        // must not inherit the deadline armed when WAIT_AUTH was first entered. A new Request
+        // in WAIT_CONF / WAIT_CONN_STATUS means the earlier session was replaced, so its waits
+        // are stale too.
+        enter_wait_auth();
         break;
     default:
         break;
@@ -336,6 +337,13 @@ void dpp_onboarding_task::handle_event(int event_type, void *obj)
 void dpp_onboarding_task::handle_events_timeout(std::multiset<int> pending_events)
 {
     (void)pending_events;
+    // A wait armed before the task went back to IDLE: there is no session to fail.
+    if (state == State::IDLE) {
+        TASK_LOG(DEBUG) << "Ignoring DPP onboarding events timeout in IDLE";
+        clear_pending_events();
+        wait_for(k_poll_interval_ms);
+        return;
+    }
     if (state == State::WAIT_CONN_STATUS) {
         finish_failure("DPP onboarding timed out waiting for connection status result");
         return;

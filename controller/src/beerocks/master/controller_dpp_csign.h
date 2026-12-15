@@ -41,12 +41,11 @@ bool load_dpp_configurator_csign_key(const db &database, DppKeyPtr &out, std::st
  * then checks the key reads back.
  * Call before db::load_dpp_configurator_csign_key_from_store().
  *
- * @param[in]  database  Controller database (keystore path and parser)
  * @param[out] generated true if a new key was written
  * @param[out] error     Failure reason (never contains key material)
  * @return true if a key is present or was generated
  */
-bool generate_dpp_configurator_csign_key(const db &database, bool &generated, std::string &error);
+bool generate_dpp_configurator_csign_key(bool &generated, std::string &error);
 
 } // namespace controller_dpp
 } // namespace son
