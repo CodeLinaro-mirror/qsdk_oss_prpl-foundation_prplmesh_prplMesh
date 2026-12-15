@@ -35,7 +35,11 @@ protected:
         ASSERT_NO_FATAL_FAILURE(restart_session());
     }
 
-    /** Re-issue Auth Request after a failed response clears k1/mx (Easy Connect 6.3.4). */
+    /**
+     * @brief Re-issue Auth Request after a failed response clears k1/mx (Easy Connect 6.3.4).
+     *
+     * Also records the initiator bootstrap hash from the new request.
+     */
     void restart_session()
     {
         std::vector<uint8_t> request;
@@ -51,7 +55,11 @@ protected:
         initiator_hash.assign(hash.data, hash.data + hash.len);
     }
 
-    /** Construct the unencrypted response prefix. */
+    /**
+     * @brief Construct the unencrypted response prefix.
+     *
+     * @return Public Action frame prefix for an Authentication Response.
+     */
     std::vector<uint8_t> response_prefix()
     {
         std::vector<uint8_t> frame;
@@ -59,21 +67,35 @@ protected:
         return frame;
     }
 
-    /** Append the session's actual responder bootstrap hash. */
+    /**
+     * @brief Append the session's actual responder bootstrap hash.
+     *
+     * @param[in,out] frame Frame to which the R-Bootstrap Hash attribute is appended.
+     */
     void append_hash(std::vector<uint8_t> &frame)
     {
         dpp::append_dpp_attr(frame, dpp::k_dpp_attr_r_bootstrap_hash, bootstrap_hash.data(),
                              bootstrap_hash.size());
     }
 
-    /** Append an unauthentic payload suitable for pre-decryption guard tests. */
+    /**
+     * @brief Append an unauthentic payload suitable for pre-decryption guard tests.
+     *
+     * @param[in,out] frame Frame to which a Wrapped Data attribute is appended.
+     * @param[in] len Length in bytes of the zero-filled payload.
+     */
     void append_dummy_wrapped(std::vector<uint8_t> &frame, size_t len = 17)
     {
         const std::vector<uint8_t> wrapped(len, 0);
         dpp::append_dpp_attr(frame, dpp::k_dpp_attr_wrapped_data, wrapped.data(), wrapped.size());
     }
 
-    /** Check both the failure reason and unchanged authentication state. */
+    /**
+     * @brief Check both the failure reason and unchanged authentication state.
+     *
+     * @param[in] frame Authentication Response frame to submit.
+     * @param[in] expected_error Error string the session must report.
+     */
     void expect_rejection(const std::vector<uint8_t> &frame, const std::string &expected_error)
     {
         std::vector<uint8_t> confirm{0xff};

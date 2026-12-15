@@ -2012,6 +2012,7 @@ bool Controller::handle_cmdu_1905_error_response_message(const sMacAddr &src_mac
     for (const auto &error_tlv : error_tlvs) {
         const auto reason = error_tlv->reason_code();
         if (reason == wfa_map::tlvProfile2ErrorCode::eReasonCode::DPP_ONBOARDING_NOT_SUPPORTED) {
+
             // EasyMesh 5.3.4: the Agent does not support DPP Onboarding (or could not advertise
             // the CCE). Only logged; the Controller does not retry or change its CCE state.
             LOG(WARNING) << "Agent " << src_mac
@@ -2568,7 +2569,6 @@ bool Controller::handle_cmdu_1905_dpp_bootstrapping_uri_notification(
     }
 
     auto uri_tlv = cmdu_rx.getClass<wfa_map::tlvDppBootstrappingUriNotification>();
-
     if (!uri_tlv) {
         LOG(ERROR) << "addClass wfa_map::tlvDppBootstrappingUriNotification failed";
         return false;

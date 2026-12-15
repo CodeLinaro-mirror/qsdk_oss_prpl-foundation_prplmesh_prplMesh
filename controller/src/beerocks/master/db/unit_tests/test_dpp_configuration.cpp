@@ -20,7 +20,13 @@ namespace dpp = son::controller_dpp;
 using JsonPtr = std::unique_ptr<json_object, decltype(&json_object_put)>;
 
 // PUBLIC_INTERFACE
-/** Return a JSON field while recording a useful failure instead of comparing serialization. */
+/**
+ * @brief Return a JSON field while recording a useful failure instead of comparing serialization.
+ *
+ * @param[in] parent JSON object to read from.
+ * @param[in] name Field name.
+ * @return Pointer to the field value (owned by @a parent), or nullptr if missing.
+ */
 json_object *field(json_object *parent, const char *name)
 {
     json_object *value = nullptr;
@@ -32,7 +38,12 @@ json_object *field(json_object *parent, const char *name)
 /** Build fresh signing and net-access keys and a payload with public material only. */
 class DppConfigurationTest : public ::testing::Test {
 protected:
-    /** Create valid EC JWK input without depending on a live keystore. */
+    /**
+     * @brief Create valid EC JWK input without depending on a live keystore.
+     *
+     * @param[in] nid OpenSSL curve NID of the generated keys.
+     * @param[in] role Network role used for the connector payload.
+     */
     void initialize(int nid = NID_X9_62_prime256v1, const std::string &role = "mapAgent")
     {
         ASSERT_TRUE(dpp::generate_ec_key(nid, csign));
@@ -407,8 +418,14 @@ TEST(DppConnectorRoles, Normalization)
     std::string normalized;
     EXPECT_FALSE(dpp::normalize_dpp_netrole("unknown", normalized));
 }
+
 // PUBLIC_INTERFACE
-/** Serialize a generated test key as EC private DER without using a filesystem keystore. */
+/**
+ * @brief Serialize a generated test key as EC private DER without using a filesystem keystore.
+ *
+ * @param[in] key Key to serialize.
+ * @return Hex encoding of the private key DER.
+ */
 std::string private_hex(EVP_PKEY *key)
 {
     const int length = i2d_PrivateKey(key, nullptr);
@@ -423,7 +440,12 @@ std::string private_hex(EVP_PKEY *key)
 }
 
 // PUBLIC_INTERFACE
-/** Encode a text component for compact-JWS parser tests. */
+/**
+ * @brief Encode a text component for compact-JWS parser tests.
+ *
+ * @param[in] text Text to encode.
+ * @return Base64url encoding of @a text.
+ */
 std::string encode_component(const std::string &text)
 {
     return dpp::base64url_encode(reinterpret_cast<const uint8_t *>(text.data()), text.size());

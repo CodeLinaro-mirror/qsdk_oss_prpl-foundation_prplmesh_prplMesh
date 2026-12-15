@@ -1390,11 +1390,25 @@ TEST_F(DbTestInterface1, test_interface_1_creation)
 const std::string g_dpp_uri_k_field =
     "K:MDkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDIgADesMV9KvHJ+ih374aYRoZlNHUdSjV1uZx2mHhRgotxmI=;;";
 
+/**
+ * @brief Build a DPP bootstrapping URI with the given channel list and a fixed public key.
+ *
+ * @param[in] channel_list Value of the "C:" field, e.g. "81/1,6".
+ * @return URI of the form "DPP:C:<channel_list>;V:3;K:...;;".
+ */
 std::string make_dpp_uri(const std::string &channel_list)
 {
     return "DPP:C:" + channel_list + ";V:3;" + g_dpp_uri_k_field;
 }
 
+/**
+ * @brief Check whether a channel is listed under an operating class in the bootstrapping info.
+ *
+ * @param[in] info Parsed DPP bootstrapping information.
+ * @param[in] op_class Operating class to look up.
+ * @param[in] channel Channel to search for within that operating class.
+ * @return true if @a channel is listed for @a op_class, false otherwise.
+ */
 bool has_dpp_channel(const son::db::sDppBootstrappingInfo &info, uint8_t op_class, uint8_t channel)
 {
     auto range = info.operating_class_channel.equal_range(op_class);
