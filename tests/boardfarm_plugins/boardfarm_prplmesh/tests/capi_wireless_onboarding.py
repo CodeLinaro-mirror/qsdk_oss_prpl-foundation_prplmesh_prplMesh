@@ -40,6 +40,16 @@ class CapiWirelessOnboarding(PrplMeshBaseTest):
 
         # Step 2: config
         self.checkpoint()
+        # An invalid RUID must leave the agent ready for another selection without a reset.
+        for ruid in ("0x000000000000", "0xffffffffffff"):
+            try:
+                agent.ucc_socket.cmd_reply("dev_set_config,backhaul,{}".format(ruid))
+            except ValueError as error:
+                if "status,INVALID" not in str(error):
+                    raise
+            else:
+                raise AssertionError("Agent accepted invalid backhaul RUID {}".format(ruid))
+
         agent.ucc_socket.cmd_reply("dev_set_config,backhaul,0x{}".format(
             agent.radios[0].mac.replace(':', '')))
 

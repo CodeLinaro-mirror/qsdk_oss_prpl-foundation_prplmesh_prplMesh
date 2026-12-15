@@ -1897,10 +1897,8 @@ bool BackhaulManager::backhaul_fsm_main(bool &skip_select)
             }
 
             if (ucc_selection.type == AgentDB::sBackhaul::eConnectionType::Wireless) {
-                auto selected_ruid =
-                    db->get_radio_by_mac(ucc_selection.radio_uid, AgentDB::eMacType::RADIO);
-
-                if (!selected_ruid) {
+                const auto *radio = db->get_backhaul_radio_by_ruid(ucc_selection.radio_uid);
+                if (!radio) {
                     LOG(ERROR) << "UCC configured backhaul RUID which is not enabled";
                     // Restart state will update the onboarding status to failure.
                     FSM_MOVE_STATE(RESTART);
@@ -1909,7 +1907,7 @@ bool BackhaulManager::backhaul_fsm_main(bool &skip_select)
 
                 // Override backhaul_preferred_radio_band if UCC set it
                 db->device_conf.back_radio.backhaul_preferred_radio_band =
-                    selected_ruid->wifi_channel.get_freq_type();
+                    radio->wifi_channel.get_freq_type();
             }
 
             // Mark the connection as WIRELESS
@@ -4736,33 +4734,33 @@ bool BackhaulManager::handle_dev_set_config(
     const bool has_qos_management_config =
         mscs_enable_it != params.end() || scs_enable_it != params.end();
 
+    // Keep settings from a rejected backhaul command out of the next UCC request.
+    auto qos_settings = m_qos_management_settings;
     if (mscs_enable_it != params.end()) {
         if (!parse_enable_value(mscs_enable_it->first, mscs_enable_it->second,
-                                m_qos_management_settings.mscs_enable)) {
+                                qos_settings.mscs_enable)) {
             return false;
         }
         LOG(DEBUG) << "Received MSCS Enable configuration: "
-                   << (m_qos_management_settings.mscs_enable ? "enabled" : "disabled");
+                   << (qos_settings.mscs_enable ? "enabled" : "disabled");
     }
 
     if (scs_enable_it != params.end()) {
         if (!parse_enable_value(scs_enable_it->first, scs_enable_it->second,
-                                m_qos_management_settings.scs_enable)) {
+                                qos_settings.scs_enable)) {
             return false;
         }
         LOG(DEBUG) << "Received SCS Enable configuration: "
-                   << (m_qos_management_settings.scs_enable ? "enabled" : "disabled");
+                   << (qos_settings.scs_enable ? "enabled" : "disabled");
     }
 
-    if (has_qos_management_config) {
-        m_qos_management_settings.valid = true;
+    if (backhaul_it == params.end() && has_qos_management_config) {
+        qos_settings.valid        = true;
+        m_qos_management_settings = qos_settings;
         if (!m_is_in_reset_state && !apply_qos_management_settings()) {
             err_string = "failed applying QoS management settings";
             return false;
         }
-    }
-
-    if (backhaul_it == params.end() && has_qos_management_config) {
         return true;
     }
 
@@ -4830,6 +4828,11 @@ bool BackhaulManager::handle_dev_set_config(
             backhaul_radio_uid.oct[idx] = std::stoul(backhaul.substr(2 + 2 * idx, 2), 0, 16);
         }
 
+        if (!AgentDB::get()->get_backhaul_radio_by_ruid(backhaul_radio_uid)) {
+            err_string = "No eligible wireless backhaul radio for RUID " + backhaul;
+            return false;
+        }
+
         if (has_eth_iface) {
             if (!net::network_utils::linux_remove_iface_from_bridge(bridge, eth_iface)) {
                 err_string = "Failed to remove " + eth_iface + " from bridge " + bridge;
@@ -4847,6 +4850,11 @@ bool BackhaulManager::handle_dev_set_config(
         }
         AgentDB::get()->backhaul.ucc_selection = {AgentDB::sBackhaul::eConnectionType::Wireless,
                                                   backhaul_radio_uid};
+    }
+
+    if (has_qos_management_config) {
+        qos_settings.valid        = true;
+        m_qos_management_settings = qos_settings;
     }
 
     // Signal to backhaul manager that it can continue onboarding.

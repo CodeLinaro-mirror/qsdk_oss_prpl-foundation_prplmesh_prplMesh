@@ -293,7 +293,7 @@ public:
             eWiFiBandwidth max_supported_bw;
 
             // When set, radio can only be used for ZWDFS purpose.
-            bool zwdfs;
+            bool zwdfs = false;
             bool hybrid_mode_supported;
 
             struct sBssid {
@@ -596,6 +596,9 @@ public:
      * @return sRadio* A pointer to the radio struct containing the given MAC address.
      */
     sRadio *get_radio_by_mac(const sMacAddr &mac, eMacType mac_type_hint = eMacType::ALL);
+
+    // A backhaul RUID identifies an active radio with a configured STA interface.
+    const sRadio *get_backhaul_radio_by_ruid(const sMacAddr &ruid) const;
 
     /**
      * @brief Erase client from associated_clients list.

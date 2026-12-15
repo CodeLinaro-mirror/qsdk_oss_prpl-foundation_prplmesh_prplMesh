@@ -100,6 +100,27 @@ AgentDB::sRadio *AgentDB::get_radio_by_mac(const sMacAddr &mac, eMacType mac_typ
     return radio_it == m_radios.end() ? nullptr : &(*radio_it);
 }
 
+const AgentDB::sRadio *AgentDB::get_backhaul_radio_by_ruid(const sMacAddr &ruid) const
+{
+    if (ruid == net::network_utils::ZERO_MAC) {
+        return nullptr;
+    }
+
+    // WPS selects the STA HAL by the radio MAC. A backhaul STA MAC is not a RUID.
+    const auto &config = device_conf.front_radio.config;
+    for (const auto *radio : m_radios_list) {
+        if (!radio || radio->front.iface_mac != ruid || radio->front.zwdfs ||
+            radio->back.iface_name.empty()) {
+            continue;
+        }
+        auto it = config.find(radio->front.iface_name);
+        if (it != config.end() && it->second.band_enabled) {
+            return radio;
+        }
+    }
+    return nullptr;
+}
+
 void AgentDB::erase_client(const sMacAddr &client_mac, sMacAddr bssid)
 {
 
