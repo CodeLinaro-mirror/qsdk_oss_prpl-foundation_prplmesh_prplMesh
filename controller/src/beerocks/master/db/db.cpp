@@ -10,6 +10,7 @@
 
 #include "../tasks/agent_monitoring_task.h"
 #include <bcl/beerocks_qos_utils.h>
+#include <bcl/beerocks_secure_file.h>
 #include <bcl/beerocks_string_utils.h>
 #include <bcl/beerocks_utils.h>
 #include <bcl/beerocks_wifi_channel.h>
@@ -20,8 +21,9 @@
 #include <bpl/bpl_db.h>
 #include <cmath>
 #include <easylogging++.h>
+#include <mapf/common/ec_key.h>
 #include <mapf/common/encryption.h>
-#include <mapf/common/utils.h>
+#include <mapf/common/secure_clear.h>
 #include <tlvf/tlvftypes.h>
 
 #include <algorithm>
@@ -52,72 +54,11 @@ const std::string db::IS_UNFRIENDLY_STR        = "is_unfriendly";
 constexpr std::chrono::minutes CHANNEL_PREFERENCE_EXPIRATION(5);
 
 namespace {
-constexpr char k_dpp_store_file[]          = "share/prplmesh_dpp_keystore";
-constexpr char k_dpp_store_fallback_file[] = "/tmp/prplmesh_dpp_keystore";
+// Set once at startup from BPL (db::set_dpp_store_path); empty = no keystore.
+std::string g_dpp_store_path;
 // std::string (not char[]) so map lookups do not build a temporary key on every call.
 const std::string k_dpp_section_controller = "dpp_controller_keys";
 const std::string k_dpp_csign_key          = "csign_key";
-
-/**
- * @brief Get the path of the DPP keystore file.
- *
- * @return share/prplmesh_dpp_keystore under the install path, or
- *         /tmp/prplmesh_dpp_keystore when the install path is unknown.
- */
-std::string dpp_store_path()
-{
-    auto install_path = mapf::utils::get_install_path();
-    if (install_path.empty()) {
-        return std::string(k_dpp_store_fallback_file);
-    }
-    return install_path + k_dpp_store_file;
-}
-
-/**
- * @brief Parse the DPP keystore file into sections of key=value pairs.
- *
- * Empty lines and '#' comments are skipped, as are lines outside a [section] or without
- * '='. Keys and values are trimmed; a later key overrides an earlier one.
- *
- * @param[in] path Keystore file path.
- * @param[out] sections Parsed sections; entries are added to the existing contents.
- * @return true if the file was read and @a sections is non-empty, false otherwise.
- */
-bool parse_dpp_store_file(const std::string &path, db::DppStoreSections &sections)
-{
-    std::string content;
-    if (!db::read_dpp_store_file(path, content)) {
-        return false;
-    }
-    std::istringstream file(content);
-
-    std::string line;
-    std::string section;
-    while (std::getline(file, line)) {
-        beerocks::string_utils::trim(line);
-        if (line.empty() || line[0] == '#') {
-            continue;
-        }
-
-        if (line.front() == '[' && line.back() == ']') {
-            section = line.substr(1, line.size() - 2);
-            continue;
-        }
-
-        auto pos = line.find('=');
-        if (pos == std::string::npos || section.empty()) {
-            continue;
-        }
-
-        std::string key   = line.substr(0, pos);
-        std::string value = line.substr(pos + 1);
-        beerocks::string_utils::trim(key);
-        beerocks::string_utils::trim(value);
-        sections[section][key] = std::move(value);
-    }
-
-    return !sections.empty();
-}
 } // namespace
 
 constexpr std::chrono::seconds RADIO_CHANNEL_DEFERRED_UPDATE_GUARD(60);
@@ -8941,89 +8882,74 @@ std::string db::calculate_dpp_bootstrapping_str(const sDppBootstrappingInfo &dpp
     return dpp_conn_string;
 }
 
-bool db::get_dpp_store_sections(DppStoreSections &sections) const
+bool db::read_dpp_store(beerocks::IniDocument &doc)
 {
-    sections.clear();
-    return parse_dpp_store_file(dpp_store_path(), sections);
+    doc.clear();
+    if (g_dpp_store_path.empty()) {
+        LOG(DEBUG) << "DPP keystore path not set";
+        return false;
+    }
+    std::string content;
+    if (!read_dpp_store_file(g_dpp_store_path, content)) {
+        return false;
+    }
+    doc.parse(content);
+    mapf::crypto::secure_clear(content);
+    return true;
 }
 
-std::string db::get_dpp_store_path() { return dpp_store_path(); }
+void db::set_dpp_store_path(const std::string &path) { g_dpp_store_path = path; }
+
+const std::string &db::get_dpp_store_path() { return g_dpp_store_path; }
 
 bool db::read_dpp_store_file(const std::string &path, std::string &content)
 {
-    // Same rules as the Agent enrollee keystore: no symlinks, regular file, 0600, bounded.
-    constexpr size_t max_size = 64 * 1024;
-    content.clear();
-    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-    if (fd < 0) {
-        return false;
+    std::string error;
+    std::string warning;
+    const auto result = beerocks::SecureFile(path).read(content, error, warning);
+    if (!warning.empty()) {
+        LOG(WARNING) << "DPP keystore: " << warning;
     }
-    struct stat st {
-    };
-    bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
-              ((st.st_mode & (S_IRWXG | S_IRWXO)) == 0 || fchmod(fd, S_IRUSR | S_IWUSR) == 0);
-    char buf[512];
-    while (ok) {
-        const ssize_t n = read(fd, buf, sizeof(buf));
-        if (n < 0 && errno == EINTR) {
-            continue;
-        }
-        if (n == 0) {
-            break;
-        }
-        if (n < 0 || content.size() + static_cast<size_t>(n) > max_size) {
-            ok = false;
-            break;
-        }
-        content.append(buf, static_cast<size_t>(n));
+    if (result == beerocks::SecureFile::eReadResult::FAILED) {
+        LOG(ERROR) << "DPP keystore: " << error;
+    } else if (result == beerocks::SecureFile::eReadResult::TOO_LARGE) {
+        LOG(ERROR) << "DPP keystore " << path << " is larger than "
+                   << beerocks::SecureFile::k_default_max_size << " bytes";
     }
-    OPENSSL_cleanse(buf, sizeof(buf));
-    close(fd);
-    if (!ok) {
-        if (!content.empty()) {
-            OPENSSL_cleanse(&content[0], content.size());
-        }
-        content.clear();
-    }
-    return ok;
-}
-
-bool db::is_dpp_store_fallback_path(const std::string &path)
-{
-    return path == k_dpp_store_fallback_file;
+    return result == beerocks::SecureFile::eReadResult::OK;
 }
 
 bool db::load_dpp_configurator_csign_key_from_store()
 {
-    m_dpp_configurator_csign_key_hex.clear();
+    mapf::crypto::secure_clear(m_dpp_configurator_csign_key_hex);
 
-    DppStoreSections sections;
-    const auto store_path = dpp_store_path();
-    if (!parse_dpp_store_file(store_path, sections)) {
+    beerocks::IniDocument doc;
+    const auto &store_path = g_dpp_store_path;
+    if (!read_dpp_store(doc)) {
         LOG(DEBUG) << "DPP keystore not available at " << store_path;
         return false;
     }
 
-    auto sec_it = sections.find(k_dpp_section_controller);
-    if (sec_it == sections.end()) {
+    if (!doc.has_section(k_dpp_section_controller)) {
         LOG(DEBUG) << "DPP keystore missing [" << k_dpp_section_controller << "] at " << store_path;
         return false;
     }
 
-    auto key_it = sec_it->second.find(k_dpp_csign_key);
-    if (key_it == sec_it->second.end() || key_it->second.empty()) {
+    std::string csign_key_hex;
+    if (!doc.get(k_dpp_section_controller, k_dpp_csign_key, csign_key_hex) ||
+        csign_key_hex.empty()) {
         LOG(DEBUG) << "DPP keystore missing csign_key at " << store_path;
         return false;
     }
 
-    const std::string &csign_key_hex = key_it->second;
-    if (csign_key_hex.empty() || (csign_key_hex.size() % 2) != 0 ||
+    if ((csign_key_hex.size() % 2) != 0 ||
         !beerocks::string_utils::has_only_hex_digits(csign_key_hex)) {
         LOG(ERROR) << "DPP keystore csign_key is not valid hex at " << store_path;
+        mapf::crypto::secure_clear(csign_key_hex);
         return false;
     }
 
-    m_dpp_configurator_csign_key_hex = key_it->second;
+    m_dpp_configurator_csign_key_hex = std::move(csign_key_hex);
     LOG(INFO) << "Loaded DPP Configurator C-sign key material from " << store_path << " (["
               << k_dpp_section_controller << "]/csign_key)";
     return true;
@@ -11174,6 +11100,14 @@ bool db::parse_dpp_bootstrap_info(const std::string &dpp_uri, sDppBootstrappingI
             }
 
             size_t decoded_len = static_cast<size_t>(out_len);
+
+            // K: must be a DER SubjectPublicKeyInfo of a valid point on P-256, P-384 or P-521.
+            mapf::crypto::EcKey bootstrap_key;
+            if (!mapf::crypto::EcKey::from_public_der(decoded.data(), decoded_len, bootstrap_key)) {
+                error = "public key is not a valid EC key on a supported curve";
+                return false;
+            }
+
             mapf::encryption::sha256 sha;
 
             if (!sha.update(decoded.data(), decoded_len) || !sha.digest(info.pkhash.data())) {

@@ -12,9 +12,11 @@
 #include "db/agent.h"
 #include "dpp/dpp_akm.h"
 
+#include <bcl/beerocks_ini_document.h>
 #include <bcl/beerocks_string_utils.h>
 #include <bcl/son/son_wireless_utils.h>
 #include <easylogging++.h>
+#include <mapf/common/secure_clear.h>
 
 #include <algorithm>
 #include <sstream>
@@ -212,22 +214,12 @@ void load_optional_controller_key_params(const db &database, std::string &pp_key
     pp_key_hex.clear();
     group_id.clear();
 
-    db::DppStoreSections sections;
-    if (!database.get_dpp_store_sections(sections)) {
+    beerocks::IniDocument doc;
+    if (!db::read_dpp_store(doc)) {
         return;
     }
-    auto sec_it = sections.find(k_dpp_controller_keys_section);
-    if (sec_it == sections.end()) {
-        return;
-    }
-    auto pp_it = sec_it->second.find(k_dpp_pp_key);
-    if (pp_it != sec_it->second.end()) {
-        pp_key_hex = pp_it->second;
-    }
-    auto group_it = sec_it->second.find(k_dpp_group_id);
-    if (group_it != sec_it->second.end()) {
-        group_id = group_it->second;
-    }
+    doc.get(k_dpp_controller_keys_section, k_dpp_pp_key, pp_key_hex);
+    doc.get(k_dpp_controller_keys_section, k_dpp_group_id, group_id);
 }
 
 /**
@@ -669,6 +661,7 @@ bool build_dpp_configuration_objects_from_policy(db &database, DppConfiguratorSe
     }
 
     std::string pp_key_hex;
+    mapf::crypto::SecureClearGuard<std::string> pp_key_hex_guard(pp_key_hex);
     std::string group_id;
     load_optional_controller_key_params(database, pp_key_hex, group_id);
 

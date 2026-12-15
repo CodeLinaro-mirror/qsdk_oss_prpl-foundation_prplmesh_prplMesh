@@ -256,7 +256,9 @@
                     }
 
                     /* Used by dpp_onboarding_task; true advertises the DPP CCE from start,
-                    false only once the first DPP bootstrap URI is stored */
+                    false only once the first DPP bootstrap URI is stored or an Agent has a
+                    Wi-Fi backhaul. Setting it to false does not withdraw a CCE that is
+                    already advertised. */
                     %persistent bool EnableDPPCCE {
                         default true;
                     }
@@ -548,12 +550,16 @@
 
                         /**
                         * [URI] The boostrapping DPP URI information which contains the enrollee public key to use for DPP onboarding a Multi-AP agent
-                        * Must have the form "DPP:...;;". The fields and the K: public key are validated when the entry is stored.
+                        * Must have the form "DPP:...;;" or be empty. A set is rejected (invalid value) unless
+                        * the Controller can parse the URI; K: must be a P-256, P-384 or P-521 EC public key.
+                        * A saved value that does not parse is accepted at load and cleared at startup.
+                        * An empty value withdraws the stored URI.
                         * @version 2.19
                         */
                         %persistent string DPPURI {
                             on action validate call matches_regexp "^(DPP:.*;;)?$";
                             on action validate call check_maximum_length 2048;
+                            on action validate call action_validate_dpp_uri;
                         }
                     }
                 }

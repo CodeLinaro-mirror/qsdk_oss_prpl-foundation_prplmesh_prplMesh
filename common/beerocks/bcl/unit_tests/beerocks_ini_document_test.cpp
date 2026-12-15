@@ -113,6 +113,15 @@ TEST(IniDocumentTest, last_line_without_newline_is_kept)
     EXPECT_EQ(doc.serialize(), "[a]\nkey=1\n");
 }
 
+TEST(IniDocumentTest, has_section_matches_trimmed_headers_only)
+{
+    IniDocument doc;
+    doc.parse("top=1\n; [c]\n[ a ]\n");
+    EXPECT_TRUE(doc.has_section("a"));
+    EXPECT_FALSE(doc.has_section("c"));
+    EXPECT_FALSE(doc.has_section(""));
+}
+
 TEST(IniDocumentTest, clear_and_move)
 {
     IniDocument doc;

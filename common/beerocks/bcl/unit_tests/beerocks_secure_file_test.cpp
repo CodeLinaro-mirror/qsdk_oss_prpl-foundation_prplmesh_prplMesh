@@ -167,13 +167,6 @@ TEST_F(SecureFileTest, remove_deletes_and_tolerates_missing)
     EXPECT_TRUE(file.remove(m_error)) << m_error;
 }
 
-TEST(SecureWipeTest, empties_the_string)
-{
-    std::string secret = "0123456789abcdef0123456789abcdef";
-    beerocks::secure_wipe(secret);
-    EXPECT_TRUE(secret.empty());
-}
-
 TEST(SecureFileReadResultTest, to_string_names)
 {
     EXPECT_STREQ(beerocks::to_string(SecureFile::eReadResult::OK), "OK");

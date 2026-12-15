@@ -8,12 +8,14 @@
 
 #include <bcl/beerocks_ini_document.h>
 
-#include <bcl/beerocks_secure_file.h>
 #include <bcl/beerocks_string_utils.h>
+#include <mapf/common/secure_clear.h>
 
 #include <utility>
 
 namespace beerocks {
+
+using mapf::crypto::secure_clear;
 
 IniDocument::~IniDocument() { clear(); }
 
@@ -64,10 +66,10 @@ void IniDocument::parse(const std::string &text)
                 line.key          = string_utils::trimmed_substr(trimmed.substr(0, eq));
                 std::string value = trimmed.substr(eq + 1);
                 line.value        = string_utils::trimmed_substr(value);
-                secure_wipe(value);
+                secure_clear(value);
             }
         }
-        secure_wipe(trimmed);
+        secure_clear(trimmed);
         m_lines.push_back(std::move(line));
     }
 }
@@ -77,6 +79,16 @@ bool IniDocument::get(const std::string &section, const std::string &key, std::s
     for (const auto &line : m_lines) {
         if (line.type == eLineType::ENTRY && line.section == section && line.key == key) {
             value = line.value;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool IniDocument::has_section(const std::string &section) const
+{
+    for (const auto &line : m_lines) {
+        if (line.type == eLineType::SECTION && line.section == section) {
             return true;
         }
     }
@@ -93,7 +105,7 @@ void IniDocument::set(const std::string &section, const std::string &key, const 
             continue;
         }
         if (line.type == eLineType::ENTRY && line.key == key) {
-            secure_wipe(line.value);
+            secure_clear(line.value);
             line.value    = value;
             line.modified = true;
             return;
@@ -125,8 +137,8 @@ bool IniDocument::erase(const std::string &section, const std::string &key)
     bool removed = false;
     for (auto it = m_lines.begin(); it != m_lines.end();) {
         if (it->type == eLineType::ENTRY && it->section == section && it->key == key) {
-            secure_wipe(it->value);
-            secure_wipe(it->raw);
+            secure_clear(it->value);
+            secure_clear(it->raw);
             it      = m_lines.erase(it);
             removed = true;
         } else {
@@ -154,8 +166,8 @@ std::string IniDocument::serialize() const
 void IniDocument::clear()
 {
     for (auto &line : m_lines) {
-        secure_wipe(line.value);
-        secure_wipe(line.raw);
+        secure_clear(line.value);
+        secure_clear(line.raw);
     }
     m_lines.clear();
 }

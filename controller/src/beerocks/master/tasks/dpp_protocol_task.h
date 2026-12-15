@@ -16,6 +16,7 @@
 #include <chrono>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace son {
 
@@ -62,16 +63,31 @@ public:
      * @brief Build a DPP Authentication Request for the matched bootstrapping URI and send it
      *        to the session Agent.
      *
-     * Proxied session: PROXIED_ENCAP_DPP_MESSAGE through the Proxy Agent, with a DPP Chirp
-     * Value TLV when the URI has a chirp hash or public key hash. Direct Encap session:
+     * Proxied session: PROXIED_ENCAP_DPP_MESSAGE to every connected DPP-capable Agent
+     * (EasyMesh v6.1 section 5.3.4), with a DPP Chirp Value TLV when the URI has a chirp hash
+     * or public key hash. The chirp Agent must be DPP-capable. Direct Encap session:
      * DIRECT_ENCAP_DPP_MESSAGE. Clears the per-request session state first and starts the
      * Authentication Response timer used by chirp_blocked_by_active_session(). Pushes
      * AUTH_STARTED on success and AUTH_INIT_FAILED on failure (except when no URI is matched).
      *
-     * @return true if the request was sent; false if no URI is matched, the request cannot be
-     *         built, the session Agent is unknown or lacks DPP support, or sending fails.
+     * @return true if the request was sent (to at least one Agent when proxied); false if no
+     *         URI is matched, the request cannot be built, the session Agent is unknown or
+     *         lacks DPP support, or sending fails.
      */
     bool send_dpp_authentication_request();
+
+    /**
+     * @brief Send a proxied Authentication Request to every connected DPP-capable Agent.
+     *
+     * Each Agent gets its own unicast copy (the unicast leg of the EasyMesh v6.1 section 15.1
+     * reliable multicast). No relayed multicast copy is sent: the prplMesh transport
+     * de-duplicates on source, destination and MID, so an Agent that got both copies would
+     * pass the Authentication Request to the Enrollee twice.
+     *
+     * @param[in] message Authentication Request, Enrollee MAC and chirp hash.
+     * @return Number of Agents the request was sent to.
+     */
+    size_t send_auth_request_to_all_agents(const db::sProxiedEncapDppMessage &message);
 
     /**
      * @brief Mark the Multi-AP Agent for Direct Encap onboarding (logical Ethernet).
@@ -114,6 +130,9 @@ public:
 
     /**
      * @brief Clear session + Configurator crypto state (URI replace / success / fail cleanup).
+     *
+     * If a proxied Authentication Request was sent, the Agents are first told to drop it
+     * (send_chirp_hash_clear()).
      */
     void reset_session();
 
@@ -146,8 +165,9 @@ public:
      * Configuration Response and cleared once it is sent.
      *
      * @param[in] config_object_jsons Configuration Object JSON strings, one per object.
-     * @param[in] send_conn_status Request a Connection Status Result from the Enrollee; ignored
-     *            on proxied sessions (see send_dpp_configuration_response()).
+     * @param[in] send_conn_status Request a Connection Status Result from the Enrollee; currently
+     *            ignored on both Proxied and Direct Encap sessions (see
+     *            send_dpp_configuration_response()).
      */
     void set_pending_configuration_objects(std::vector<std::string> config_object_jsons,
                                            bool send_conn_status = false);
@@ -164,7 +184,9 @@ public:
      * @param[in] config_object_jsons Configuration Object JSON strings; must not be empty.
      * @param[in] send_conn_status Request a Connection Status Result. Forced to false on
      *            proxied sessions: hostapd closes the relay after the Configuration Result, so
-     *            the Connection Status Result cannot reach the Controller.
+     *            the Connection Status Result cannot reach the Controller. Forced to false on
+     *            Direct Encap sessions: an Enrollee onboarded over Ethernet does not send one
+     *            (EasyMesh 5.3.5).
      * @return true if the response was sent; false if no Agent is active, no objects are
      *         given, or building or sending fails.
      */
@@ -264,6 +286,20 @@ private:
      * @return true if sent; false if building or sending the CMDU fails.
      */
     bool send_1905_ack(const sMacAddr &dest_mac, uint16_t mid);
+
+    /**
+     * @brief Tell the Agents to drop the stored Authentication Request of the last proxied
+     *        session.
+     *
+     * Sends a CHIRP_NOTIFICATION_MESSAGE with a DPP Chirp Value TLV, Hash Validity = 0, the
+     * hash of the Authentication Request and its Enrollee MAC (when known) to every connected
+     * DPP-capable Agent. On receipt a Proxy Agent stops comparing the hash and may discard
+     * the request (EasyMesh v6.1 section 5.3.4). Optional for onboarding (the spec NOTE only
+     * describes it), sent so that Agents do not keep an Authentication Request for an
+     * Enrollee that is onboarded or abandoned. Does nothing when no proxied Authentication
+     * Request with a chirp hash is outstanding. Best effort: send failures are only logged.
+     */
+    void send_chirp_hash_clear();
 
     /**
      * @brief Chirp guard: one DPP session at a time, first Proxy Agent wins.
@@ -379,6 +415,14 @@ private:
     task_pool *m_task_pool            = nullptr;
     int m_dpp_onboarding_task_id      = -1;
     bool m_active_request_conn_status = false;
+
+    /**
+     * Chirp hash and Enrollee MAC of the last proxied Authentication Request sent to the
+     * Agents; cleared by send_chirp_hash_clear(). Kept outside m_session because
+     * reset_session() clears m_session.
+     */
+    std::vector<uint8_t> m_sent_chirp_hash;
+    sMacAddr m_sent_chirp_enrollee{}; // ZERO_MAC: Enrollee MAC unknown
 
     /** Log state of one unmatched chirp hash (see log_unmatched_chirp()). */
     struct sUnmatchedChirp {
