@@ -42,7 +42,12 @@ protected:
         public_key = dpp::base64url_encode(der.data(), der.size());
     }
 
-    /** Insert a fresh valid bootstrap entry with the given alias. */
+    /**
+     * @brief Insert a fresh valid bootstrap entry with the given alias.
+     *
+     * @param[in] alias Alias of the bootstrap entry.
+     * @param[in] key Public key to use; empty selects the fixture's default key.
+     */
     void insert(const std::string &alias, const std::string &key = "")
     {
         son::db::sDppBootstrappingInfo info;

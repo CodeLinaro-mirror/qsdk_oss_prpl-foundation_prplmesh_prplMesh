@@ -33,15 +33,24 @@ namespace encryption {
 
 class sha256 {
 public:
+    /** @brief Initialize a SHA-256 context. */
     sha256();
+    /** @brief Release the SHA-256 context. */
     ~sha256();
 
+    /**
+     * @brief Add data to the digest.
+     *
+     * @param[in] message Data to hash.
+     * @param[in] message_length Length of @a message in bytes.
+     * @return true on success, false on failure.
+     */
     bool update(const uint8_t *message, size_t message_length);
 
     /**
      * @brief Calculate and return the sha256 digest
      * @param[out] digest Output buffer, must be 32 bytes
-     * @return
+     * @return true on success, false on failure.
      */
     bool digest(uint8_t *digest);
 
@@ -63,6 +72,7 @@ public:
      */
     diffie_hellman();
 
+    /** @brief Free the key material of the key pair. */
     ~diffie_hellman();
 
     diffie_hellman &operator=(const diffie_hellman &) = delete;
@@ -97,21 +107,29 @@ public:
 
     /**
      * @brief Get the public key
+     *
+     * @return Pointer to the public key; nullptr if key pair generation failed.
      */
     const uint8_t *pubkey() const { return m_pubkey; }
 
     /**
      * @brief Get the length of pubkey().
+     *
+     * @return Length of the public key in bytes.
      */
     size_t pubkey_length() const { return m_pubkey_length; }
 
     /**
      * @brief Get the nonce
+     *
+     * @return Pointer to the 16-byte nonce.
      */
     const uint8_t *nonce() const { return m_nonce; }
 
     /**
      * @brief Get the length of nonce().
+     *
+     * @return Length of the nonce in bytes.
      */
     size_t nonce_length() const { return sizeof(m_nonce); }
 
@@ -159,7 +177,7 @@ bool create_iv(uint8_t *iv, unsigned iv_length);
  *        KWA = 1st 64 Bits of HMAC(authkey, DataToEncrypt)
  *        See section 7.5 in WiFi Simple configuration technical specification v2.0.6
  * 
- * @param[in] authkey 32 bytes authkey, calculated using wps_calculate_keys()
+ * @param[in] key 32 bytes authkey, calculated using wps_calculate_keys()
  * @param[in] data ConfigData before encryption
  * @param[in] data_len ConfigData length in bytes
  * @param[out] kwa 8 bytes calculated Key Wrap attribute (64 bits of HMAC(ConfigData))
@@ -263,6 +281,9 @@ bool aes_siv_decrypt(const uint8_t *key, size_t key_len, const uint8_t *wrapped,
  *
  * Copy the public key of @a dh to @a dest, padding with zeroes on the left. Size of @a dest must be
  * pubkey_max_length.
+ *
+ * @param[in] dh Diffie-Hellman instance holding the public key.
+ * @param[out] dest Destination buffer of pubkey_max_length bytes.
  */
 void copy_pubkey(const diffie_hellman &dh, uint8_t *dest);
 
@@ -281,7 +302,6 @@ void copy_pubkey(const diffie_hellman &dh, uint8_t *dest);
  * @param[in] m2_nonce WSC M2 TLV registrar nonce attribute
  * @param[out] authkey calculated 256 bit authentication key
  * @param[out] keywrapkey calculated 128 bit keywrapkey
- * @return true on success, false on error
  */
 void wps_calculate_keys(const diffie_hellman &dh, const uint8_t *remote_pubkey,
                         size_t remote_pubkey_length, const uint8_t *m1_nonce, const uint8_t *mac,

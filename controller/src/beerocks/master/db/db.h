@@ -49,6 +49,7 @@
 #include <tlvf/wfa_map/tlvWifi7AgentCapabilities.h>
 
 #include <bitset>
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <queue>
@@ -189,6 +190,7 @@ public:
         bool load_channel_select_task;
         bool load_dynamic_channel_select_task;
         bool daisy_chaining_disabled;
+        bool enable_dpp_cce;
         bool use_dataelements_vap_configs;
 
         bool certification_mode;
@@ -280,6 +282,9 @@ public:
 
         bool daisy_chaining_disabled = false;
 
+        // Advertise the DPP CCE from start (true) or only after the first DPP URI is stored (false)
+        bool enable_dpp_cce = true;
+
         // Params
         bool client_optimal_path_roaming_prefer_signal_strength = false;
     } sDbMasterSettings;
@@ -302,6 +307,7 @@ public:
         bool enable_dfs_reentry;
         bool diagnostics_measurements;
         bool daisy_chaining_disabled;
+        bool enable_dpp_cce;
         int diagnostics_measurements_polling_rate_sec;
 
         int roaming_hysteresis_percent_bonus;
@@ -372,6 +378,9 @@ public:
         bool onboarded = false;
         // Enrollee (backhaul STA) MAC of the onboarding session that set `onboarded`.
         sMacAddr onboarded_enrollee{};
+        // Time `onboarded` was set; default-constructed (epoch) when unknown. Bounds how long a
+        // chirp is ignored when no Enrollee MAC is known to check presence.
+        std::chrono::steady_clock::time_point onboarded_time{};
         sMacAddr ruid{};
         sMacAddr bssid{};
     };
@@ -871,6 +880,7 @@ public:
         settings.health_check &= config_.load_health_check;
         settings.service_fairness &= config_.load_service_fairness;
         settings.daisy_chaining_disabled &= config_.daisy_chaining_disabled;
+        settings.enable_dpp_cce &= config_.enable_dpp_cce;
     }
     ~db(){};
 
@@ -3802,6 +3812,8 @@ public:
         settings.daisy_chaining_disabled = en && config.daisy_chaining_disabled;
     }
     bool settings_daisy_chaining_disabled() { return settings.daisy_chaining_disabled; }
+    void settings_enable_dpp_cce(bool en) { settings.enable_dpp_cce = en && config.enable_dpp_cce; }
+    bool settings_enable_dpp_cce() { return settings.enable_dpp_cce; }
     void settings_client_band_steering(bool en)
     {
         settings.client_band_steering = en && config.load_client_band_steering;

@@ -62,7 +62,7 @@ public:
     };
 
     /**
-     * @brief Desired CCE state: enabled from the first work() for the Controller lifetime.
+     * @brief Desired CCE state: enabled from the first work() when EnableDPPCCE is set (default), otherwise from the first stored URI.
      *
      * Stays set after a failed or timed-out session and after onboarding (EasyMesh 5.3.1
      * recommends keeping the CCE advertised). URI clear does not disable it.
@@ -83,24 +83,27 @@ public:
 protected:
     /**
      * @brief Periodic step: keep the CCE enabled, follow URI store changes and wait for
-     * Authentication while a pending (not yet onboarded) URI exists.
+     * Authentication
      *
-     * A URI change while waiting aborts the session. Authentication itself is started by
-     * dpp_protocol_task on a chirp match, not here. Polls every second.
+     * A pending URI does not move the task out of IDLE. Authentication is started by
+     * dpp_protocol_task on a chirp match and reported with AUTH_STARTED, which enters
+     * WAIT_AUTH. Removing or replacing the URI of the active session aborts it; other URI
+     * changes do not. Polls every second.
      */
     void work() override;
     /**
      * @brief Advance the onboarding state machine on an event from dpp_protocol_task.
      *
      * Configuration Result OK (CONF_RECEIVED) or CONN_STATUS_OK ends the session successfully;
-     * failure events end it with a retry; BOOTSTRAP_TRIGGERED resyncs the URI store.
+     * failure events end it and return to IDLE; BOOTSTRAP_TRIGGERED resyncs the URI store.
      *
      * @param[in] event_type One of eEventType.
      * @param[in] obj Heap-allocated std::string reason, or nullptr. It is taken and deleted.
      */
     void handle_event(int event_type, void *obj) override;
     /**
-     * @brief Fail the session with a retry when no awaited event arrives within 30 s.
+     * @brief Fail the session when no awaited event arrives within 30 s of an Authentication
+     * Request (WAIT_AUTH/WAIT_CONF/WAIT_CONN_STATUS).
      *
      * @param[in] pending_events Events still awaited (unused).
      */
@@ -115,14 +118,16 @@ private:
     enum class State { IDLE, WAIT_AUTH, WAIT_CONF, WAIT_CONN_STATUS };
 
     /**
-     * @brief Compare the bootstrap URI store fingerprint with the last one seen; on a change
-     * (replace, add or clear) reset the session, retry state and pending events and go to IDLE.
+     * @brief Compare the bootstrap URI store fingerprint with the last one seen. Reset the
+     * session, pending events and failure state and go to IDLE only when the store was cleared
+     * or the URI of the active session was removed or replaced; other changes keep the session.
      *
-     * @return true if the store changed and the session was reset, false if unchanged.
+     * @return true if the session was reset, false if the store is unchanged or the active
+     *         session is not affected.
      */
     bool sync_bootstrap_uri();
     /**
-     * @brief Enable the CCE if it is not already desired. It is never withdrawn.
+     * @brief Enable the CCE if it is not already desired and EnableDPPCCE is set or a URI is stored. It is never withdrawn.
      */
     void reconcile_cce_policy();
     /**
@@ -142,8 +147,8 @@ private:
      */
     void restart_for_bootstrap_trigger(const std::string &reason);
     /**
-     * @brief Enter WAIT_AUTH: wait for Authentication, Configuration, failure or bootstrap
-     * trigger events, with a 30 s timeout.
+     * @brief Enter WAIT_AUTH (on AUTH_STARTED): wait for Authentication, Configuration, failure
+     * or bootstrap trigger events, with a 30 s timeout counted from the request.
      */
     void enter_wait_auth();
     /**
@@ -153,19 +158,11 @@ private:
     void finish_success();
     /**
      * @brief End the session as failed: count the failure, reset the session and go to IDLE.
+     * There is no backoff; the next attempt starts with the next matching chirp.
      *
      * @param[in] reason Failure text to log and keep; "DPP onboarding failed" when empty.
-     * @param[in] retry true to delay the next attempt with backoff (schedule_retry()), false
-     * to poll again after 1 s.
      */
-    void finish_failure(const std::string &reason, bool retry);
-    /**
-     * @brief Delay the next onboarding attempt with exponential backoff: 5 s * 2^n, where n is
-     * the failure count capped at 4, and the delay is capped at 60 s.
-     *
-     * @param[in] now Time the delay is counted from.
-     */
-    void schedule_retry(std::chrono::steady_clock::time_point now);
+    void finish_failure(const std::string &reason);
     /**
      * @brief Take the reason string passed with an event.
      *
@@ -184,7 +181,6 @@ private:
     bool cce_advertised     = false;
     bool expect_conn_status = false;
     int failure_count       = 0;
-    std::chrono::steady_clock::time_point next_retry_time;
     std::string last_failure_reason;
 };
 

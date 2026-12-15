@@ -23,7 +23,12 @@ namespace dpp = son::controller_dpp;
 /** A real in-process enrollee; no private session state or radio infrastructure is used. */
 class DppExchangeTest : public ::testing::Test {
 protected:
-    /** Decode the controller request and derive responder-side session keys. */
+    /**
+     * @brief Decode the controller request and derive responder-side session keys.
+     *
+     * @param[in] nid OpenSSL curve NID used for bootstrap and responder keys.
+     * @param[in] version DPP protocol version passed to the session start.
+     */
     void initialize(int nid = NID_X9_62_prime256v1, uint8_t version = 2)
     {
         ASSERT_TRUE(dpp::generate_ec_key(nid, bootstrap));
@@ -77,7 +82,15 @@ protected:
         ASSERT_TRUE(dpp::ec_public_x(bootstrap.get(), coord_len, br_x));
     }
 
-    /** Build a genuinely encrypted response, optionally corrupting cleartext semantics. */
+    /**
+     * @brief Build a genuinely encrypted response, optionally corrupting cleartext semantics.
+     *
+     * @param[out] frame Resulting Authentication Response frame.
+     * @param[in] wrong_nonce Echo an I-nonce with a flipped bit.
+     * @param[in] capability Value of the R-capabilities attribute.
+     * @param[in] wrong_tag Corrupt the R-auth tag.
+     * @param[in] echo_initiator_hash Include the optional I-Bootstrap Hash attribute.
+     */
     void make_response(std::vector<uint8_t> &frame, bool wrong_nonce = false,
                        uint8_t capability = dpp::k_dpp_capab_enrollee, bool wrong_tag = false,
                        bool echo_initiator_hash = false)
@@ -128,7 +141,11 @@ protected:
         dpp::append_dpp_attr(frame, dpp::k_dpp_attr_wrapped_data, wrapped.data(), wrapped.size());
     }
 
-    /** Complete authentication and verify the controller's initiator authentication tag. */
+    /**
+     * @brief Complete authentication and verify the controller's initiator authentication tag.
+     *
+     * @param[in] echo_initiator_hash Include the optional I-Bootstrap Hash in the response.
+     */
     void authenticate(bool echo_initiator_hash = false)
     {
         std::vector<uint8_t> response, confirm, clear, expected;
@@ -162,7 +179,12 @@ protected:
         EXPECT_TRUE(std::equal(expected.begin(), expected.end(), tag.data));
     }
 
-    /** Build an encrypted configuration request with no associated data. */
+    /**
+     * @brief Build an encrypted configuration request with no associated data.
+     *
+     * @param[in] json Configuration Attributes Object JSON text.
+     * @param[out] frame Frame holding the Wrapped Data attribute.
+     */
     void configuration_request(const std::string &json, std::vector<uint8_t> &frame)
     {
         std::vector<uint8_t> clear, wrapped;
@@ -174,7 +196,9 @@ protected:
         dpp::append_dpp_attr(frame, dpp::k_dpp_attr_wrapped_data, wrapped.data(), wrapped.size());
     }
 
-    /** Establish the enrollee nonce through a valid request. */
+    /**
+     * @brief Establish the enrollee nonce through a valid mapAgent configuration request.
+     */
     void activate_configuration()
     {
         std::vector<uint8_t> frame;
@@ -185,7 +209,13 @@ protected:
         EXPECT_EQ("mapAgent", role);
     }
 
-    /** Encrypt public-action result attributes with the real header as associated data. */
+    /**
+     * @brief Encrypt public-action result attributes with the real header as associated data.
+     *
+     * @param[in] type DPP Public Action frame type.
+     * @param[in] clear Cleartext attributes to encrypt.
+     * @param[out] frame Resulting frame (prefix plus Wrapped Data).
+     */
     void result_frame(uint8_t type, const std::vector<uint8_t> &clear, std::vector<uint8_t> &frame)
     {
         dpp::build_dpp_public_action_prefix(type, frame);
@@ -195,7 +225,12 @@ protected:
         dpp::append_dpp_attr(frame, dpp::k_dpp_attr_wrapped_data, wrapped.data(), wrapped.size());
     }
 
-    /** Replace the authenticated outer response plaintext while retaining a valid wire prefix. */
+    /**
+     * @brief Replace the authenticated outer response plaintext while retaining a valid wire prefix.
+     *
+     * @param[in] clear New plaintext to encrypt as the outer Wrapped Data.
+     * @param[out] frame Resulting Authentication Response frame.
+     */
     void response_with_clear(const std::vector<uint8_t> &clear, std::vector<uint8_t> &frame)
     {
         make_response(frame);
@@ -783,7 +818,11 @@ protected:
         bool has_discovery = false, has_mld_config = false, signed_connector = false,
              has_csign = false;
 
-        /** Comparable summary; signatures and keys differ per build, the policy does not. */
+        /**
+         * @brief Comparable summary; signatures and keys differ per build, the policy does not.
+         *
+         * @return "tech|role|df_threshold|discovery|akm|pass[|mld]" string.
+         */
         std::string describe() const
         {
             return wifi_tech + "|" + net_role + "|" + std::to_string(df_counter_threshold) + "|" +
@@ -807,6 +846,14 @@ protected:
         ASSERT_FALSE(HasFatalFailure());
     }
 
+    /**
+     * @brief Add a BSS configuration for the test Agent to the database.
+     *
+     * @param[in] ssid SSID of the BSS.
+     * @param[in] backhaul true for a backhaul BSS, false for fronthaul.
+     * @param[in] auth WSC authentication type.
+     * @param[in] key Network key.
+     */
     void add_agent_bss(const std::string &ssid, bool backhaul, WSC::eWscAuth auth,
                        const std::string &key)
     {
@@ -819,6 +866,13 @@ protected:
         database->add_bss_info_configuration(agent_mac, bss);
     }
 
+    /**
+     * @brief Read a string field from a JSON object.
+     *
+     * @param[in] parent JSON object to read from (may be null).
+     * @param[in] name Field name.
+     * @return Field value, or an empty string if missing or not a string.
+     */
     static std::string text(json_object *parent, const char *name)
     {
         json_object *value = nullptr;
@@ -829,6 +883,12 @@ protected:
         return json_object_get_string(value);
     }
 
+    /**
+     * @brief Decode a Configuration Object JSON string into its policy-relevant fields.
+     *
+     * @param[in] object_json Configuration Object JSON text.
+     * @return Decoded PolicyObject; default-initialized if parsing fails.
+     */
     static PolicyObject parse_object(const std::string &object_json)
     {
         PolicyObject out;
@@ -861,7 +921,14 @@ protected:
         return out;
     }
 
-    /** Run the policy builder and decode every produced Configuration Object. */
+    /**
+     * @brief Run the policy builder and decode every produced Configuration Object.
+     *
+     * @param[in] request Configuration Request JSON text.
+     * @param[out] objects Decoded objects produced by the builder.
+     * @param[out] send_conn_status Whether a Connection Status Result is requested.
+     * @return true if the builder succeeded, false otherwise.
+     */
     bool build(const std::string &request, std::vector<PolicyObject> &objects,
                bool &send_conn_status)
     {

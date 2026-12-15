@@ -18,6 +18,7 @@
 			parameter 'SteeringCurrentBonus' = 10;
 			parameter 'SteeringDisassociationTimerMSec' = 200;
 			parameter 'DaisyChainingDisabled' = false;
+			parameter 'EnableDPPCCE' = true;
 		}
 	}
 }

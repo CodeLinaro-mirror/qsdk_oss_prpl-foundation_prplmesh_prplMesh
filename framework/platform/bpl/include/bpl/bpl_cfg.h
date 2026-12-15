@@ -138,6 +138,7 @@ constexpr int DEFAULT_LOAD_BALANCING                      = 0;
 constexpr int DEFAULT_OPTIMAL_PATH_PREFER_SIGNAL_STRENGTH = 0;
 constexpr int DEFAULT_ROAMING_HYSTERESIS_PERCENT_BONUS    = 10;
 constexpr int DEFAULT_DAISY_CHAINING_DISABLED             = 0;
+constexpr int DEFAULT_ENABLE_DPP_CCE                      = 1;
 constexpr std::chrono::milliseconds DEFAULT_STEERING_DISASSOC_TIMER_MSEC{200};
 
 // by-default the persistent DB is disabled to allow backwards compatability
@@ -498,6 +499,23 @@ bool cfg_get_daisy_chaining_disabled(bool &daisy_chaining_disabled);
  * @return true on success, otherwise false
  */
 bool cfg_set_daisy_chaining_disabled(bool daisy_chaining_disabled);
+
+/**
+ * @brief Returns whether the DPP CCE is advertised from start (EnableDPPCCE).
+ *
+ * @param [out] enable_dpp_cce true if advertised from start, false if only after the
+ * first DPP URI is stored.
+ * @return true on success, otherwise false.
+ */
+bool cfg_get_enable_dpp_cce(bool &enable_dpp_cce);
+
+/**
+ * @brief Sets EnableDPPCCE in configuration.
+ *
+ * @param[in] enable_dpp_cce true to advertise the DPP CCE from start.
+ * @return true on success, otherwise false.
+ */
+bool cfg_set_enable_dpp_cce(bool enable_dpp_cce);
 
 /**
  * @brief Returns whether 11k Roaming feature is enabled or not.

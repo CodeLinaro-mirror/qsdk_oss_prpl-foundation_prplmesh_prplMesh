@@ -563,6 +563,12 @@ static void fill_master_config(son::db::sDbMasterConfig &master_conf,
                    << beerocks::bpl::DEFAULT_DAISY_CHAINING_DISABLED;
         master_conf.daisy_chaining_disabled = beerocks::bpl::DEFAULT_DAISY_CHAINING_DISABLED;
     }
+
+    if (!beerocks::bpl::cfg_get_enable_dpp_cce(master_conf.enable_dpp_cce)) {
+        LOG(DEBUG) << "Failed to read enable_dpp_cce, setting to default value: "
+                   << beerocks::bpl::DEFAULT_ENABLE_DPP_CCE;
+        master_conf.enable_dpp_cce = beerocks::bpl::DEFAULT_ENABLE_DPP_CCE;
+    }
 }
 
 #ifdef ENABLE_NBAPI

@@ -50,6 +50,13 @@ constexpr auto k_unmatched_chirp_forget = std::chrono::minutes(10);
 constexpr size_t k_unmatched_chirp_max = 16;
 
 /**
+ * An onboarded URI whose Enrollee MAC is unknown (no chirp MAC, no URI M:, no session MAC) cannot
+ * be checked for presence. Chirps for it are ignored only this long after the Configuration
+ * Result (late duplicate chirps); after that the Enrollee is onboarded again.
+ */
+constexpr auto k_onboarded_no_mac_ignore = std::chrono::seconds(60);
+
+/**
  * @brief Hex of the first bytes of a buffer, for logging.
  *
  * @param[in] p Buffer; may be null.
@@ -194,6 +201,11 @@ void dpp_protocol_task::reset_session()
     m_configurator.reset();
     m_session = {};
     LOG(DEBUG) << "DPP protocol session reset";
+}
+
+bool dpp_protocol_task::matched_bootstrap_lost() const
+{
+    return !m_matched_alias.empty() && !matched_bootstrap();
 }
 
 bool dpp_protocol_task::handle_ieee1905_1_msg(const sMacAddr &src_mac,
@@ -1152,6 +1164,7 @@ void dpp_protocol_task::mark_matched_bootstrap_onboarded()
     if (auto *info = m_database.get_dpp_bootstrap_info(m_matched_alias)) {
         info->onboarded          = true;
         info->onboarded_enrollee = session_enrollee_mac();
+        info->onboarded_time     = std::chrono::steady_clock::now();
     }
 }
 
@@ -1168,8 +1181,12 @@ bool dpp_protocol_task::onboarded_enrollee_absent(const db::sDppBootstrappingInf
         enrollee_mac = info.onboarded_enrollee;
     }
     if (enrollee_mac == zero_mac) {
-        // Presence cannot be checked: keep the already-onboarded rule.
-        return false;
+        // Presence cannot be checked: ignore chirps only for a limited time after the
+        // Configuration Result. An unknown onboarded time counts as expired.
+        if (info.onboarded_time == std::chrono::steady_clock::time_point{}) {
+            return true;
+        }
+        return std::chrono::steady_clock::now() - info.onboarded_time >= k_onboarded_no_mac_ignore;
     }
     if (!m_database.has_station(enrollee_mac)) {
         return true;

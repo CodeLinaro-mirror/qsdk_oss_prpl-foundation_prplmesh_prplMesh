@@ -27,6 +27,11 @@ std::string install_root;
 // db.cpp. No production library or installed keystore is modified.
 namespace mapf {
 namespace utils {
+/**
+ * @brief Test replacement for the install-path lookup used by db.cpp.
+ *
+ * @return The temporary install root of the current fixture.
+ */
 std::string dpp_test_install_path() { return install_root; }
 } // namespace utils
 } // namespace mapf
@@ -71,6 +76,11 @@ protected:
         install_root.clear();
     }
 
+    /**
+     * @brief Overwrite the DPP keystore file with the given content.
+     *
+     * @param[in] text Raw file content to write.
+     */
     void write(const std::string &text)
     {
         ASSERT_EQ(path, son::db::get_dpp_store_path());
@@ -81,12 +91,23 @@ protected:
         ASSERT_TRUE(file);
     }
 
+    /**
+     * @brief Read the DPP keystore file.
+     *
+     * @return Entire file content, empty if it cannot be read.
+     */
     std::string read()
     {
         std::ifstream file(path, std::ios::binary);
         return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     }
 
+    /**
+     * @brief Get the permission bits of a path without following symlinks.
+     *
+     * @param[in] file Path to inspect.
+     * @return Permission bits (mode & 0777).
+     */
     static mode_t permissions(const std::string &file)
     {
         struct stat st {
@@ -95,6 +116,9 @@ protected:
         return st.st_mode & 0777;
     }
 
+    /**
+     * @brief Generate the Configurator C-sign key and assert that a new key was created.
+     */
     void generate()
     {
         bool generated = false;
@@ -103,7 +127,11 @@ protected:
         ASSERT_TRUE(error.empty());
     }
 
-    // Complete a real authentication exchange through public session APIs.
+    /**
+     * @brief Complete a real authentication exchange through public session APIs.
+     *
+     * @param[in,out] session Configurator session to start and authenticate.
+     */
     void authenticate(dpp::DppConfiguratorSession &session)
     {
         dpp::DppKeyPtr bootstrap, responder, initiator;
