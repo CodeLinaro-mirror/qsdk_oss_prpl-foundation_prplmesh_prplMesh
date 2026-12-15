@@ -23,6 +23,13 @@ bool fail_first = false;
 
 // Confined to this executable: do not link the production son_actions.cpp.
 namespace son {
+/**
+ * @brief Test stub that records every CMDU the task sends to an Agent.
+ *
+ * @param[in] destination Agent MAC address.
+ * @param[in,out] message CMDU to finalize and record.
+ * @return true if the message was finalized and recorded, false otherwise.
+ */
 bool son_actions::send_cmdu_to_agent(const sMacAddr &destination,
                                      ieee1905_1::CmduMessageTx &message, db &, const std::string &)
 {
@@ -60,6 +67,13 @@ protected:
             new son::db(config, *logger, tlvf::mac_from_string("02:00:00:00:00:01"), nullptr));
     }
 
+    /**
+     * @brief Add an Agent to the database.
+     *
+     * @param[in] mac Agent MAC address string.
+     * @param[in] supported Whether the Agent supports DPP onboarding.
+     * @param[in] connected Whether the Agent is in the connected state.
+     */
     void add(const char *mac, bool supported, bool connected = true)
     {
         auto agent = database->m_agents.add(tlvf::mac_from_string(mac));
@@ -68,6 +82,11 @@ protected:
         agent->state = connected ? beerocks::STATE_CONNECTED : beerocks::STATE_DISCONNECTED;
     }
 
+    /**
+     * @brief Parse every recorded CMDU and check its DPP CCE Indication content.
+     *
+     * @param[in] expected Expected advertise setting.
+     */
     void verify(Advertise expected)
     {
         for (auto &sent : sends) {

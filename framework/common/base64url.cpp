@@ -77,6 +77,7 @@ int sextet(char ch, bool accept_std, bool accept_url)
     }
     return -1;
 }
+
 /**
  * @brief Decode the first data_len characters of text.
  *

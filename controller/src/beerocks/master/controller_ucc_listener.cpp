@@ -102,10 +102,13 @@ bool controller_ucc_listener::handle_dev_get_param(
         value = tlvf::mac_to_string(m_database.get_local_bridge_mac());
         return true;
     } else if (parameter == "macaddr" || parameter == "bssid") {
+        //check for presence of ruid
         if (params.find("ruid") == params.end()) {
             value = "missing ruid";
             return false;
         }
+
+        //check for presence of ssid
         if (params.find("ssid") == params.end()) {
             value = "missing ssid";
             return false;

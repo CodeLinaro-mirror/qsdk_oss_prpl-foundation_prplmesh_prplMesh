@@ -39,7 +39,19 @@ const std::string g_dpp_uri =
     "DPP:C:81/1;V:3;"
     "K:MDkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDIgADesMV9KvHJ+ih374aYRoZlNHUdSjV1uZx2mHhRgotxmI=;;";
 
-void ignore_event(const char *const, const amxc_var_t *const, void *const) {}
+/**
+ * @brief No-op event callback used to subscribe without side effects.
+ *
+ * @param[in] sig_name Signal name (unused).
+ * @param[in] data Event data (unused).
+ * @param[in] priv Private pointer (unused).
+ */
+void ignore_event(const char *const sig_name, const amxc_var_t *const data, void *const priv)
+{
+    (void)sig_name;
+    (void)data;
+    (void)priv;
+}
 
 class ProvisionedDppEventTest : public ::testing::Test {
 protected:
@@ -88,13 +100,23 @@ protected:
         m_amxrt.reset();
     }
 
+    /**
+     * @brief Process all pending ambiorix signals.
+     */
     void read_all_pending_signals()
     {
         while (amxp_signal_read() == 0)
             ;
     }
 
-    // Same as ProvisionedDPP.+{Alias=...,DPPURI=...}: one transaction, no later update.
+    /**
+     * @brief Add a ProvisionedDPP instance, like ProvisionedDPP.+{Alias=...,DPPURI=...}.
+     *
+     * Uses one transaction and no later update.
+     *
+     * @param[in] alias Alias of the new instance.
+     * @param[in] dpp_uri DPPURI of the new instance.
+     */
     void add_provisioned_dpp(const std::string &alias, const std::string &dpp_uri)
     {
         amxd_trans_t trans;

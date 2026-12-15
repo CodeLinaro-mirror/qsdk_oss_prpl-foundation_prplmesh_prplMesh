@@ -15,11 +15,26 @@
 namespace son {
 class ControllerDppTestPeer {
 public:
+    /**
+     * @brief Dispatch a 1905.1 CMDU into the controller's message handler.
+     *
+     * @param[in] controller Controller under test.
+     * @param[in] source MAC address of the sender.
+     * @param[in,out] message Parsed CMDU to handle.
+     * @return true if the controller handled the message, false otherwise.
+     */
     static bool dispatch(Controller &controller, const sMacAddr &source,
                          ieee1905_1::CmduMessageRx &message)
     {
         return controller.handle_cmdu_1905_1_message(0, source, message);
     }
+
+    /**
+     * @brief Check that the DPP protocol and onboarding tasks are created and running.
+     *
+     * @param[in] controller Controller under test.
+     * @return true if both DPP tasks are wired and the protocol task is running.
+     */
     static bool tasks_wired(Controller &controller)
     {
         return controller.m_dpp_protocol_task && controller.m_dpp_onboarding_task &&
@@ -81,8 +96,19 @@ protected:
         agent->dpp_onboarding_support = true;
     }
 
+    /**
+     * @brief Dispatch the built message from the test Agent and check the handler result.
+     *
+     * @param[in] expected Expected handler return value.
+     */
     void dispatch(bool expected) { dispatch_from(agent_mac, expected); }
 
+    /**
+     * @brief Finalize the built message, dispatch it from a given source and check the result.
+     *
+     * @param[in] source MAC address of the sender.
+     * @param[in] expected Expected handler return value.
+     */
     void dispatch_from(const sMacAddr &source, bool expected)
     {
         ASSERT_TRUE(message.finalize());
@@ -91,6 +117,13 @@ protected:
         EXPECT_EQ(expected, son::ControllerDppTestPeer::dispatch(*controller, source, rx));
     }
 
+    /**
+     * @brief Build a DPP Bootstrapping URI Notification message.
+     *
+     * @param[in] uri DPP URI to carry in the TLV.
+     * @param[in] sta Enrollee (STA) MAC address.
+     * @param[in] bssid BSSID on which the URI was received.
+     */
     void notification(const std::string &uri, const sMacAddr &sta, const sMacAddr &bssid)
     {
         ASSERT_TRUE(message.create(7, MessageType::DPP_BOOTSTRAPPING_URI_NOTIFICATION_MESSAGE));
@@ -102,6 +135,12 @@ protected:
         ASSERT_TRUE(tlv->set_dpp_uri(uri));
     }
 
+    /**
+     * @brief Create a DPP URI with a freshly generated bootstrap key.
+     *
+     * @param[in] with_mac Include the "M:" (MAC address) field in the URI.
+     * @return DPP bootstrapping URI string.
+     */
     std::string valid_uri(bool with_mac = true)
     {
         dpp_test::Responder responder;
@@ -196,6 +235,7 @@ TEST_F(ControllerDppTest, UriNotificationAcceptedOnlyAfterAgentJoin)
     ASSERT_NO_FATAL_FAILURE(dispatch(true));
     EXPECT_EQ(1U, database->get_dpp_bootstrap_info_count());
 }
+
 class ControllerDppMacTest : public ControllerDppTest, public ::testing::WithParamInterface<int> {
 };
 
@@ -221,6 +261,7 @@ TEST_P(ControllerDppMacTest, ImportsUriWithAddressPrecedenceAndDeduplicatesRetra
     EXPECT_EQ(1U, database->get_dpp_bootstrap_info_count());
     EXPECT_EQ(fingerprint, database->calculate_dpp_bootstrap_map_fingerprint());
 }
+
 INSTANTIATE_TEST_SUITE_P(StaBssidUriFallback, ControllerDppMacTest, ::testing::Values(0, 1, 2));
 
 TEST_F(ControllerDppTest, ErrorResponseWithAndWithoutReasonLeavesBootstrapStoreUnchanged)
