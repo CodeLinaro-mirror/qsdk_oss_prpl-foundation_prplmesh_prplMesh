@@ -6,11 +6,12 @@
  * See LICENSE file for more details.
  */
 
-// Runs the real WHM AP HAL against a fake Ambiorix bus. This executable defines the
+// Runs the real WHM HALs against a fake Ambiorix bus. This executable defines the
 // AmbiorixConnection methods used by the HAL and AmbiorixConnectionManager::get_connection(),
 // so they take precedence over the shared wbapi library.
 
 #include "../whm/ap_wlan_hal_whm.h"
+#include "../whm/sta_wlan_hal_whm.h"
 
 #include <ambiorix_connection.h>
 #include <ambiorix_connection_manager.h>
@@ -36,6 +37,11 @@ constexpr char RADIO_Q[] = "Device.WiFi.Radio.[Name == 'wlan0'].";
 constexpr char AP_Q[]    = "Device.WiFi.AccessPoint.[Alias == 'wlan0.1'].";
 constexpr char AP_ALL[]  = "Device.WiFi.AccessPoint.*.";
 
+constexpr char ENDPOINT[]   = "Device.WiFi.EndPoint.1.";
+constexpr char ENDPOINT_Q[] = "Device.WiFi.EndPoint.[IntfName == 'wlan0'].";
+constexpr char PROFILES_Q[] = "Device.WiFi.EndPoint.1.Profile.*";
+constexpr char PROFILE[]    = "Device.WiFi.EndPoint.1.Profile.2.";
+
 amxc_var_t *new_table()
 {
     amxc_var_t *var = nullptr;
@@ -60,10 +66,14 @@ struct Subscription {
 
 struct FakeBus {
     std::map<std::string, amxc_var_t *> objects;
+    // Parameters served by get_param(), keyed by object path + parameter name.
+    std::map<std::string, amxc_var_t *> params;
     std::vector<Subscription> subscriptions;
     amxc_var_t *last_update = nullptr;
     std::string update_path;
     bool update_success = true;
+    std::vector<std::string> removed_instances;
+    bool remove_success = true;
 
     static FakeBus &get()
     {
@@ -77,10 +87,16 @@ struct FakeBus {
             amxc_var_delete(&object.second);
         }
         objects.clear();
+        for (auto &param : params) {
+            amxc_var_delete(&param.second);
+        }
+        params.clear();
         subscriptions.clear();
         amxc_var_delete(&last_update);
         update_path.clear();
         update_success = true;
+        removed_instances.clear();
+        remove_success = true;
     }
 
     void set_object(const std::string &path, amxc_var_t *object)
@@ -131,6 +147,25 @@ struct FakeBus {
         amxc_var_add_key(cstring_t, ap, "Status", "Enabled");
         set_object(AP, ap);
     }
+
+    // A connected EndPoint on wlan0 whose selected profile is PROFILE.
+    void populate_endpoint()
+    {
+        populate();
+        auto endpoint = new_table();
+        amxc_var_add_key(cstring_t, endpoint, "RadioReference", "Device.WiFi.Radio.1");
+        amxc_var_add_key(cstring_t, endpoint, "SSIDReference", "Device.WiFi.SSID.1");
+        amxc_var_add_key(cstring_t, endpoint, "ConnectionStatus", "Connected");
+        amxc_var_add_key(cstring_t, endpoint, "ProfileReference",
+                         "Device.WiFi.EndPoint.1.Profile.2");
+        set_object(ENDPOINT, endpoint);
+        set_object(PROFILE, new_table());
+
+        amxc_var_t *channel = nullptr;
+        amxc_var_new(&channel);
+        amxc_var_set(uint32_t, channel, 36);
+        params[std::string(RADIO) + "Channel"] = channel;
+    }
 };
 
 } // namespace
@@ -169,9 +204,15 @@ AmbiorixVariantSmartPtr AmbiorixConnection::get_object(const std::string &path, 
     return AmbiorixVariant::bind(copy_of(it->second));
 }
 
-AmbiorixVariantSmartPtr AmbiorixConnection::get_param(const std::string &, const std::string &)
+AmbiorixVariantSmartPtr AmbiorixConnection::get_param(const std::string &path,
+                                                      const std::string &name)
 {
-    return AmbiorixVariantSmartPtr{};
+    auto &params = FakeBus::get().params;
+    auto it      = params.find(path + name);
+    if (it == params.end()) {
+        return AmbiorixVariantSmartPtr{};
+    }
+    return AmbiorixVariant::bind(copy_of(it->second));
 }
 
 bool AmbiorixConnection::update_object(const std::string &path, AmbiorixVariant &data)
@@ -183,16 +224,28 @@ bool AmbiorixConnection::update_object(const std::string &path, AmbiorixVariant 
     return bus.update_success;
 }
 
+bool AmbiorixConnection::remove_instances(const std::string &path)
+{
+    auto &bus = FakeBus::get();
+    bus.removed_instances.push_back(path);
+    return bus.remove_success;
+}
+
 bool AmbiorixConnection::resolve_path(const std::string &search, std::vector<std::string> &out,
                                       int &status)
 {
-    status = 0;
+    const auto &objects = FakeBus::get().objects;
+    status              = 0;
     out.clear();
     if (search == RADIO_Q) {
         out = {RADIO};
     } else if (search == AP_Q) {
         out = {AP};
-    } else if (FakeBus::get().objects.count(search)) {
+    } else if (search == ENDPOINT_Q && objects.count(ENDPOINT)) {
+        out = {ENDPOINT};
+    } else if (search == PROFILES_Q && objects.count(PROFILE)) {
+        out = {PROFILE};
+    } else if (objects.count(search)) {
         out = {search};
     }
     return !out.empty();
@@ -349,6 +402,38 @@ TEST(whm_cac_cancellation, propagates_restoration_update_failure)
     TestApHal hal;
 
     EXPECT_FALSE(hal.cancel_cac(36, BANDWIDTH_80, 5210, 1));
+}
+
+// cppcheck-suppress syntaxError
+TEST(whm_profile_removal, persistent_profiles_are_deleted_by_instance_path)
+{
+    for (const bool remove_success : {true, false}) {
+        SCOPED_TRACE(remove_success ? "remove succeeds" : "remove fails");
+        BusCleanup cleanup;
+        auto &bus = FakeBus::get();
+        bus.populate_endpoint();
+        bus.remove_success = remove_success;
+        bwl::whm::sta_wlan_hal_whm hal("wlan0", TestApHal::cb(), {});
+
+        EXPECT_EQ(remove_success, hal.clear_persistent_profiles());
+        EXPECT_EQ(std::vector<std::string>{PROFILE}, bus.removed_instances);
+    }
+}
+
+// cppcheck-suppress syntaxError
+TEST(whm_profile_removal, disconnect_deletes_selected_profile_by_instance_path)
+{
+    for (const bool remove_success : {true, false}) {
+        SCOPED_TRACE(remove_success ? "remove succeeds" : "remove fails");
+        BusCleanup cleanup;
+        auto &bus = FakeBus::get();
+        bus.populate_endpoint();
+        bus.remove_success = remove_success;
+        bwl::whm::sta_wlan_hal_whm hal("wlan0", TestApHal::cb(), {});
+
+        EXPECT_EQ(remove_success, hal.disconnect());
+        EXPECT_EQ(std::vector<std::string>{PROFILE}, bus.removed_instances);
+    }
 }
 
 } // namespace
