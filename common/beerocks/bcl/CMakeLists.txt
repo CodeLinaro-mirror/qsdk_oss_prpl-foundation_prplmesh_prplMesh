@@ -65,6 +65,7 @@ if(BUILD_TESTS)
         ${MODULE_PATH}/unit_tests/timer_impl_test.cpp
         ${MODULE_PATH}/unit_tests/timer_manager_impl_test.cpp
         ${MODULE_PATH}/unit_tests/transaction_test.cpp
+        ${MODULE_PATH}/unit_tests/ucc_listener_test.cpp
         ${MODULE_PATH}/unit_tests/ucc_parser_stream_impl_test.cpp
         ${MODULE_PATH}/unit_tests/ucc_serializer_stream_impl_test.cpp
         ${MODULE_PATH}/unit_tests/ucc_server_impl_test.cpp

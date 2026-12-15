@@ -766,6 +766,11 @@ void beerocks_ucc_listener::handle_wfa_ca_command(int fd, const std::string &com
             }
 
             if (!handle_dev_set_config(params, err_string)) {
+                if (err_string.empty()) {
+                    LOG(ERROR) << "dev_set_config handler failed without an error description";
+                    reply_ucc(fd, eWfaCaStatus::ERROR, command_failed_error_string);
+                    return;
+                }
                 break;
             }
         }
