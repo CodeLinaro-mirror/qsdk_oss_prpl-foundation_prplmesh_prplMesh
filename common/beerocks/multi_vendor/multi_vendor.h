@@ -49,7 +49,7 @@ public:
     typedef bool (*tlv_function_t)(ieee1905_1::CmduMessageTx &);
 
     // Total number of supported message types. See to_index method in .cpp
-    static constexpr std::size_t msgTypeCount = 89;
+    static constexpr std::size_t msgTypeCount = 91;
 
     /**
      * @brief Register a handler for a given IEEE 1905.1 message type.

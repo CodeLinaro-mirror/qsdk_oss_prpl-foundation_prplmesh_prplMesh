@@ -113,6 +113,8 @@ constexpr std::array<ieee1905_1::eMessageType, tlvf_handler::msgTypeCount> kSupp
     ieee1905_1::eMessageType::BSTA_MLD_CONFIGURATION_REQUEST_MESSAGE,
     ieee1905_1::eMessageType::BSTA_MLD_CONFIGURATION_RESPONSE_MESSAGE,
     ieee1905_1::eMessageType::VIRTUAL_BSS_MOVE_CANCEL_RESPONSE_MESSAGE,
+    ieee1905_1::eMessageType::BSS_CONFIGURATION_EXTENDED_REQUEST_MESSAGE,
+    ieee1905_1::eMessageType::BSS_CONFIGURATION_EXTENDED_REPORT_MESSAGE,
 }};
 
 constexpr std::size_t INVALID_INDEX = kSupportedTypes.size();
