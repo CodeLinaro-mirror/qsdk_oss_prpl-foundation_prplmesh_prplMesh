@@ -27,8 +27,8 @@ Layer3PathSetupTask::Layer3PathSetupTask(slave_thread &btl_ctx, ieee1905_1::Cmdu
 }
 
 bool Layer3PathSetupTask::handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx, uint32_t iface_index,
-                                   const sMacAddr &dst_mac, const sMacAddr &src_mac, int fd,
-                                   std::shared_ptr<beerocks_header> beerocks_header)
+                                      const sMacAddr &dst_mac, const sMacAddr &src_mac, int fd,
+                                      std::shared_ptr<beerocks_header> beerocks_header)
 {
     if (cmdu_rx.getMessageType() != ieee1905_1::eMessageType::LAYER3_PATH_SETUP_REQUEST_MESSAGE) {
         return false;
@@ -36,12 +36,10 @@ bool Layer3PathSetupTask::handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx, uint32
 
     // ========== REQUEST TLV - Parse tlvLayer3PathSetupRequest ==========
     const auto mid = cmdu_rx.getMessageId();
-    LOG(ERROR) << "ash:Layer3PathReq mid=0x" << std::hex << mid << std::dec
-               << " src=" << src_mac << " dst=" << dst_mac
-               << " msg_len=" << cmdu_rx.getMessageLength()
-               << " buff_len=" << cmdu_rx.getMessageBuffLength()
-               << " expected_tlv=0x"
-               << std::hex << int(wfa_map::eTlvTypeMap::TLV_SENSING_WITH_SUB_TLV_VALUES) << std::dec;
+    LOG(ERROR) << "ash:Layer3PathReq mid=0x" << std::hex << mid << std::dec << " src=" << src_mac
+               << " dst=" << dst_mac << " msg_len=" << cmdu_rx.getMessageLength()
+               << " buff_len=" << cmdu_rx.getMessageBuffLength() << " expected_tlv=0x" << std::hex
+               << int(wfa_map::eTlvTypeMap::TLV_SENSING_WITH_SUB_TLV_VALUES) << std::dec;
 
     /* Dump parsed TLVs — if request became tlvUnknown, type/len explain getClass failure. */
     {
@@ -73,14 +71,15 @@ bool Layer3PathSetupTask::handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx, uint32
 
     auto tlv = cmdu_rx.getClass<wfa_map::tlvLayer3PathSetupRequest>();
     if (!tlv) {
-        LOG(ERROR) << "Layer3PathSetup Request: getClass<tlvLayer3PathSetupRequest> failed"
-                   << " (CMDU type matched, but TLV class missing — see tlvUnknown/hex above;"
-                   << " also grep agent log for 'TLV type mismatch' / 'Not enough available space')";
+        LOG(ERROR)
+            << "Layer3PathSetup Request: getClass<tlvLayer3PathSetupRequest> failed"
+            << " (CMDU type matched, but TLV class missing — see tlvUnknown/hex above;"
+            << " also grep agent log for 'TLV type mismatch' / 'Not enough available space')";
         return true;
     }
 
-    uint8_t add_path = tlv->Layer3PathSetup().AddRemove;
-    uint16_t port    = tlv->DestinationPort();
+    uint8_t add_path    = tlv->Layer3PathSetup().AddRemove;
+    uint16_t port       = tlv->DestinationPort();
     const uint8_t *addr = tlv->DestinationAddress(0);
     char dest_ip[INET6_ADDRSTRLEN];
     if (!addr || !inet_ntop(AF_INET6, addr, dest_ip, sizeof(dest_ip))) {
@@ -131,13 +130,14 @@ bool Layer3PathSetupTask::handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx, uint32
     // Send Layer3PathSetup Response message to Controller
     // setup_layer3_path() stores srcIp/srcPort on the last AgentDB::sLayer3PathEntry (agent_db.h)
 
-    bool success = layer3_path_ok;
+    bool success            = layer3_path_ok;
     uint8_t source_addr[16] = {0};
     uint16_t source_port    = 0;
 
     if (success && add_path) {
         if (db->layer3_path_entries.empty()) {
-            LOG(ERROR) << "Layer3PathSetup Response: no layer3_path_entries after setup_layer3_path";
+            LOG(ERROR)
+                << "Layer3PathSetup Response: no layer3_path_entries after setup_layer3_path";
             success = false;
         } else {
             const auto &path_entry = db->layer3_path_entries.back();
@@ -163,12 +163,12 @@ bool Layer3PathSetupTask::handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx, uint32
     }
     if (success) {
         resp_tlv->Layer3ServiceType() = 0; // Sensing
-        resp_tlv->ResultCode() = 0;
+        resp_tlv->ResultCode()        = 0;
         resp_tlv->set_SourceAddress(source_addr, 16);
         resp_tlv->SourcePort() = source_port;
     } else {
         resp_tlv->Layer3ServiceType() = 0; // Sensing
-        resp_tlv->ResultCode() = 1;
+        resp_tlv->ResultCode()        = 1;
     }
     if (!resp_tlv->finalize()) {
         LOG(ERROR) << "Layer3PathSetup: tlvLayer3PathSetupResponse finalize failed";

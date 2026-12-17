@@ -256,9 +256,8 @@ if (BUILD_TESTS)
         )
     endif()
 
+    # nl80211 tests need nl80211_client_factory; only built for DUMMY/NL80211/DWPAL/DWPALD, not WHM or SENSING
     if(NOT BWL_TYPE STREQUAL "WHM")
-     # nl80211 tests need nl80211_client_factory; only built for DUMMY/NL80211/DWPAL/DWPALD, not WHM or SENSING
-   if(NOT BWL_TYPE STREQUAL "WHM")
         list(APPEND unit_tests_sources
              ${MODULE_PATH}/unit_tests/nl80211_client_impl_test.cpp
 	     ${MODULE_PATH}/unit_tests/nl80211_client_test.cpp

@@ -45,9 +45,9 @@
 #include <tlvf/wfa_map/tlvProfile2CacCompletionReport.h>
 #include <tlvf/wfa_map/tlvProfile2CacStatusReport.h>
 #include <tlvf/wfa_map/tlvProfile2ChannelScanResult.h>
+#include <tlvf/wfa_map/tlvSensingCapabilities.h>
 #include <tlvf/wfa_map/tlvSpatialReuseReport.h>
 #include <tlvf/wfa_map/tlvWifi7AgentCapabilities.h>
-#include <tlvf/wfa_map/tlvSensingCapabilities.h>
 
 #include <bitset>
 #include <list>

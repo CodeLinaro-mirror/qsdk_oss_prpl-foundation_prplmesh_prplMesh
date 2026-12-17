@@ -134,7 +134,6 @@ private:
      */
     bool add_transport_capabilities_tlv(ieee1905_1::CmduMessageTx &cmdu_tx);
 
-
     /**
      * @brief Adds a new AKM Suites Capabilities TLV to given message.
      *

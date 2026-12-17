@@ -9,13 +9,13 @@
 #include "sensing_exchange_task.h"
 #include "../son_actions.h"
 
+#include <algorithm>
 #include <easylogging++.h>
+#include <map>
+#include <string>
 #include <tlvf/ieee_1905_1/eMessageType.h>
 #include <tlvf/wfa_map/tlvSensingExchangeRequest.h>
 #include <tlvf/wfa_map/tlvSensingExchangeResponse.h>
-#include <algorithm>
-#include <map>
-#include <string>
 
 using namespace beerocks;
 using namespace son;
@@ -47,46 +47,21 @@ const char *result_code_to_dm_string(uint8_t result_code)
         return "Error_RequestDeclined";
     }
 }
-}
+} // namespace
 
-sensing_exchange_task::sensing_exchange_task(db &database,
-                                             ieee1905_1::CmduMessageTx &cmdu_tx,
-                                             task_pool &tasks,
-                                             uint32_t exchange_id,
-                                             bool add_exchange,
-                                             uint8_t exchange_type,
-                                             uint16_t sensing_period,
-                                             uint16_t sensing_bandwidth,
-                                             uint16_t sensing_ntx,
-                                             uint16_t sensing_nrx,
-                                             uint32_t data_type_mask,
-                                             uint8_t sensing_ltf_rep,
-                                             bool measurements_requested,
-                                             bool tx_mac_valid,
-                                             bool rx_mac_valid,
-                                             const sMacAddr &tx_mac,
-                                             const sMacAddr &rx_mac,
-                                             const sMacAddr &agent_mac,
-                                             const std::string &task_name)
-    : task(task_name)
-    , m_database(database)
-    , m_cmdu_tx(cmdu_tx)
-    , m_tasks(tasks)
-    , m_exchange_id(exchange_id)
-    , m_add_exchange(add_exchange)
-    , m_exchange_type(exchange_type)
-    , m_sensing_period(sensing_period)
-    , m_sensing_bandwidth(sensing_bandwidth)
-    , m_sensing_ntx(sensing_ntx)
-    , m_sensing_nrx(sensing_nrx)
-    , m_data_type_mask(data_type_mask)
-    , m_sensing_ltf_rep(sensing_ltf_rep)
-    , m_measurements_requested(measurements_requested)
-    , m_tx_mac_valid(tx_mac_valid)
-    , m_rx_mac_valid(rx_mac_valid)
-    , m_tx_mac(tx_mac)
-    , m_rx_mac(rx_mac)
-    , m_agent_mac(agent_mac)
+sensing_exchange_task::sensing_exchange_task(
+    db &database, ieee1905_1::CmduMessageTx &cmdu_tx, task_pool &tasks, uint32_t exchange_id,
+    bool add_exchange, uint8_t exchange_type, uint16_t sensing_period, uint16_t sensing_bandwidth,
+    uint16_t sensing_ntx, uint16_t sensing_nrx, uint32_t data_type_mask, uint8_t sensing_ltf_rep,
+    bool measurements_requested, bool tx_mac_valid, bool rx_mac_valid, const sMacAddr &tx_mac,
+    const sMacAddr &rx_mac, const sMacAddr &agent_mac, const std::string &task_name)
+    : task(task_name), m_database(database), m_cmdu_tx(cmdu_tx), m_tasks(tasks),
+      m_exchange_id(exchange_id), m_add_exchange(add_exchange), m_exchange_type(exchange_type),
+      m_sensing_period(sensing_period), m_sensing_bandwidth(sensing_bandwidth),
+      m_sensing_ntx(sensing_ntx), m_sensing_nrx(sensing_nrx), m_data_type_mask(data_type_mask),
+      m_sensing_ltf_rep(sensing_ltf_rep), m_measurements_requested(measurements_requested),
+      m_tx_mac_valid(tx_mac_valid), m_rx_mac_valid(rx_mac_valid), m_tx_mac(tx_mac),
+      m_rx_mac(rx_mac), m_agent_mac(agent_mac)
 {
 }
 
@@ -115,23 +90,20 @@ bool sensing_exchange_task::send_sensing_exchange_request()
 
     tlvSensingExchangeRequest->SensingExchangeID() = m_exchange_id;
 
-    tlvSensingExchangeRequest->SensingExchangeRequestFlags().AddRemove =
-        m_add_exchange ? 1 : 0;
+    tlvSensingExchangeRequest->SensingExchangeRequestFlags().AddRemove = m_add_exchange ? 1 : 0;
     tlvSensingExchangeRequest->SensingExchangeRequestFlags().MeasurementsRequested =
         m_measurements_requested ? 1 : 0;
     tlvSensingExchangeRequest->SensingExchangeRequestFlags().reserved = 0;
 
-    tlvSensingExchangeRequest->SensingExchangeType() = m_exchange_type;
-    tlvSensingExchangeRequest->SensingPeriod()       = m_sensing_period;
-    tlvSensingExchangeRequest->SensingBandwidth()    = m_sensing_bandwidth;
-    tlvSensingExchangeRequest->SensingNTx()          = static_cast<uint8_t>(m_sensing_ntx);
-    tlvSensingExchangeRequest->SensingNRx()          = static_cast<uint8_t>(m_sensing_nrx);
-    tlvSensingExchangeRequest->SensingDataType()     = m_data_type_mask;
-    tlvSensingExchangeRequest->TransmitterMacAddress() =
-        m_tx_mac_valid ? m_tx_mac : sMacAddr{};
-    tlvSensingExchangeRequest->ReceiverMacAddress() =
-        m_rx_mac_valid ? m_rx_mac : sMacAddr{};
-    tlvSensingExchangeRequest->SensingLTFRep() = m_sensing_ltf_rep;
+    tlvSensingExchangeRequest->SensingExchangeType()   = m_exchange_type;
+    tlvSensingExchangeRequest->SensingPeriod()         = m_sensing_period;
+    tlvSensingExchangeRequest->SensingBandwidth()      = m_sensing_bandwidth;
+    tlvSensingExchangeRequest->SensingNTx()            = static_cast<uint8_t>(m_sensing_ntx);
+    tlvSensingExchangeRequest->SensingNRx()            = static_cast<uint8_t>(m_sensing_nrx);
+    tlvSensingExchangeRequest->SensingDataType()       = m_data_type_mask;
+    tlvSensingExchangeRequest->TransmitterMacAddress() = m_tx_mac_valid ? m_tx_mac : sMacAddr{};
+    tlvSensingExchangeRequest->ReceiverMacAddress()    = m_rx_mac_valid ? m_rx_mac : sMacAddr{};
+    tlvSensingExchangeRequest->SensingLTFRep()         = m_sensing_ltf_rep;
 
     if (!tlvSensingExchangeRequest->finalize()) {
         TASK_LOG(ERROR) << "tlvSensingExchangeRequest finalize failed";
@@ -147,27 +119,21 @@ bool sensing_exchange_task::send_sensing_exchange_request()
     m_database.sensing_exchange_entries.push_back(
         db::sSensingExchangeEntry{m_agent_mac, m_exchange_id, m_add_exchange});
     TASK_LOG(INFO) << "pending sensing exchange tracked agent=" << m_agent_mac
-                   << " exchange_id=" << m_exchange_id
-                   << " add=" << int(m_add_exchange);
+                   << " exchange_id=" << m_exchange_id << " add=" << int(m_add_exchange);
 
     TASK_LOG(INFO) << "Sensing Exchange Request sent successfully: mid=" << std::hex
-                   << m_cmdu_tx.getMessageId()
-                   << " exchange_id=" << std::dec << m_exchange_id
-                   << " add=" << int(m_add_exchange)
-                   << " type=" << int(m_exchange_type)
-                   << " period(10TU)=" << m_sensing_period
-                   << " bw(MHz)=" << m_sensing_bandwidth
-                   << " ntx=" << m_sensing_ntx
-                   << " nrx=" << m_sensing_nrx;
+                   << m_cmdu_tx.getMessageId() << " exchange_id=" << std::dec << m_exchange_id
+                   << " add=" << int(m_add_exchange) << " type=" << int(m_exchange_type)
+                   << " period(10TU)=" << m_sensing_period << " bw(MHz)=" << m_sensing_bandwidth
+                   << " ntx=" << m_sensing_ntx << " nrx=" << m_sensing_nrx;
 
     return true;
 }
 
-bool sensing_exchange_task::handle_sensing_exchange_response(
-    db &database,
-    ieee1905_1::CmduMessageTx &cmdu_tx,
-    const sMacAddr &src_mac,
-    ieee1905_1::CmduMessageRx &cmdu_rx)
+bool sensing_exchange_task::handle_sensing_exchange_response(db &database,
+                                                             ieee1905_1::CmduMessageTx &cmdu_tx,
+                                                             const sMacAddr &src_mac,
+                                                             ieee1905_1::CmduMessageRx &cmdu_rx)
 {
     const auto mid = cmdu_rx.getMessageId();
 
@@ -180,12 +146,11 @@ bool sensing_exchange_task::handle_sensing_exchange_response(
     const uint32_t exchange_id = tlv->SensingExchangeID();
     const uint8_t result_code  = tlv->ResultCode();
 
-    auto pending_it =
-        std::find_if(database.sensing_exchange_entries.begin(),
-                     database.sensing_exchange_entries.end(),
-                     [&](const db::sSensingExchangeEntry &e) {
-                         return e.agent_mac == src_mac && e.exchange_id == exchange_id;
-                     });
+    auto pending_it = std::find_if(
+        database.sensing_exchange_entries.begin(), database.sensing_exchange_entries.end(),
+        [&](const db::sSensingExchangeEntry &e) {
+            return e.agent_mac == src_mac && e.exchange_id == exchange_id;
+        });
 
     const bool unsolicited = (pending_it == database.sensing_exchange_entries.end());
 

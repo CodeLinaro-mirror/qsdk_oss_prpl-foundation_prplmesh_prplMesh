@@ -94,8 +94,8 @@ bool agent_sensing::setup_layer3_path()
     }
     auto db = beerocks::AgentDB::get();
     if (db->layer3_path_entries.empty()) {
-       LOG(ERROR) << "setup_layer3_path: no Layer3Path entry in AgentDB";
-       return false;
+        LOG(ERROR) << "setup_layer3_path: no Layer3Path entry in AgentDB";
+        return false;
     }
     const auto &entry = db->layer3_path_entries.back();
     AmbiorixVariant result;
@@ -107,10 +107,11 @@ bool agent_sensing::setup_layer3_path()
     // Must match wifi-sensing ODL: setupLayer3Path(string DestIP, uint16 DestPort, uint8 AddPath)
     args.add_child("DestIP", entry.dest_ip);
     args.add_child("DestPort", entry.dest_port);
-    args.add_child("AddPath", static_cast<uint8_t>(entry.add_path)); 
+    args.add_child("AddPath", static_cast<uint8_t>(entry.add_path));
     if (!m_ambiorix_sensing_cl.call(m_sensing_path, "setupLayer3Path", args, result)) {
         LOG(ERROR) << "setup_layer3_path: call failed for dest=" << entry.dest_ip << ":"
-                   << entry.dest_port << " AddPath=" << int(entry.add_path) << " path=" << m_sensing_path;
+                   << entry.dest_port << " AddPath=" << int(entry.add_path)
+                   << " path=" << m_sensing_path;
         return false;
     }
 
@@ -129,8 +130,8 @@ bool agent_sensing::setup_layer3_path()
     std::string src_ip;
     uint16_t src_port = 0;
     if (!ret_htable->read_child(src_ip, "srcIp") || !ret_htable->read_child(src_port, "srcPort")) {
-        LOG(ERROR) << "setup_layer3_path: result missing srcIp/srcPort (result type=" << result.get_type()
-                   << ")";
+        LOG(ERROR) << "setup_layer3_path: result missing srcIp/srcPort (result type="
+                   << result.get_type() << ")";
         return false;
     }
     if (src_port == 0) {
@@ -140,15 +141,16 @@ bool agent_sensing::setup_layer3_path()
 
     strip_ipv6_zone_id(src_ip);
 
-    auto &path_entry        = db->layer3_path_entries.back();
-    path_entry.source_addr  = std::move(src_ip);
-    path_entry.source_port  = src_port;
+    auto &path_entry       = db->layer3_path_entries.back();
+    path_entry.source_addr = std::move(src_ip);
+    path_entry.source_port = src_port;
 
     LOG(DEBUG) << "setup_layer3_path: srcIp=" << path_entry.source_addr
                << " srcPort=" << path_entry.source_port;
 
     LOG(ERROR) << "GAYATHRI:setup_layer3_path: call success for dest=" << entry.dest_ip << ":"
-                   << entry.dest_port << " AddPath=" << int(entry.add_path) << " path=" << m_sensing_path;
+               << entry.dest_port << " AddPath=" << int(entry.add_path)
+               << " path=" << m_sensing_path;
 
     return true;
 }
@@ -267,20 +269,20 @@ bool agent_sensing::SensingExchangeRequest()
         if (list_entry.exchange_id == result_exchange_id) {
             list_entry.error_code = std::move(result_error_code);
             updated_db            = true;
-            LOG(DEBUG) << "SensingExchangeRequest: updated AgentDB exchange_id=" << result_exchange_id
-                       << " error_code=" << list_entry.error_code;
+            LOG(DEBUG) << "SensingExchangeRequest: updated AgentDB exchange_id="
+                       << result_exchange_id << " error_code=" << list_entry.error_code;
             break;
         }
     }
     if (!updated_db) {
-        LOG(WARNING) << "SensingExchangeRequest: no AgentDB sensing_exchange_entries match exchange_id="
-                     << result_exchange_id;
+        LOG(WARNING)
+            << "SensingExchangeRequest: no AgentDB sensing_exchange_entries match exchange_id="
+            << result_exchange_id;
     }
 
     LOG(DEBUG) << "SensingExchangeRequest: call success for exchange_id=" << entry.exchange_id
                << " path=" << m_sensing_path;
     return true;
-
 }
 
 bool agent_sensing::RemoveExchange()
@@ -305,12 +307,11 @@ bool agent_sensing::RemoveExchange()
     /* wifi-sensing: RemoveExchange() is on Session.{i}.Exchange.{j} (no args). */
     std::string session_path;
     if (!resolve_available_session(m_ambiorix_sensing_cl, m_sensing_path, session_path)) {
-        LOG(ERROR) << "RemoveExchange: no Session instance under " << m_sensing_path
-                   << ".Session.";
+        LOG(ERROR) << "RemoveExchange: no Session instance under " << m_sensing_path << ".Session.";
         return false;
     }
-    const std::string search_path = session_path + "Exchange.[ExchangeID == " +
-                                    std::to_string(entry.exchange_id) + "].";
+    const std::string search_path =
+        session_path + "Exchange.[ExchangeID == " + std::to_string(entry.exchange_id) + "].";
     std::string exchange_path;
     if (!m_ambiorix_sensing_cl.resolve_path(search_path, exchange_path) || exchange_path.empty()) {
         LOG(ERROR) << "RemoveExchange: no Exchange instance for exchange_id=" << entry.exchange_id
@@ -373,69 +374,65 @@ bool agent_sensing::subscribe_to_exchange_terminated()
         return false;
     }
 
-    m_exchange_term_handler             = std::make_shared<sAmbiorixEventHandler>();
-    m_exchange_term_handler->event_type = "ExchangeTerminated!";
-    m_exchange_term_handler->callback_fn =
-        [this](AmbiorixVariant &event_data) {
-            std::string notification;
-            std::string path;
-            event_data.read_child(notification, "notification");
-            event_data.read_child(path, "path");
+    m_exchange_term_handler              = std::make_shared<sAmbiorixEventHandler>();
+    m_exchange_term_handler->event_type  = "ExchangeTerminated!";
+    m_exchange_term_handler->callback_fn = [this](AmbiorixVariant &event_data) {
+        std::string notification;
+        std::string path;
+        event_data.read_child(notification, "notification");
+        event_data.read_child(path, "path");
 
-            LOG(INFO) << "ExchangeTerminated!: event received in bwl"
-                      << " notification=" << notification << " path=" << path;
+        LOG(INFO) << "ExchangeTerminated!: event received in bwl"
+                  << " notification=" << notification << " path=" << path;
 
-            std::string exchange_id_str;
-            std::string cause;
-            if (!event_data.read_child(exchange_id_str, "ExchangeID")) {
-                LOG(WARNING) << "ExchangeTerminated!: missing ExchangeID, drop event"
-                             << " path=" << path;
-                return;
-            }
-            if (!event_data.read_child(cause, "Cause")) {
-                LOG(WARNING) << "ExchangeTerminated!: Cause missing, using empty"
-                             << " ExchangeID=" << exchange_id_str;
-            }
+        std::string exchange_id_str;
+        std::string cause;
+        if (!event_data.read_child(exchange_id_str, "ExchangeID")) {
+            LOG(WARNING) << "ExchangeTerminated!: missing ExchangeID, drop event"
+                         << " path=" << path;
+            return;
+        }
+        if (!event_data.read_child(cause, "Cause")) {
+            LOG(WARNING) << "ExchangeTerminated!: Cause missing, using empty"
+                         << " ExchangeID=" << exchange_id_str;
+        }
 
-            const char *p   = exchange_id_str.c_str();
-            char *endptr    = nullptr;
-            unsigned long v = std::strtoul(p, &endptr, 10);
-            if (endptr == p || *endptr != '\0' || v > 0xffffffffUL) {
-                LOG(ERROR) << "ExchangeTerminated!: bad ExchangeID=" << exchange_id_str
-                           << " path=" << path;
-                return;
-            }
-            const uint32_t exchange_id = static_cast<uint32_t>(v);
+        const char *p   = exchange_id_str.c_str();
+        char *endptr    = nullptr;
+        unsigned long v = std::strtoul(p, &endptr, 10);
+        if (endptr == p || *endptr != '\0' || v > 0xffffffffUL) {
+            LOG(ERROR) << "ExchangeTerminated!: bad ExchangeID=" << exchange_id_str
+                       << " path=" << path;
+            return;
+        }
+        const uint32_t exchange_id = static_cast<uint32_t>(v);
 
-            LOG(INFO) << "ExchangeTerminated!: parsed ExchangeID=" << exchange_id
-                      << " Cause=" << cause << " path=" << path;
+        LOG(INFO) << "ExchangeTerminated!: parsed ExchangeID=" << exchange_id << " Cause=" << cause
+                  << " path=" << path;
 
-            if (m_exchange_terminated_cb) {
-                LOG(INFO) << "ExchangeTerminated!: forwarding to agent callback"
-                          << " ExchangeID=" << exchange_id << " Cause=" << cause;
-                m_exchange_terminated_cb(exchange_id, cause);
-                LOG(INFO) << "ExchangeTerminated!: agent callback returned"
-                          << " ExchangeID=" << exchange_id;
-            } else {
-                LOG(WARNING) << "ExchangeTerminated!: no callback registered,"
-                             << " event not forwarded ExchangeID=" << exchange_id;
-            }
-        };
+        if (m_exchange_terminated_cb) {
+            LOG(INFO) << "ExchangeTerminated!: forwarding to agent callback"
+                      << " ExchangeID=" << exchange_id << " Cause=" << cause;
+            m_exchange_terminated_cb(exchange_id, cause);
+            LOG(INFO) << "ExchangeTerminated!: agent callback returned"
+                      << " ExchangeID=" << exchange_id;
+        } else {
+            LOG(WARNING) << "ExchangeTerminated!: no callback registered,"
+                         << " event not forwarded ExchangeID=" << exchange_id;
+        }
+    };
 
     // Subscribe on Session.* — event is defined on Exchange objects
     const std::string object_path = m_sensing_path + ".Session.";
-    const std::string filter =
-        "(path matches '" + m_sensing_path +
-        ".Session.[0-9]+.Exchange.[0-9]+.$')"
-        " && (notification == 'ExchangeTerminated!')";
+    const std::string filter      = "(path matches '" + m_sensing_path +
+                               ".Session.[0-9]+.Exchange.[0-9]+.$')"
+                               " && (notification == 'ExchangeTerminated!')";
 
-    LOG(INFO) << "subscribe_to_exchange_terminated: path=" << object_path
-              << " filter=" << filter;
+    LOG(INFO) << "subscribe_to_exchange_terminated: path=" << object_path << " filter=" << filter;
 
-    if (!m_ambiorix_sensing_cl.subscribe_to_object_event(object_path,
-                                                         m_exchange_term_handler, filter)) {
-        LOG(ERROR) << "subscribe_to_exchange_terminated: subscribe failed on "
-                   << object_path;
+    if (!m_ambiorix_sensing_cl.subscribe_to_object_event(object_path, m_exchange_term_handler,
+                                                         filter)) {
+        LOG(ERROR) << "subscribe_to_exchange_terminated: subscribe failed on " << object_path;
         LOG(INFO) << "subscribe_to_exchange_terminated: exit (false)";
         return false;
     }
@@ -471,4 +468,4 @@ bool agent_sensing::init_ambiorix_event_loop(std::shared_ptr<beerocks::EventLoop
     return true;
 }
 
-}
+} // namespace bwl

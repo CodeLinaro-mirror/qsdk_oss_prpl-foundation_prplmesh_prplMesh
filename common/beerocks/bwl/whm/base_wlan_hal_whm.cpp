@@ -899,11 +899,11 @@ bool base_wlan_hal_whm::refresh_radio_info()
     std::string supported_ap_exchange_types;
     std::string supported_ep_exchange_types;
 
-    radio->read_child(supported_data_types,"SupportedSensingDataTypes");
+    radio->read_child(supported_data_types, "SupportedSensingDataTypes");
     m_radio_info.supported_data_types = supported_data_types;
-    radio->read_child(supported_ap_exchange_types,"SupportedAccessPointSensingExchangeTypes");
+    radio->read_child(supported_ap_exchange_types, "SupportedAccessPointSensingExchangeTypes");
     m_radio_info.supported_ap_exchange_types = supported_ap_exchange_types;
-    radio->read_child(supported_ep_exchange_types,"SupportedEndPointSensingExchangeTypes");
+    radio->read_child(supported_ep_exchange_types, "SupportedEndPointSensingExchangeTypes");
     m_radio_info.supported_ep_exchange_types = supported_ep_exchange_types;
 
     std::string s_val;
