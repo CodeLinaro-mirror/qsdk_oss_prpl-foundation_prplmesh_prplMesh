@@ -20,30 +20,17 @@ namespace son {
 
 class sensing_exchange_task : public task {
 public:
-    sensing_exchange_task(db &database,
-                          ieee1905_1::CmduMessageTx &cmdu_tx,
-                          task_pool &tasks,
-                          uint32_t exchange_id,
-                          bool add_exchange,
-                          uint8_t exchange_type,
-                          uint16_t sensing_period,
-                          uint16_t sensing_bandwidth,
-                          uint16_t sensing_ntx,
-                          uint16_t sensing_nrx,
-                          uint32_t data_type_mask,
-                          uint8_t sensing_ltf_rep,
-                          bool measurements_requested,
-                          bool tx_mac_valid,
-                          bool rx_mac_valid,
-                          const sMacAddr &tx_mac,
-                          const sMacAddr &rx_mac,
-                          const sMacAddr &agent_mac,
+    sensing_exchange_task(db &database, ieee1905_1::CmduMessageTx &cmdu_tx, task_pool &tasks,
+                          uint32_t exchange_id, bool add_exchange, uint8_t exchange_type,
+                          uint16_t sensing_period, uint16_t sensing_bandwidth, uint16_t sensing_ntx,
+                          uint16_t sensing_nrx, uint32_t data_type_mask, uint8_t sensing_ltf_rep,
+                          bool measurements_requested, bool tx_mac_valid, bool rx_mac_valid,
+                          const sMacAddr &tx_mac, const sMacAddr &rx_mac, const sMacAddr &agent_mac,
                           const std::string &task_name = std::string("sensing_exchange_task"));
     virtual ~sensing_exchange_task() {}
 
     /** Parse SENSING_EXCHANGE_RESPONSE_MESSAGE; reply with ACK. Called from Controller. */
-    static bool handle_sensing_exchange_response(db &database,
-                                                 ieee1905_1::CmduMessageTx &cmdu_tx,
+    static bool handle_sensing_exchange_response(db &database, ieee1905_1::CmduMessageTx &cmdu_tx,
                                                  const sMacAddr &src_mac,
                                                  ieee1905_1::CmduMessageRx &cmdu_rx);
 

@@ -18,16 +18,16 @@ public:
                      const sMacAddr &dst_mac, const sMacAddr &src_mac, int fd,
                      std::shared_ptr<beerocks_header> beerocks_header) override;
 
-enum eEvent : uint8_t {
-    EXCHANGE_TERMINATED,
-};
+    enum eEvent : uint8_t {
+        EXCHANGE_TERMINATED,
+    };
 
-struct sExchangeTerminatedEvent {
-    uint32_t exchange_id;
-    std::string cause;
-};
+    struct sExchangeTerminatedEvent {
+        uint32_t exchange_id;
+        std::string cause;
+    };
 
-void handle_event(uint8_t event_enum_value, const void *event_obj) override;
+    void handle_event(uint8_t event_enum_value, const void *event_obj) override;
 
 private:
     slave_thread &m_btl_ctx;

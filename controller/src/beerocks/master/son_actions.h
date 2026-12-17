@@ -64,8 +64,9 @@ public:
     static bool send_topology_query_msg(const sMacAddr &dest_mac,
                                         ieee1905_1::CmduMessageTx &cmdu_tx, db &database);
     static int start_layer3_path_setup_task(db &database, ieee1905_1::CmduMessageTx &cmdu_tx,
-                                         task_pool &tasks, const std::string &dest_ip,
-                                         uint16_t dest_port, bool add_path,const sMacAddr &agent_mac,bool use_udp = true);
+                                            task_pool &tasks, const std::string &dest_ip,
+                                            uint16_t dest_port, bool add_path,
+                                            const sMacAddr &agent_mac, bool use_udp = true);
     static int start_sensing_exchange_task(db &database, ieee1905_1::CmduMessageTx &cmdu_tx,
                                            task_pool &tasks, uint32_t exchange_id,
                                            bool add_exchange, uint8_t exchange_type,

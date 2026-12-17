@@ -37,6 +37,7 @@
 #include <tlvf/swap.h>
 #include <tlvf/vendor_example/eVendorExampleTlvTypeMap.h>
 #include <tlvf/vendor_example/tlvVendorExample.h>
+#include <tlvf/wfa_map/eSensingTlvSubtype.h>
 #include <tlvf/wfa_map/eTlvTypeMap.h>
 #include <tlvf/wfa_map/eVirtualBssSubtype.h>
 #include <tlvf/wfa_map/tlv1905EncapDpp.h>
@@ -100,6 +101,9 @@
 #include <tlvf/wfa_map/tlvEncryptedPayload.h>
 #include <tlvf/wfa_map/tlvErrorCode.h>
 #include <tlvf/wfa_map/tlvHigherLayerData.h>
+#include <tlvf/wfa_map/tlvLayer3PathSetupRequest.h>
+#include <tlvf/wfa_map/tlvLayer3PathSetupResponse.h>
+#include <tlvf/wfa_map/tlvLayer3TransportCapabilities.h>
 #include <tlvf/wfa_map/tlvMetricReportingPolicy.h>
 #include <tlvf/wfa_map/tlvMic.h>
 #include <tlvf/wfa_map/tlvMldStructure.h>
@@ -129,6 +133,9 @@
 #include <tlvf/wfa_map/tlvRadioOperationRestriction.h>
 #include <tlvf/wfa_map/tlvRsnParametersConfiguration.h>
 #include <tlvf/wfa_map/tlvSearchedService.h>
+#include <tlvf/wfa_map/tlvSensingCapabilities.h>
+#include <tlvf/wfa_map/tlvSensingExchangeRequest.h>
+#include <tlvf/wfa_map/tlvSensingExchangeResponse.h>
 #include <tlvf/wfa_map/tlvServicePrioritizationRule.h>
 #include <tlvf/wfa_map/tlvSpatialReuseConfigResponse.h>
 #include <tlvf/wfa_map/tlvSpatialReuseReport.h>
@@ -152,13 +159,6 @@
 #include <tlvf/wfa_map/tlvVirtualBssDestruction.h>
 #include <tlvf/wfa_map/tlvVirtualBssEvent.h>
 #include <tlvf/wfa_map/tlvWifi7AgentCapabilities.h>
-#include <tlvf/wfa_map/eSensingTlvSubtype.h>
-#include <tlvf/wfa_map/tlvSensingCapabilities.h>
-#include <tlvf/wfa_map/tlvLayer3TransportCapabilities.h>
-#include <tlvf/wfa_map/tlvLayer3PathSetupRequest.h>
-#include <tlvf/wfa_map/tlvLayer3PathSetupResponse.h>
-#include <tlvf/wfa_map/tlvSensingExchangeRequest.h>
-#include <tlvf/wfa_map/tlvSensingExchangeResponse.h>
 
 using namespace ieee1905_1;
 
