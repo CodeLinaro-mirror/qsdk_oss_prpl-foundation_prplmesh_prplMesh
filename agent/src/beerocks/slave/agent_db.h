@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <unordered_set>
@@ -538,6 +539,58 @@ public:
             return false;
         }
     };
+    /**
+     * @brief Last AFC channel-preference snapshot for one radio.
+     */
+    struct sAfcRadioState {
+        std::unordered_map<uint8_t, bool>
+            channel_operable_snapshot;      /**< Beacon channel -> operable. */
+        std::set<uint8_t> changed_channels; /**< Channels whose preference changed. */
+    };
+    /**
+     * @brief Per-radio AFC platform data forwarded from ap_manager (WHM DM reads).
+     */
+    struct sAfcRadioPlatformData {
+        /** @brief AFC-allowed 20 MHz beacon channels, parsed from Radio.PossibleChannels. */
+        std::unordered_set<uint8_t> possible_channels;
+        /** @brief True for a StandardPower radio with a usable AFC grant and inquiry data. */
+        bool regulatory_applicable = false;
+        /** @brief True once an AFC update notification has been received for the radio. */
+        bool data_valid = false;
+    };
+
+    /**
+     * @brief Per-radio AFC channel operability snapshots for delta Channel Preference reporting.
+     */
+    std::unordered_map<sMacAddr, sAfcRadioState> afc_radio_states;
+    /**
+     * @brief Per-radio AFC platform data (PossibleChannels, regulatory applicability).
+     */
+    std::unordered_map<sMacAddr, sAfcRadioPlatformData> afc_radio_platform_data;
+
+    /**
+     * @brief Cached AFC Available Spectrum Inquiry Request (opaque JSON).
+     *
+     * Read from Device.WiFi.AFC.Stats.AvailableSpectrumRequest and stored on each AFC update
+     * notification. Sent in the Available Spectrum Inquiry Request TLV, and re-sent when the
+     * agent onboards. Empty until the first AFC update notification.
+     */
+    std::string afc_available_spectrum_request;
+
+    /**
+     * @brief Cached AFC Available Spectrum Inquiry Response (opaque JSON).
+     *
+     * Read from Device.WiFi.AFC.Stats.AvailableSpectrumResponse and stored on each AFC update
+     * notification. Sent in the Available Spectrum Inquiry Response TLV, and re-sent when the
+     * agent onboards. Empty until the first AFC update notification.
+     */
+    std::string afc_available_spectrum_response;
+
+    /**
+     * @brief Set after a valid AFC update event (InquiryStatus=UPDATE) with successful grant.
+     * Used for EasyMesh Section 8.1 regulatory channel preferences on 6 GHz Standard Power radios.
+     */
+    bool afc_spectrum_update_completed = false;
 
     /**
      * @brief Get pointer to the radio data struct of a specific interface. The function can
