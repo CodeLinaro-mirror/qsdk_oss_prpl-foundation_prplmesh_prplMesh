@@ -4780,6 +4780,12 @@ bool BackhaulManager::handle_dev_set_config(
         return false;
     }
 
+    // Keep the FSM in reset until it reaches ENABLED and replies to dev_reset_default.
+    if (!m_dev_reset_default_completed) {
+        err_string = "Reset in progress";
+        return false;
+    }
+
     // Get the selected backhaul specified in received command.
     auto backhaul = backhaul_it->second;
     std::transform(backhaul.begin(), backhaul.end(), backhaul.begin(), ::tolower);
