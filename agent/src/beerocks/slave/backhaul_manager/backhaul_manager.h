@@ -710,6 +710,8 @@ private:
     bool handle_dev_set_config(const std::unordered_map<std::string, std::string> &params,
                                std::string &err_string);
 
+    bool prepare_ucc_wired_backhaul(std::string &err_string);
+
     /**
      * @brief Apply pending certification QoS management settings to fronthaul VAPs.
      *

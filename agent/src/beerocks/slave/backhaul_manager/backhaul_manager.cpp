@@ -1833,8 +1833,7 @@ bool BackhaulManager::backhaul_fsm_main(bool &skip_select)
              allow_wired_backhaul_selection)) {
             if (!m_preferred_wired_candidate_iface.empty()) {
                 LOG(DEBUG) << "Trying preferred wired backhaul candidate "
-                           << m_preferred_wired_candidate_iface
-                           << " because controller discovery was received on it";
+                           << m_preferred_wired_candidate_iface;
             }
 
             // Do not iterate m_backhaul_wire_interfaces because unordered_map has no stable order.
@@ -4707,6 +4706,77 @@ void BackhaulManager::handle_dev_reset_default(
     m_dev_reset_default_completed = false;
 }
 
+bool BackhaulManager::prepare_ucc_wired_backhaul(std::string &err_string)
+{
+    // Take a snapshot so that waiting for carrier does not hold the AgentDB lock.
+    std::vector<AgentDB::sEthernetPort> candidates;
+    std::string bridge, previous_wan;
+    bool auto_discovery;
+    {
+        auto db = AgentDB::get();
+        if (!db->device_conf.local_gw) {
+            candidates = db->ethernet.wan_candidates;
+        }
+        bridge         = db->bridge.iface_name;
+        previous_wan   = db->ethernet.wan.iface_name;
+        auto_discovery = db->device_conf.backhaul_wire_discovery_mode ==
+                         AgentDB::sDeviceConf::eBackhaulWireDiscoveryMode::Auto;
+    }
+
+    auto missing_iface = [](const AgentDB::sEthernetPort &port) {
+        return port.iface_name.empty() || !net::network_utils::linux_iface_exists(port.iface_name);
+    };
+    candidates.erase(std::remove_if(candidates.begin(), candidates.end(), missing_iface),
+                     candidates.end());
+    if (candidates.empty()) {
+        err_string = "No Ethernet backhaul interface available";
+        return false;
+    }
+
+    // Check every port in configured order on each poll, sharing one carrier timeout.
+    std::string bridge_error;
+    for (int attempt = 0; attempt <= MAX_ETH_FAILED_ATTEMPTS; ++attempt) {
+        for (auto it = candidates.begin(); it != candidates.end();) {
+            const auto &iface = it->iface_name;
+            if (!net::network_utils::linux_iface_is_up_and_running(iface)) {
+                ++it;
+                continue;
+            }
+            if (!net::network_utils::linux_add_iface_to_bridge(bridge, iface)) {
+                bridge_error = "Failed to add " + iface + " to bridge " + bridge;
+                it           = candidates.erase(it);
+                continue;
+            }
+
+            // Let ENABLED revalidate this port before committing the active backhaul.
+            auto selected                     = wired_candidate_with_mac(*it);
+            m_preferred_wired_candidate_iface = iface;
+            auto db                           = AgentDB::get();
+            db->ethernet.wan                  = std::move(selected);
+            db->backhaul.ucc_selection        = {AgentDB::sBackhaul::eConnectionType::Wired};
+            return true;
+        }
+
+        if (candidates.empty() || attempt == MAX_ETH_FAILED_ATTEMPTS) {
+            break;
+        }
+        if (attempt == 0) {
+            // A wireless test may have disabled the previous WAN. Auto also discovers
+            // ordinary LAN ports, so leave other administratively disabled ports alone.
+            for (const auto &port : candidates) {
+                if ((!auto_discovery || port.iface_name == previous_wan) &&
+                    !net::network_utils::linux_iface_is_up(port.iface_name)) {
+                    net::network_utils::set_interface_state(port.iface_name, true);
+                }
+            }
+        }
+        UTILS_SLEEP_MSEC(500);
+    }
+
+    err_string = bridge_error.empty() ? "Timed out waiting for Ethernet link" : bridge_error;
+    return false;
+}
+
 bool BackhaulManager::handle_dev_set_config(
     const std::unordered_map<std::string, std::string> &params, std::string &err_string)
 {
@@ -4790,41 +4860,10 @@ bool BackhaulManager::handle_dev_set_config(
     auto backhaul = backhaul_it->second;
     std::transform(backhaul.begin(), backhaul.end(), backhaul.begin(), ::tolower);
 
-    std::string bridge, eth_iface;
-    {
-        auto db   = AgentDB::get();
-        bridge    = db->bridge.iface_name;
-        eth_iface = db->ethernet.wan.iface_name;
-    }
-    const bool has_eth_iface =
-        !eth_iface.empty() && net::network_utils::linux_iface_exists(eth_iface);
-
     if (backhaul == DEV_SET_ETH) {
-        if (!has_eth_iface) {
-            err_string = "No Ethernet backhaul interface available";
+        if (!prepare_ucc_wired_backhaul(err_string)) {
             return false;
         }
-
-        // A previous wireless test may have disabled Ethernet. Only wait for carrier
-        // once UCC has explicitly requested a wired backhaul.
-        if (!net::network_utils::linux_iface_is_up(eth_iface)) {
-            net::network_utils::set_interface_state(eth_iface, true);
-        }
-        int attempts = 0;
-        while (!net::network_utils::linux_iface_is_up_and_running(eth_iface)) {
-            if (attempts >= MAX_ETH_FAILED_ATTEMPTS) {
-                err_string = "Timed out waiting for Ethernet link on " + eth_iface;
-                return false;
-            }
-            UTILS_SLEEP_MSEC(500);
-            ++attempts;
-        }
-
-        if (!net::network_utils::linux_add_iface_to_bridge(bridge, eth_iface)) {
-            err_string = "Failed to add " + eth_iface + " to bridge " + bridge;
-            return false;
-        }
-        AgentDB::get()->backhaul.ucc_selection = {AgentDB::sBackhaul::eConnectionType::Wired};
     } else {
         // wireless backhaul connection.
         // backhaul param must be a radio UID, in hex, starting with 0x
@@ -4845,7 +4884,13 @@ bool BackhaulManager::handle_dev_set_config(
             return false;
         }
 
-        if (has_eth_iface) {
+        std::string bridge, eth_iface;
+        {
+            auto db   = AgentDB::get();
+            bridge    = db->bridge.iface_name;
+            eth_iface = db->ethernet.wan.iface_name;
+        }
+        if (!eth_iface.empty() && net::network_utils::linux_iface_exists(eth_iface)) {
             if (!net::network_utils::linux_remove_iface_from_bridge(bridge, eth_iface)) {
                 err_string = "Failed to remove " + eth_iface + " from bridge " + bridge;
                 return false;
