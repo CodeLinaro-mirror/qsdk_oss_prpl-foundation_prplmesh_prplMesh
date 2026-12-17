@@ -687,6 +687,18 @@ public:
     }
 
     /**
+     * @brief Enable or disable SCS Traffic Description for a BSS.
+     *
+     * @param [in] bssid BSSID to configure.
+     * @param [in] enable Whether SCS Traffic Description is enabled.
+     * @return true on success or false on error.
+     */
+    virtual bool set_scs_traffic_description_enable(const sMacAddr &bssid, bool enable)
+    {
+        return false;
+    }
+
+    /**
      * @brief Set Spatial reuse parameters
      * 
      * @param spatial_reuse_params The spatial reuse parameters to be set

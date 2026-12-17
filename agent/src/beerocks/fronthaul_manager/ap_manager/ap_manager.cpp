@@ -605,6 +605,28 @@ bool ApManager::apply_qos_management_settings_to_fronthaul_vaps(bool mscs_enable
     return true;
 }
 
+bool ApManager::enable_scs_traffic_description(const bwl::VAPElement &vap_info)
+{
+    // A radio that reports QM_SCS_Traffic_Description operates it on all its BSSs, backhaul
+    // included (EasyMesh 20.2.4).
+    if (!ap_wlan_hal->get_radio_info().scs_traffic_description_supported ||
+        !net::network_utils::is_valid_mac(vap_info.mac)) {
+        return true;
+    }
+
+    const auto bssid = tlvf::mac_from_string(vap_info.mac);
+    if (bssid == beerocks::net::network_utils::ZERO_MAC) {
+        return true;
+    }
+
+    if (!ap_wlan_hal->set_scs_traffic_description_enable(bssid, true)) {
+        LOG(ERROR) << "set_scs_traffic_description_enable failed for BSSID " << bssid;
+        return false;
+    }
+
+    return true;
+}
+
 bool ApManager::ap_manager_fsm(bool &continue_processing)
 {
     // Continue processing events if the state machine is in a transient state.
@@ -3933,6 +3955,11 @@ void ApManager::handle_hostapd_attached()
         schedule_aps_update_list();
     }
 
+    // Cover the VAPs that are already up when the AP manager attaches.
+    for (const auto &vap_entry : ap_wlan_hal->get_radio_info().available_vaps) {
+        enable_scs_traffic_description(vap_entry.second);
+    }
+
     auto notification =
         message_com::create_vs_message<beerocks_message::cACTION_APMANAGER_JOINED_NOTIFICATION>(
             cmdu_tx);
@@ -4197,6 +4224,10 @@ bool ApManager::handle_ap_enabled(int vap_id)
                                            m_pending_qos_management_settings.scs_enable)) {
             return false;
         }
+    }
+
+    if (!enable_scs_traffic_description(vap_info)) {
+        return false;
     }
 
     if (vap_info.backhaul) {

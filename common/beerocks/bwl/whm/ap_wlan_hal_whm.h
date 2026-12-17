@@ -187,6 +187,11 @@ public:
     /**
      * @see ap_wlan_hal::set_qos_management_settings
      */
+    /**
+     * @see ap_wlan_hal::set_scs_traffic_description_enable
+     */
+    virtual bool set_scs_traffic_description_enable(const sMacAddr &bssid, bool enable) override;
+
     virtual bool set_qos_management_settings(const sMacAddr &bssid, bool mscs_enable,
                                              bool scs_enable) override;
     virtual bool set_spatial_reuse_config(

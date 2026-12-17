@@ -2599,6 +2599,28 @@ bool ap_wlan_hal_whm::set_qos_management_settings(const sMacAddr &bssid, bool ms
     return true;
 }
 
+bool ap_wlan_hal_whm::set_scs_traffic_description_enable(const sMacAddr &bssid, bool enable)
+{
+    auto vap_id = get_vap_id_with_mac(tlvf::mac_to_string(bssid));
+    if (!check_vap_id(vap_id)) {
+        LOG(ERROR) << "invalid vap_id for bssid " << bssid;
+        return false;
+    }
+
+    std::string ifname = m_radio_info.available_vaps[vap_id].bss;
+    auto qos_mgmt_path = wbapi_utils::search_path_ap_by_iface(ifname) + "QoSMgmt.";
+
+    AmbiorixVariant qos_mgmt_obj(AMXC_VAR_ID_HTABLE);
+    qos_mgmt_obj.add_child("SCSTrafficDescriptionEnable", enable);
+
+    if (!m_ambiorix_cl.update_object(qos_mgmt_path, qos_mgmt_obj)) {
+        LOG(ERROR) << "Could not set SCS Traffic Description for " << qos_mgmt_path;
+        return false;
+    }
+
+    return true;
+}
+
 bool ap_wlan_hal_whm::set_spatial_reuse_config(
     son::wireless_utils::sSpatialReuseParams &spatial_reuse_params)
 {

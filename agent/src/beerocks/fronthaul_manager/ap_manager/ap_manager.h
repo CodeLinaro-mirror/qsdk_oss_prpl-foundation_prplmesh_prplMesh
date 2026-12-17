@@ -210,6 +210,14 @@ private:
     bool apply_qos_management_settings_to_fronthaul_vaps(bool mscs_enable, bool scs_enable);
 
     /**
+     * @brief Enable SCS Traffic Description on a VAP if the radio supports it.
+     *
+     * @param vap_info VAP to configure.
+     * @return true on success or if the radio does not support it, false otherwise.
+     */
+    bool enable_scs_traffic_description(const bwl::VAPElement &vap_info);
+
+    /**
      * @brief Apply an MSCS or SCS descriptor received from the controller.
      *
      * @param descriptor_tlv QoS Management Descriptor TLV.
