@@ -1059,6 +1059,10 @@ void BackhaulManager::handle_wan_monitor_event(const wan_monitor::LinkEvent &eve
 
     auto db                   = AgentDB::get();
     it->second.up_and_running = event.link_state == wan_monitor::ELinkState::eUp;
+    if (!it->second.up_and_running) {
+        // A new cable on the same Auto port may lead to an ordinary LAN client.
+        db->ethernet.confirmed_controller_ifaces.erase(event.iface_name);
+    }
 
     auto bridge_ifaces =
         beerocks::net::network_utils::linux_get_iface_list_from_bridge(db->bridge.iface_name);
@@ -3108,6 +3112,17 @@ bool BackhaulManager::handle_slave_backhaul_message(int fd, ieee1905_1::CmduMess
             return false;
         }
 
+        // Only the agent task validates the controller response. A newly confirmed Auto
+        // port must not become a competing path during wireless certification.
+        const auto ucc_type = AgentDB::get()->backhaul.ucc_selection.type;
+        if (!m_is_in_reset_state && ucc_type == AgentDB::sBackhaul::eConnectionType::Wireless) {
+            std::string error;
+            if (!isolate_ucc_wired_backhaul(error)) {
+                LOG(ERROR) << error;
+            }
+            break;
+        }
+
         // AP-Autoconfiguration responses are consumed by the agent task. This action forwards the
         // response ingress interface so BackhaulManager can switch back to wired only when the
         // controller was actually reached through a configured wired candidate.
@@ -4706,11 +4721,33 @@ void BackhaulManager::handle_dev_reset_default(
     m_dev_reset_default_completed = false;
 }
 
+bool BackhaulManager::isolate_ucc_wired_backhaul(std::string &err_string)
+{
+    std::string bridge;
+    std::set<std::string> ifaces;
+    {
+        auto db = AgentDB::get();
+        if (db->device_conf.local_gw) {
+            return true;
+        }
+        bridge                    = db->bridge.iface_name;
+        const bool auto_discovery = db->device_conf.backhaul_wire_discovery_mode ==
+                                    AgentDB::sDeviceConf::eBackhaulWireDiscoveryMode::Auto;
+        for (const auto &port : db->ethernet.wan_candidates) {
+            if (!auto_discovery ||
+                db->ethernet.confirmed_controller_ifaces.count(port.iface_name)) {
+                ifaces.insert(port.iface_name);
+            }
+        }
+    }
+    return m_ucc_wired_isolation.isolate(bridge, ifaces, err_string);
+}
+
 bool BackhaulManager::prepare_ucc_wired_backhaul(std::string &err_string)
 {
     // Take a snapshot so that waiting for carrier does not hold the AgentDB lock.
     std::vector<AgentDB::sEthernetPort> candidates;
-    std::string bridge, previous_wan;
+    std::string bridge;
     bool auto_discovery;
     {
         auto db = AgentDB::get();
@@ -4718,9 +4755,13 @@ bool BackhaulManager::prepare_ucc_wired_backhaul(std::string &err_string)
             candidates = db->ethernet.wan_candidates;
         }
         bridge         = db->bridge.iface_name;
-        previous_wan   = db->ethernet.wan.iface_name;
         auto_discovery = db->device_conf.backhaul_wire_discovery_mode ==
                          AgentDB::sDeviceConf::eBackhaulWireDiscoveryMode::Auto;
+    }
+
+    if (!m_ucc_wired_isolation.restore()) {
+        err_string = "Failed to restore Ethernet interfaces after wireless certification";
+        return false;
     }
 
     auto missing_iface = [](const AgentDB::sEthernetPort &port) {
@@ -4760,12 +4801,10 @@ bool BackhaulManager::prepare_ucc_wired_backhaul(std::string &err_string)
         if (candidates.empty() || attempt == MAX_ETH_FAILED_ATTEMPTS) {
             break;
         }
-        if (attempt == 0) {
-            // A wireless test may have disabled the previous WAN. Auto also discovers
-            // ordinary LAN ports, so leave other administratively disabled ports alone.
+        if (attempt == 0 && !auto_discovery) {
+            // Auto ports disabled by UCC have already been restored above.
             for (const auto &port : candidates) {
-                if ((!auto_discovery || port.iface_name == previous_wan) &&
-                    !net::network_utils::linux_iface_is_up(port.iface_name)) {
+                if (!net::network_utils::linux_iface_is_up(port.iface_name)) {
                     net::network_utils::set_interface_state(port.iface_name, true);
                 }
             }
@@ -4884,26 +4923,8 @@ bool BackhaulManager::handle_dev_set_config(
             return false;
         }
 
-        std::string bridge, eth_iface;
-        {
-            auto db   = AgentDB::get();
-            bridge    = db->bridge.iface_name;
-            eth_iface = db->ethernet.wan.iface_name;
-        }
-        if (!eth_iface.empty() && net::network_utils::linux_iface_exists(eth_iface)) {
-            if (!net::network_utils::linux_remove_iface_from_bridge(bridge, eth_iface)) {
-                err_string = "Failed to remove " + eth_iface + " from bridge " + bridge;
-                return false;
-            }
-
-            if (net::network_utils::linux_iface_is_up(eth_iface)) {
-                net::network_utils::set_interface_state(eth_iface, false);
-                UTILS_SLEEP_MSEC(1000);
-                if (net::network_utils::linux_iface_is_up(eth_iface)) {
-                    err_string = "Failed to disable Ethernet interface " + eth_iface;
-                    return false;
-                }
-            }
+        if (!isolate_ucc_wired_backhaul(err_string)) {
+            return false;
         }
         AgentDB::get()->backhaul.ucc_selection = {AgentDB::sBackhaul::eConnectionType::Wireless,
                                                   backhaul_radio_uid};

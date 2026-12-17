@@ -69,6 +69,7 @@ if (BUILD_TESTS)
         ${MODULE_PATH}/agent_dm.cpp
         ${MODULE_PATH}/agent_info_publisher.cpp
         helpers/unit_tests/fronthaul_bss_teardown_test.cpp
+        helpers/unit_tests/ucc_wired_isolation_test.cpp
         gate/unit_tests/gate_test.cpp
         unit_tests/ap_mld_configuration_test.cpp
         tasks/unit_tests/mld_unit_utils_test.cpp

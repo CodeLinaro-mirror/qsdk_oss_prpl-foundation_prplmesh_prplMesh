@@ -1316,12 +1316,15 @@ void ApAutoConfigurationTask::handle_ap_autoconfiguration_response(
 
     // The agent receives responses directly from the broker as well as BackhaulManager.
     // Check ingress before updating controller capabilities or completing discovery.
+    const bool track_auto_ports = db->device_conf.certification_mode &&
+                                  db->device_conf.backhaul_wire_discovery_mode ==
+                                      AgentDB::sDeviceConf::eBackhaulWireDiscoveryMode::Auto;
     std::string iface_name;
     bool wired_backhaul_candidate = false;
     if (iface_index != 0) {
         iface_name               = beerocks::net::network_utils::linux_get_iface_name(iface_index);
         wired_backhaul_candidate = is_wired_backhaul_candidate(iface_name);
-        if (wired_backhaul_candidate &&
+        if (wired_backhaul_candidate && !track_auto_ports &&
             db->backhaul.ucc_selection.type == AgentDB::sBackhaul::eConnectionType::Wireless) {
             LOG(DEBUG) << "Ignoring wired controller response on " << iface_name
                        << " because UCC selected wireless backhaul";
@@ -1396,6 +1399,51 @@ void ApAutoConfigurationTask::handle_ap_autoconfiguration_response(
         return;
     }
 
+    auto tlvSupportedService = cmdu_rx.getClass<wfa_map::tlvSupportedService>();
+    if (!tlvSupportedService) {
+        LOG(ERROR) << "getClass tlvSupportedService failed";
+        return;
+    }
+    bool em_ap_controller_found    = false;
+    bool multi_ap_controller_found = false;
+    for (int i = 0; i < tlvSupportedService->supported_service_list_length(); i++) {
+        auto supportedServiceTuple = tlvSupportedService->supported_service_list(i);
+        if (!std::get<0>(supportedServiceTuple)) {
+            LOG(ERROR) << "Invalid tlvSupportedService";
+            return;
+        }
+        if (std::get<1>(supportedServiceTuple) ==
+            wfa_map::tlvSupportedService::eSupportedService::MULTI_AP_CONTROLLER) {
+            multi_ap_controller_found = true;
+        }
+        if (std::get<1>(supportedServiceTuple) ==
+            wfa_map::tlvSupportedService::eSupportedService::EM_AP_CONTROLLER) {
+            em_ap_controller_found = true;
+        }
+    }
+    const bool require_em = db->em_handle_third_party == HANDLE_THIRD_PARTY_ENABLE;
+    if (!multi_ap_controller_found ||
+        (require_em && !em_ap_controller_found && !db->em_ap_controller_found)) {
+        LOG(WARNING) << "Missing required controller service";
+        return;
+    }
+
+    // A second wired port can reach the same controller after discovery has completed.
+    // Record only validated responses, never the initial carrier-based WAN selection.
+    if (wired_backhaul_candidate && track_auto_ports) {
+        // A cached service from an earlier link cannot confirm this port.
+        if ((require_em && !em_ap_controller_found) ||
+            !network_utils::linux_iface_is_up_and_running(iface_name)) {
+            return;
+        }
+        db->ethernet.confirmed_controller_ifaces.insert(iface_name);
+        if (db->backhaul.ucc_selection.type == AgentDB::sBackhaul::eConnectionType::Wireless) {
+            // Isolate this port without updating wireless onboarding or controller capabilities.
+            m_btl_ctx.send_event(slave_thread::eEvent::WIRED_CONTROLLER_DETECTED, iface_index);
+            return;
+        }
+    }
+
     // We are sending the search message multiple times to support diffrent Profiles Controllers.
     // As a result we might get several responses. If we already completed the discovery return
     // right away to prevent redundant processing and log printing.
@@ -1438,43 +1486,8 @@ void ApAutoConfigurationTask::handle_ap_autoconfiguration_response(
         }
     }
 
-    auto tlvSupportedService = cmdu_rx.getClass<wfa_map::tlvSupportedService>();
-    if (!tlvSupportedService) {
-        LOG(ERROR) << "getClass tlvSupportedService failed";
-        return;
-    }
-    bool controller_found          = false;
-    bool multi_ap_controller_found = false;
-    for (int i = 0; i < tlvSupportedService->supported_service_list_length(); i++) {
-        auto supportedServiceTuple = tlvSupportedService->supported_service_list(i);
-        if (!std::get<0>(supportedServiceTuple)) {
-            LOG(ERROR) << "Invalid tlvSupportedService";
-            return;
-        }
-        if (std::get<1>(supportedServiceTuple) ==
-            wfa_map::tlvSupportedService::eSupportedService::MULTI_AP_CONTROLLER) {
-            multi_ap_controller_found = true;
-        }
-        if (std::get<1>(supportedServiceTuple) ==
-            wfa_map::tlvSupportedService::eSupportedService::EM_AP_CONTROLLER) {
-            db->em_ap_controller_found = true;
-        }
-    }
-    if (db->em_handle_third_party == HANDLE_THIRD_PARTY_ENABLE) {
-
-        if (multi_ap_controller_found && (db->em_ap_controller_found)) {
-            controller_found = true;
-        } else {
-            LOG(DEBUG) << "Detected third party vendor controller. Ignore the message.";
-        }
-    } else {
-        controller_found = multi_ap_controller_found;
-    }
-
-    if (!controller_found) {
-        LOG(WARNING)
-            << "Invalid tlvSupportedService - supported service is not MULTI_AP_CONTROLLER";
-        return;
+    if (em_ap_controller_found) {
+        db->em_ap_controller_found = true;
     }
 
     if (wired_backhaul_candidate) {

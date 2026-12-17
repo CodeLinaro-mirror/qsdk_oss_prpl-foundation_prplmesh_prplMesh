@@ -9,6 +9,7 @@
 #ifndef _BACKHAUL_MANAGER_H
 #define _BACKHAUL_MANAGER_H
 
+#include "../helpers/ucc_wired_isolation.h"
 #include "../tasks/task_pool.h"
 #include "fdb_monitor.h"
 #include "wan_monitor.h"
@@ -711,6 +712,8 @@ private:
                                std::string &err_string);
 
     bool prepare_ucc_wired_backhaul(std::string &err_string);
+    bool isolate_ucc_wired_backhaul(std::string &err_string);
+    UccWiredIsolation<net::network_utils> m_ucc_wired_isolation;
 
     /**
      * @brief Apply pending certification QoS management settings to fronthaul VAPs.

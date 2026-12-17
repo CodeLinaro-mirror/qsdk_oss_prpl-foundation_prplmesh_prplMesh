@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <unordered_set>
@@ -273,6 +274,8 @@ public:
         sEthernetPort wan;
         std::vector<sEthernetPort> lan;
         std::vector<sEthernetPort> wan_candidates;
+        // Auto discovery includes LAN ports. Only validated controller responses confirm a path.
+        std::set<std::string> confirmed_controller_ifaces;
     } ethernet;
 
     struct sChannelPreference;
