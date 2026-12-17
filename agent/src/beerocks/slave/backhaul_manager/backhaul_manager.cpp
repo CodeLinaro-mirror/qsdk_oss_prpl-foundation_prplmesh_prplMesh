@@ -1685,6 +1685,7 @@ bool BackhaulManager::backhaul_fsm_main(bool &skip_select)
                     beerocks::net::FileDescriptor::invalid_descriptor) {
                     // Send back second reply to UCC client.
                     m_agent_ucc_listener->send_reply(m_dev_reset_default_fd);
+                    m_dev_reset_default_fd = beerocks::net::FileDescriptor::invalid_descriptor;
 
                     // Cancel timer to check if a "dev_reset_default" command handling timed out.
                     m_timer_manager->remove_timer(m_dev_reset_default_timer);
@@ -4584,13 +4585,17 @@ std::shared_ptr<bwl::sta_wlan_hal> BackhaulManager::get_selected_backhaul_sta_wl
 void BackhaulManager::handle_dev_reset_default(
     int fd, const std::unordered_map<std::string, std::string> &params)
 {
+    // A pending reset owns the timer and the client socket, regardless of the program.
+    if (m_dev_reset_default_timer != beerocks::net::FileDescriptor::invalid_descriptor) {
+        m_agent_ucc_listener->send_reply(fd, "Reset in progress");
+        return;
+    }
+
     const auto &program     = params.at("program");
     const bool same_program = AgentDB::get()->device_conf.certification_program == program;
 
-    // Certification tests will do "dev_reset_default" multiple times without "dev_set_config" in
-    // between. In that case, do nothing but reply.
-    if (same_program && m_is_in_reset_state) {
-        // Send back second reply to UCC client.
+    // Certification tests may repeat a completed reset before sending dev_set_config.
+    if (same_program && m_is_in_reset_state && m_dev_reset_default_completed) {
         m_agent_ucc_listener->send_reply(fd);
         return;
     }
@@ -4640,6 +4645,26 @@ void BackhaulManager::handle_dev_reset_default(
         }
     }
 
+    m_dev_reset_default_timer = m_timer_manager->add_timer(
+        "Dev Reset Default",
+        std::chrono::duration_cast<std::chrono::milliseconds>(dev_reset_default_timeout),
+        std::chrono::milliseconds::zero(), [this](int, beerocks::EventLoop &) {
+            m_timer_manager->remove_timer(m_dev_reset_default_timer);
+            m_is_in_reset_state = false;
+
+            LOG(DEBUG) << "dev_reset_default timed out";
+            m_agent_ucc_listener->send_reply(m_dev_reset_default_fd, "Timeout");
+            m_dev_reset_default_fd = beerocks::net::FileDescriptor::invalid_descriptor;
+
+            return true;
+        });
+    if (m_dev_reset_default_timer == beerocks::net::FileDescriptor::invalid_descriptor) {
+        LOG(ERROR) << "Failed to create the dev_reset_default timeout timer";
+        m_agent_ucc_listener->send_reply(
+            fd, beerocks::beerocks_ucc_listener::command_failed_error_string);
+        return;
+    }
+
     {
         auto db = AgentDB::get();
         for (const auto &radio : db->get_radios_list()) {
@@ -4669,25 +4694,6 @@ void BackhaulManager::handle_dev_reset_default(
         db->device_conf.certification_program               = program;
         db->controller_info.early_ap_capability_report_sent = false;
         db->steering_policy.btm_steering_disallowed.clear();
-    }
-
-    m_dev_reset_default_timer = m_timer_manager->add_timer(
-        "Dev Reset Default",
-        std::chrono::duration_cast<std::chrono::milliseconds>(dev_reset_default_timeout),
-        std::chrono::milliseconds::zero(), [&](int fd, beerocks::EventLoop &loop) {
-            m_timer_manager->remove_timer(m_dev_reset_default_timer);
-
-            LOG(DEBUG) << "dev_reset_default timed out";
-
-            m_agent_ucc_listener->send_reply(m_dev_reset_default_fd, "Timeout");
-
-            return true;
-        });
-    if (m_dev_reset_default_timer == beerocks::net::FileDescriptor::invalid_descriptor) {
-        LOG(ERROR) << "Failed to create the dev_reset_default timeout timer";
-        m_agent_ucc_listener->send_reply(
-            fd, beerocks::beerocks_ucc_listener::command_failed_error_string);
-        return;
     }
 
     // Wired fallback and candidate preferences survive ordinary restarts, but belong
