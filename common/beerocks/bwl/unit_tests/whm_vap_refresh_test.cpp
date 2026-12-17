@@ -11,8 +11,8 @@
 // so they take precedence over the shared wbapi library.
 
 #include "../whm/ap_wlan_hal_whm.h"
-#include "../whm/sta_wlan_hal_whm.h"
 #include "../whm/slave_wlan_hal_whm.h"
+#include "../whm/sta_wlan_hal_whm.h"
 
 #include <ambiorix_connection.h>
 #include <ambiorix_connection_manager.h>
