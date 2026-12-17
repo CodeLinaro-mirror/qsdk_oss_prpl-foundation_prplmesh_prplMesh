@@ -332,6 +332,8 @@ std::string key_text(const EcKey &key)
     key.public_der(EcKey::PointFormat::Compressed, der);
     return base64_encode(der.data(), der.size());
 }
+
+// cppcheck-suppress syntaxError
 TEST(BootstrapUriTest, BuildAndParseRoundTrip)
 {
     const EcKey key = make_key();

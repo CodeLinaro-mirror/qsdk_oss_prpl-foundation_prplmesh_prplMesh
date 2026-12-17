@@ -9,7 +9,6 @@ common/beerocks/multi_vendor/multi_vendor.cpp: style: Parameter 'cmdu_rx' can be
 common/beerocks/multi_vendor/multi_vendor.cpp: style: Parameter 'cmdu_tx' can be declared with const [constParameter]bool tlvf_handler::add_vs_tlv(ieee1905_1::CmduMessageTx &cmdu_tx, ieee1905_1::eMessageType msg_type)
 common/beerocks/tlvf/src/src/beerocks_message.cpp: style: Parameter 'cmdu_rx' can be declared with const [constParameter]bool message_com::forward_cmdu_to_uds(Socket *sd, ieee1905_1::CmduMessageRx &cmdu_rx,
 controller/src/beerocks/master/controller.cpp: style: Parameter 'agent' can be declared with const [constParameter]bool Controller::handle_tlv_profile2_channel_scan_capabilities(std::shared_ptr<Agent> &agent,
-controller/src/beerocks/master/db/db.cpp: performance: Function parameter 'assoc_frame' should be passed by const reference. [passedByValue]bool db::set_sta_association_frame(const sMacAddr &sta_mac, std::vector<uint8_t> assoc_frame)
 controller/src/beerocks/master/db/db.cpp: style: Parameter 'station' can be declared with const [constParameter]bool db::set_sta_handoff_flag(Station &station, bool handoff)
 controller/src/beerocks/master/db/unassociatedStation.h: style: The class 'UnassociatedStation' does not have a constructor although it has private member variables. [noConstructor]class UnassociatedStation {
 controller/src/beerocks/master/tasks/agent_monitoring_task.cpp: style: Parameter 'database' can be declared with const [constParameter]bool add_qos_management_policy_tlv(db &database, ieee1905_1::CmduMessageTx &cmdu_tx)
