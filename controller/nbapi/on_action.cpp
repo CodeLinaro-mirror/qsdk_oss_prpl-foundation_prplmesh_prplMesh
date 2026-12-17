@@ -15,6 +15,9 @@
 #include <beerocks/tlvf/beerocks_message_bml.h>
 #include <cctype>
 #include <chrono>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <iomanip>
 #include <iostream>
 #include <locale.h>
@@ -24,9 +27,6 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
-#include <cstdint>
-#include <cstring>
-#include <cstdlib>
 
 using namespace beerocks;
 using namespace net;
@@ -482,18 +482,9 @@ static const struct {
     const char *name;
     uint8_t wire;
 } kExchangeTypeNameToWire[] = {
-    { "qosnull", 1 },
-    { "opportunistic", 2 },
-    { "probe", 3 },
-    { "tb-sr2si", 4 },
-    { "tb-sr2sr", 5 },
-    { "tb-si2sr", 6 },
-    { "cts2self", 7 },
-    { "nontb-si2sr", 8 },
-    { "nontb-sr2si", 9 },
-    { "sbp-si2si", 10 },
-    { "sbp-sr2si", 11 },
-    { "sbp-sr2sr", 12 },
+    {"qosnull", 1},     {"opportunistic", 2}, {"probe", 3},      {"tb-sr2si", 4},
+    {"tb-sr2sr", 5},    {"tb-si2sr", 6},      {"cts2self", 7},   {"nontb-si2sr", 8},
+    {"nontb-sr2si", 9}, {"sbp-si2si", 10},    {"sbp-sr2si", 11}, {"sbp-sr2sr", 12},
 };
 
 static bool str_ascii_iequals(const char *a, const char *b)
@@ -515,7 +506,7 @@ uint8_t sensing_exchange_type_from_dm_string(const char *ex)
         return 0;
     }
     /* Prefer explicit decimal / hex numeric string (whole string consumed). */
-    char *end         = nullptr;
+    char *end       = nullptr;
     unsigned long v = std::strtoul(ex, &end, 0);
     if (end && *end == '\0' && v <= 255) {
         return static_cast<uint8_t>(v);
@@ -550,7 +541,7 @@ uint32_t sensing_data_type_from_dm_string(const char *dt)
     if (len > 2 && dt[0] == '0' && (dt[1] == 'x' || dt[1] == 'X')) {
         return static_cast<uint32_t>(std::strtoul(dt, nullptr, 16));
     }
-    char *end         = nullptr;
+    char *end       = nullptr;
     unsigned long v = std::strtoul(dt, &end, 10);
     if (end && *end == '\0' && v <= static_cast<unsigned long>(UINT32_MAX)) {
         return static_cast<uint32_t>(v);
@@ -558,11 +549,8 @@ uint32_t sensing_data_type_from_dm_string(const char *dt)
     return 0;
 }
 
-
-amxd_status_t sensing_exchange_request(amxd_object_t *object,
-                                       amxd_function_t *func,
-                                       amxc_var_t *args,
-                                       amxc_var_t *ret)
+amxd_status_t sensing_exchange_request(amxd_object_t *object, amxd_function_t *func,
+                                       amxc_var_t *args, amxc_var_t *ret)
 {
     auto controller_ctx = g_database->get_controller_ctx();
     if (!controller_ctx) {
@@ -571,17 +559,17 @@ amxd_status_t sensing_exchange_request(amxd_object_t *object,
         return amxd_status_unknown_error;
     }
 
-    const char *add_remove = GET_CHAR(args, "AddRemove");
-    auto exchange_id       = GET_UINT32(args, "SensingExchangeID");
-    auto sensing_period    = GET_UINT32(args, "SensingPeriod");
-    auto sensing_bandwidth = GET_UINT32(args, "SensingBandwidth");
-    auto sensing_ntx       = GET_UINT32(args, "SensingNTx");
-    auto sensing_nrx       = GET_UINT32(args, "SensingNRx");
-    auto sensing_ltf_rep   = GET_UINT32(args, "SensingLTFRep");
-    const char *ex         = GET_CHAR(args, "SensingExchangeType");
-    const char *dt         = GET_CHAR(args, "SensingDataType");
-    const char *transmitter = GET_CHAR(args, "TransmitterMACAddress");
-    const char *receiver    = GET_CHAR(args, "ReceiverMACAddress");
+    const char *add_remove      = GET_CHAR(args, "AddRemove");
+    auto exchange_id            = GET_UINT32(args, "SensingExchangeID");
+    auto sensing_period         = GET_UINT32(args, "SensingPeriod");
+    auto sensing_bandwidth      = GET_UINT32(args, "SensingBandwidth");
+    auto sensing_ntx            = GET_UINT32(args, "SensingNTx");
+    auto sensing_nrx            = GET_UINT32(args, "SensingNRx");
+    auto sensing_ltf_rep        = GET_UINT32(args, "SensingLTFRep");
+    const char *ex              = GET_CHAR(args, "SensingExchangeType");
+    const char *dt              = GET_CHAR(args, "SensingDataType");
+    const char *transmitter     = GET_CHAR(args, "TransmitterMACAddress");
+    const char *receiver        = GET_CHAR(args, "ReceiverMACAddress");
     bool measurements_requested = GET_BOOL(args, "MeasurementsRequested");
 
     bool exchange_add = true;
@@ -614,12 +602,10 @@ amxd_status_t sensing_exchange_request(amxd_object_t *object,
         if (!exchange_type || !data_type || exchange_id == 0 || !tx_mac_valid || !rx_mac_valid) {
             LOG(ERROR) << "SensingExchangeRequest: invalid mandatory parameters"
                        << " AddRemove=" << (add_remove ? add_remove : "")
-                       << " SensingExchangeID=" << exchange_id
-                       << " SensingExchangeType='" << (ex ? ex : "") << "'->"
-                       << unsigned(exchange_type)
-                       << " SensingDataType='" << (dt ? dt : "") << "'->0x" << std::hex
-                       << data_type << std::dec << " tx_valid=" << tx_mac_valid
-                       << " rx_valid=" << rx_mac_valid
+                       << " SensingExchangeID=" << exchange_id << " SensingExchangeType='"
+                       << (ex ? ex : "") << "'->" << unsigned(exchange_type) << " SensingDataType='"
+                       << (dt ? dt : "") << "'->0x" << std::hex << data_type << std::dec
+                       << " tx_valid=" << tx_mac_valid << " rx_valid=" << rx_mac_valid
                        << " Transmitter='" << (transmitter ? transmitter : "") << "'"
                        << " Receiver='" << (receiver ? receiver : "") << "'";
             amxc_var_set(cstring_t, ret, "Error_RequestDeclined");
@@ -644,20 +630,10 @@ amxd_status_t sensing_exchange_request(amxd_object_t *object,
     sMacAddr agent_mac = tlvf::mac_from_string(agent_mac_str);
 
     if (!controller_ctx->send_sensing_exchange_request(
-            exchange_id,
-            exchange_add,
-            exchange_type,
-            static_cast<uint16_t>(sensing_period),
-            static_cast<uint16_t>(sensing_bandwidth),
-            static_cast<uint16_t>(sensing_ntx),
-            static_cast<uint16_t>(sensing_nrx),
-            data_type,
-            static_cast<uint8_t>(sensing_ltf_rep),
-            measurements_requested,
-            tx_mac_valid,
-            rx_mac_valid,
-            transmitter_mac,
-            receiver_mac,
+            exchange_id, exchange_add, exchange_type, static_cast<uint16_t>(sensing_period),
+            static_cast<uint16_t>(sensing_bandwidth), static_cast<uint16_t>(sensing_ntx),
+            static_cast<uint16_t>(sensing_nrx), data_type, static_cast<uint8_t>(sensing_ltf_rep),
+            measurements_requested, tx_mac_valid, rx_mac_valid, transmitter_mac, receiver_mac,
             agent_mac)) {
         LOG(ERROR) << "Failed to send SensingExchangeRequest";
         amxc_var_set(cstring_t, ret, "Error_DeviceNotAvailable");
@@ -667,8 +643,7 @@ amxd_status_t sensing_exchange_request(amxd_object_t *object,
     /* Request dispatched; ResultCode from agent Response TLV arrives asynchronously.
      * Return ExchangeCreated for AddExchange / Error_ExchangeTerminated for RemoveExchange
      * as the dispatched-request acknowledgment until a sync wait is added. */
-    amxc_var_set(cstring_t, ret,
-                 exchange_add ? "ExchangeCreated" : "Error_ExchangeTerminated");
+    amxc_var_set(cstring_t, ret, exchange_add ? "ExchangeCreated" : "Error_ExchangeTerminated");
     LOG(INFO) << "Success on SensingExchangeRequest from nbapi"
               << " AddRemove=" << (add_remove ? add_remove : "")
               << " SensingExchangeID=" << exchange_id;
@@ -1794,10 +1769,8 @@ amxd_status_t update_unassociatedStations_stats(amxd_object_t *object, amxd_func
     }
     return result;
 }
-amxd_status_t setup_layer3_path(amxd_object_t *object,
-                              amxd_function_t *func,
-                              amxc_var_t *args,
-                              amxc_var_t *ret)
+amxd_status_t setup_layer3_path(amxd_object_t *object, amxd_function_t *func, amxc_var_t *args,
+                                amxc_var_t *ret)
 {
     auto controller_ctx = g_database->get_controller_ctx();
     if (!controller_ctx) {
@@ -1835,7 +1808,7 @@ amxd_status_t setup_layer3_path(amxd_object_t *object,
     LOG(INFO) << "ash:SetupLayer3Path called: agent_mac=" << agent_mac_str << " IP=" << dest_ip
               << " Port=" << dest_port << " protocol=" << protocol;
     if (!controller_ctx->send_layer3_path_setup_request(dest_ip, dest_port, add_path, agent_mac,
-                                                     use_udp)) {
+                                                        use_udp)) {
         LOG(ERROR) << "Failed to send Layer3PathSetup Request";
         return amxd_status_unknown_error;
     }
@@ -1843,10 +1816,8 @@ amxd_status_t setup_layer3_path(amxd_object_t *object,
     LOG(INFO) << "sucess on Layer3PathSetup Request from nbapi";
     return amxd_status_ok;
 }
-amxd_status_t remove_layer3_path(amxd_object_t *object,
-                                      amxd_function_t *func,
-                                      amxc_var_t *args,
-                                      amxc_var_t *ret)
+amxd_status_t remove_layer3_path(amxd_object_t *object, amxd_function_t *func, amxc_var_t *args,
+                                 amxc_var_t *ret)
 {
 
     auto controller_ctx = g_database->get_controller_ctx();
@@ -1858,8 +1829,7 @@ amxd_status_t remove_layer3_path(amxd_object_t *object,
 
     /* RemoveLayer3Path lives on Device.{i}.Layer3Path.{j} — climb to Device for AL-MAC (ID) */
     amxd_object_t *layer3_template = amxd_object_get_parent(object);
-    amxd_object_t *device =
-        layer3_template ? amxd_object_get_parent(layer3_template) : nullptr;
+    amxd_object_t *device = layer3_template ? amxd_object_get_parent(layer3_template) : nullptr;
     if (!device) {
         LOG(ERROR) << "Failed retrieving parent Device of Layer3Path";
         return amxd_status_object_not_found;
@@ -1892,7 +1862,7 @@ amxd_status_t remove_layer3_path(amxd_object_t *object,
     LOG(INFO) << "ash:RemoveLayer3Path called: agent_mac=" << agent_mac_str << " IP=" << dest_ip
               << " Port=" << dest_port << "add_path" << add_path;
     if (!controller_ctx->send_layer3_path_setup_request(dest_ip, dest_port, add_path, agent_mac,
-                                                     true)) {
+                                                        true)) {
         LOG(ERROR) << "Failed to remove Layer3PathSetup Request";
         return amxd_status_unknown_error;
     }
@@ -2232,11 +2202,13 @@ std::vector<beerocks::nbapi::sFunctions> get_func_list(void)
         {"access_point_commit", DATAELEMENTS_ROOT_DM ".Network.AccessPointCommit",
          access_point_commit},
         {"client_steering", DATAELEMENTS_ROOT_DM ".Network.ClientSteering", client_steering},
-        { "setup_layer3_path", DATAELEMENTS_ROOT_DM ".Network.Device.SetupLayer3Path", setup_layer3_path },
-        { "remove_layer3_path", DATAELEMENTS_ROOT_DM ".Network.Device.Layer3Path.RemoveLayer3Path",
-          remove_layer3_path },
-        {"sensing_exchange_request", DATAELEMENTS_ROOT_DM ".Network.Device.SensingExchangeRequest", sensing_exchange_request},
-       	{"trigger_scan", DATAELEMENTS_ROOT_DM ".Network.Device.Radio.ScanTrigger", trigger_scan},
+        {"setup_layer3_path", DATAELEMENTS_ROOT_DM ".Network.Device.SetupLayer3Path",
+         setup_layer3_path},
+        {"remove_layer3_path", DATAELEMENTS_ROOT_DM ".Network.Device.Layer3Path.RemoveLayer3Path",
+         remove_layer3_path},
+        {"sensing_exchange_request", DATAELEMENTS_ROOT_DM ".Network.Device.SensingExchangeRequest",
+         sensing_exchange_request},
+        {"trigger_scan", DATAELEMENTS_ROOT_DM ".Network.Device.Radio.ScanTrigger", trigger_scan},
         {"BTMRequest", DATAELEMENTS_ROOT_DM ".Network.Device.Radio.BSS.STA.MultiAPSTA.BTMRequest",
          btm_request},
         {"trigger_set_spatial_reuse", DATAELEMENTS_ROOT_DM ".Network.Device.Radio.SetSpatialReuse",

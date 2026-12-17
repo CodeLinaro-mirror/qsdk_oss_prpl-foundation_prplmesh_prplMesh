@@ -46,14 +46,14 @@
 #include <tlvf/wfa_map/tlvDeviceInventory.h>
 #include <tlvf/wfa_map/tlvEHTOperations.h>
 #include <tlvf/wfa_map/tlvErrorCode.h>
+#include <tlvf/wfa_map/tlvLayer3TransportCapabilities.h>
 #include <tlvf/wfa_map/tlvProfile2ApCapability.h>
 #include <tlvf/wfa_map/tlvProfile2ApRadioAdvancedCapabilities.h>
 #include <tlvf/wfa_map/tlvProfile2CacCapabilities.h>
 #include <tlvf/wfa_map/tlvProfile2MetricCollectionInterval.h>
 #include <tlvf/wfa_map/tlvProfile2MultiApProfile.h>
-#include <tlvf/wfa_map/tlvWifi7AgentCapabilities.h>
 #include <tlvf/wfa_map/tlvSensingCapabilities.h>
-#include <tlvf/wfa_map/tlvLayer3TransportCapabilities.h>
+#include <tlvf/wfa_map/tlvWifi7AgentCapabilities.h>
 
 #include <cctype>
 #include <cstdlib>
@@ -533,7 +533,7 @@ struct sParsedExchangeFlags {
 static sParsedExchangeFlags parse_exchange_flags(const std::string &types)
 {
     sParsedExchangeFlags flags;
-    size_t i = 0;
+    size_t i       = 0;
     const size_t n = types.size();
     while (i < n) {
         while (i < n && (types[i] == ',' || types[i] == ' ' || types[i] == '\t')) {
@@ -589,8 +589,8 @@ static uint32_t data_type_to_hex(const char *str, size_t len)
 }
 
 bool CapabilityReportingTask::add_sensing_capabilities_tlv(ieee1905_1::CmduMessageTx &cmdu_tx)
-{  
-    auto db = AgentDB::get();
+{
+    auto db                       = AgentDB::get();
     auto sensing_capabilities_tlv = cmdu_tx.addClass<wfa_map::tlvSensingCapabilities>();
     if (!sensing_capabilities_tlv) {
         LOG(ERROR) << "Error creating TLV_SENSING_CAPABILITIES";
@@ -600,12 +600,12 @@ bool CapabilityReportingTask::add_sensing_capabilities_tlv(ieee1905_1::CmduMessa
     //int num_of_radios = db->get_radios_list().size();
     //sensing_capabilities_tlv->num_radio() = num_of_radios;
     LOG(INFO) << "sensing_caps: radios_in_db=" << db->get_radios_list().size();
-    //create a new radio capability entry in TLV  
+    //create a new radio capability entry in TLV
     for (auto radio : db->get_radios_list()) {
         if (!radio) {
             LOG(ERROR) << "radio does not exist in the db";
             continue;
-	}    
+        }
 
         auto radio_entry = sensing_capabilities_tlv->create_sensing_caps();
         if (!radio_entry) {
@@ -617,9 +617,10 @@ bool CapabilityReportingTask::add_sensing_capabilities_tlv(ieee1905_1::CmduMessa
 
         // BSS sensing exchange: bit7 QosNull, bit6 TB initiator, bit5 Non-TB responder
         const auto bss_flags = parse_exchange_flags(radio->supported_ap_exchange_types);
-        radio_entry->bss_sensing_exchange().bss_qos_null          = bss_flags.qos_null ? 1 : 0;
-        radio_entry->bss_sensing_exchange().bss_trigger_based     = bss_flags.trigger_based ? 1 : 0;
-        radio_entry->bss_sensing_exchange().bss_non_trigger_based = bss_flags.non_trigger_based ? 1 : 0;
+        radio_entry->bss_sensing_exchange().bss_qos_null      = bss_flags.qos_null ? 1 : 0;
+        radio_entry->bss_sensing_exchange().bss_trigger_based = bss_flags.trigger_based ? 1 : 0;
+        radio_entry->bss_sensing_exchange().bss_non_trigger_based =
+            bss_flags.non_trigger_based ? 1 : 0;
 
         // IEEE 802.11bf BSS Sensing Capabilities (9 octets)
         uint8_t bss_caps[9] = {0};
@@ -627,9 +628,10 @@ bool CapabilityReportingTask::add_sensing_capabilities_tlv(ieee1905_1::CmduMessa
 
         // STA sensing exchange: bit7 QosNull, bit6 TB responder, bit5 Non-TB initiator
         const auto sta_flags = parse_exchange_flags(radio->supported_ep_exchange_types);
-        radio_entry->sta_sensing_exchange().sta_qos_null          = sta_flags.qos_null ? 1 : 0;
-        radio_entry->sta_sensing_exchange().sta_trigger_based     = sta_flags.trigger_based ? 1 : 0;
-        radio_entry->sta_sensing_exchange().sta_non_trigger_based = sta_flags.non_trigger_based ? 1 : 0;
+        radio_entry->sta_sensing_exchange().sta_qos_null      = sta_flags.qos_null ? 1 : 0;
+        radio_entry->sta_sensing_exchange().sta_trigger_based = sta_flags.trigger_based ? 1 : 0;
+        radio_entry->sta_sensing_exchange().sta_non_trigger_based =
+            sta_flags.non_trigger_based ? 1 : 0;
 
         // IEEE 802.11bf STA Sensing Capabilities (9 octets)
         uint8_t sta_caps[9] = {0};
@@ -637,13 +639,12 @@ bool CapabilityReportingTask::add_sensing_capabilities_tlv(ieee1905_1::CmduMessa
 
         // SupportedSensingDataTypes: comma-separated hex tokens; TLV stores 4 octets per entry (big-endian)
         const std::string &sensing_data_types_str = radio->supported_data_types;
-        uint8_t num_entries = 0;
-        size_t i = 0;
-        const size_t n = sensing_data_types_str.size();
+        uint8_t num_entries                       = 0;
+        size_t i                                  = 0;
+        const size_t n                            = sensing_data_types_str.size();
 
         while (i < n && num_entries < 255) {
-            while (i < n && (sensing_data_types_str[i] == ',' ||
-                             sensing_data_types_str[i] == ' ' ||
+            while (i < n && (sensing_data_types_str[i] == ',' || sensing_data_types_str[i] == ' ' ||
                              sensing_data_types_str[i] == '\t'))
                 ++i;
             if (i >= n)
@@ -653,13 +654,13 @@ bool CapabilityReportingTask::add_sensing_capabilities_tlv(ieee1905_1::CmduMessa
                 ++i;
             size_t end = i;
             while (end > start && (sensing_data_types_str[end - 1] == ' ' ||
-                                  sensing_data_types_str[end - 1] == '\t'))
+                                   sensing_data_types_str[end - 1] == '\t'))
                 --end;
             if (start >= end)
                 continue;
-            size_t token_len = end - start;
+            size_t token_len         = end - start;
             const uint32_t dtype_val = data_type_to_hex(&sensing_data_types_str[start], token_len);
-            auto sensing_data = radio_entry->create_sensing_data_types();
+            auto sensing_data        = radio_entry->create_sensing_data_types();
             if (!sensing_data) {
                 LOG(ERROR) << "create_sensing_data_types failed";
                 return false;
@@ -686,10 +687,9 @@ bool CapabilityReportingTask::add_sensing_capabilities_tlv(ieee1905_1::CmduMessa
             LOG(ERROR) << "add_sensing_caps failed";
             return false;
         }
+    }
 
-    }	    
-
-     return true;
+    return true;
 }
 
 void CapabilityReportingTask::handle_ap_capability_query(ieee1905_1::CmduMessageRx &cmdu_rx,
@@ -842,15 +842,15 @@ bool CapabilityReportingTask::prepare_ap_capability_message(bool early)
     }
 
     if (!add_sensing_capabilities_tlv(m_cmdu_tx)) {
-	LOG(ERROR) << "error filling sensing capabilities tlv";
+        LOG(ERROR) << "error filling sensing capabilities tlv";
         return false;
     }
-    
+
     if (!add_transport_capabilities_tlv(m_cmdu_tx)) {
-       LOG(ERROR) << "error filling transport capabilities tlv";
-       return false;
+        LOG(ERROR) << "error filling transport capabilities tlv";
+        return false;
     }
-    
+
     return true;
 }
 
@@ -1392,7 +1392,8 @@ bool CapabilityReportingTask::add_transport_capabilities_tlv(ieee1905_1::CmduMes
     transport_capabilities_tlv->transport_capabilities().udp_over_ipv4 = false;
     transport_capabilities_tlv->transport_capabilities().tcp_over_ipv4 = false;
 
-    LOG(DEBUG) << "Added Layer3 Transport Capabilities TLV: UDP_IPv6=1, TCP_IPv6=0, UDP_IPv4=0, TCP_IPv4=0";
+    LOG(DEBUG) << "Added Layer3 Transport Capabilities TLV: UDP_IPv6=1, TCP_IPv6=0, UDP_IPv4=0, "
+                  "TCP_IPv4=0";
     return true;
 }
 

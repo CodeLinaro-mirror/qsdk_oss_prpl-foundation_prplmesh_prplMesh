@@ -93,7 +93,7 @@ public:
 
     // RSN Overriding support
     bool rsn_overriding_supported = false;
-    
+
     // Layer3 Transport Capabilities TLV
     bool udp_over_ipv6_supported = false;
     bool tcp_over_ipv6_supported = false;

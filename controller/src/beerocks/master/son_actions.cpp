@@ -12,9 +12,9 @@
 #include "tasks/agent_monitoring_task.h"
 #include "tasks/association_handling_task.h"
 #include "tasks/bml_task.h"
-#include "tasks/layer3_path_setup_task.h"
 #include "tasks/btm_request_task.h"
 #include "tasks/client_steering_task.h"
+#include "tasks/layer3_path_setup_task.h"
 #include "tasks/sensing_exchange_task.h"
 
 #include <bpl/bpl_cfg.h>
@@ -169,45 +169,29 @@ int son_actions::steer_sta(db &database, ieee1905_1::CmduMessageTx &cmdu_tx, tas
     return new_task->id;
 }
 
-int son_actions::start_sensing_exchange_task(db &database,
-                                             ieee1905_1::CmduMessageTx &cmdu_tx,
-                                             task_pool &tasks,
-                                             uint32_t exchange_id,
-                                             bool add_exchange,
-                                             uint8_t exchange_type,
-                                             uint16_t sensing_period,
-                                             uint16_t sensing_bandwidth,
-                                             uint16_t sensing_ntx,
-                                             uint16_t sensing_nrx,
-                                             uint32_t data_type_mask,
-                                             uint8_t sensing_ltf_rep,
-                                             bool measurements_requested,
-                                             bool tx_mac_valid,
-                                             bool rx_mac_valid,
-                                             const sMacAddr &tx_mac,
-                                             const sMacAddr &rx_mac,
-                                             const sMacAddr &agent_mac)
+int son_actions::start_sensing_exchange_task(
+    db &database, ieee1905_1::CmduMessageTx &cmdu_tx, task_pool &tasks, uint32_t exchange_id,
+    bool add_exchange, uint8_t exchange_type, uint16_t sensing_period, uint16_t sensing_bandwidth,
+    uint16_t sensing_ntx, uint16_t sensing_nrx, uint32_t data_type_mask, uint8_t sensing_ltf_rep,
+    bool measurements_requested, bool tx_mac_valid, bool rx_mac_valid, const sMacAddr &tx_mac,
+    const sMacAddr &rx_mac, const sMacAddr &agent_mac)
 {
-    auto new_task = std::make_shared<sensing_exchange_task>(database, cmdu_tx, tasks,
-                                                            exchange_id, add_exchange,
-                                                            exchange_type, sensing_period,
-                                                            sensing_bandwidth, sensing_ntx,
-                                                            sensing_nrx, data_type_mask,
-                                                            sensing_ltf_rep,
-                                                            measurements_requested,
-                                                            tx_mac_valid, rx_mac_valid,
-                                                            tx_mac, rx_mac, agent_mac);
+    auto new_task = std::make_shared<sensing_exchange_task>(
+        database, cmdu_tx, tasks, exchange_id, add_exchange, exchange_type, sensing_period,
+        sensing_bandwidth, sensing_ntx, sensing_nrx, data_type_mask, sensing_ltf_rep,
+        measurements_requested, tx_mac_valid, rx_mac_valid, tx_mac, rx_mac, agent_mac);
     tasks.add_task(new_task);
     return new_task->id;
 }
 
 int son_actions::start_layer3_path_setup_task(db &database, ieee1905_1::CmduMessageTx &cmdu_tx,
-                                           task_pool &tasks, const std::string &dest_ip,
-                                           uint16_t dest_port, bool add_path,const sMacAddr &agent_mac,					   bool use_udp)
+                                              task_pool &tasks, const std::string &dest_ip,
+                                              uint16_t dest_port, bool add_path,
+                                              const sMacAddr &agent_mac, bool use_udp)
 {
-    LOG(DEBUG) << "ash: starting start_layer3_path_setup_task add_path=" << add_path ;
-    auto new_task = std::make_shared<layer3_path_setup_task>(database, cmdu_tx, tasks, dest_ip,
-                                                         dest_port, add_path,agent_mac,use_udp);
+    LOG(DEBUG) << "ash: starting start_layer3_path_setup_task add_path=" << add_path;
+    auto new_task = std::make_shared<layer3_path_setup_task>(
+        database, cmdu_tx, tasks, dest_ip, dest_port, add_path, agent_mac, use_udp);
     tasks.add_task(new_task);
     return new_task->id;
 }

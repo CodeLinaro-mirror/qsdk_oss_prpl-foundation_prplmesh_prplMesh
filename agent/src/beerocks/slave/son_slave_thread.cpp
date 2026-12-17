@@ -17,15 +17,15 @@
 #include "tasks/ap_autoconfiguration_task.h"
 #include "tasks/capability_reporting_task.h"
 #include "tasks/controller_connectivity_task.h"
+#include "tasks/layer3_path_setup_task.h"
 #include "tasks/link_metrics_collection_task.h"
 #include "tasks/mld_unit_utils.h"
 #include "tasks/proxy_agent_dpp_task.h"
+#include "tasks/sensing_exchange_task.h"
 #include "tasks/service_prioritization_task.h"
 #include "tasks/spectrum_inquiry_task.h"
 #include "tasks/traffic_separation_task.h"
 #include "tasks/vbss_task.h"
-#include "tasks/layer3_path_setup_task.h"
-#include "tasks/sensing_exchange_task.h"
 
 #include <bcl/beerocks_cmdu_client_factory_factory.h>
 #include <bcl/beerocks_cmdu_server_factory.h>
@@ -193,8 +193,7 @@ bwl::agent_sensing *slave_thread::get_agent_sensing()
                 m_task_pool.send_event(eTaskType::SENSING_EXCHANGE,
                                        SensingExchangeTask::eEvent::EXCHANGE_TERMINATED, &ev);
                 LOG(INFO) << "ExchangeTerminated!: EXCHANGE_TERMINATED event posted"
-                          << " to task pool ExchangeID=" << exchange_id
-                          << " Cause=" << cause;
+                          << " to task pool ExchangeID=" << exchange_id << " Cause=" << cause;
             });
         LOG(INFO) << "get_agent_sensing: ExchangeTerminated! callback registered";
     } else {
@@ -3633,10 +3632,10 @@ bool slave_thread::handle_cmdu_ap_manager_message(const std::string &fronthaul_i
                     radio->he_mcs_set.begin());
 
         radio->eht_supported = notification->params().eht_supported;
-        
-	radio->supported_data_types = notification->params().supported_data_types;
-	radio->supported_ap_exchange_types = notification->params().supported_ap_exchange_types;
-	radio->supported_ep_exchange_types = notification->params().supported_ep_exchange_types;
+
+        radio->supported_data_types        = notification->params().supported_data_types;
+        radio->supported_ap_exchange_types = notification->params().supported_ap_exchange_types;
+        radio->supported_ep_exchange_types = notification->params().supported_ep_exchange_types;
 
         const bool radio_capabilities_changed = (prev_ht_supported != radio->ht_supported) ||
                                                 (prev_vht_supported != radio->vht_supported) ||

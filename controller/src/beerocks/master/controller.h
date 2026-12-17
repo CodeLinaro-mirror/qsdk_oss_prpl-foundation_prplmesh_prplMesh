@@ -121,7 +121,7 @@ public:
                           const uint32_t &bss_termination_duration,
                           const uint32_t &validity_interval, const uint32_t &steering_timer,
                           const std::string &sta_mac, const std::string &target_bssid);
-      /**
+    /**
     * @brief Send Layer3PathSetup Request on NBAPI RPC.
      *
      * @param dest_ip Destination IP address.
@@ -130,9 +130,9 @@ public:
      * * @param agent_mac Agent AL-MAC to send to (Device.1/2); ZERO_MAC = multicast to all.
      * @return True if request sent successfully, false otherwise.
      */
-     bool send_layer3_path_setup_request(const std::string &dest_ip, uint16_t dest_port, bool add_path,const sMacAddr &agent_mac,
-		                       bool use_udp = true);
- 
+    bool send_layer3_path_setup_request(const std::string &dest_ip, uint16_t dest_port,
+                                        bool add_path, const sMacAddr &agent_mac,
+                                        bool use_udp = true);
 
     /**
      * @brief Send Sensing Exchange Request Message to an EasyMesh Agent.
@@ -153,21 +153,13 @@ public:
      * @param rx_mac                   ReceiverMACAddress.
      * @param agent_mac                Agent AL-MAC.
      */
-    bool send_sensing_exchange_request(uint32_t exchange_id,
-                                       bool add_exchange,
-                                       uint8_t exchange_type,
-                                       uint16_t sensing_period,
-                                       uint16_t sensing_bandwidth,
-                                       uint16_t sensing_ntx,
-                                       uint16_t sensing_nrx,
-                                       uint32_t data_type_mask,
-                                       uint8_t sensing_ltf_rep,
-                                       bool measurements_requested,
-                                       bool tx_mac_valid,
-                                       bool rx_mac_valid,
-                                       const sMacAddr &tx_mac,
-                                       const sMacAddr &rx_mac,
-                                       const sMacAddr &agent_mac);
+    bool send_sensing_exchange_request(uint32_t exchange_id, bool add_exchange,
+                                       uint8_t exchange_type, uint16_t sensing_period,
+                                       uint16_t sensing_bandwidth, uint16_t sensing_ntx,
+                                       uint16_t sensing_nrx, uint32_t data_type_mask,
+                                       uint8_t sensing_ltf_rep, bool measurements_requested,
+                                       bool tx_mac_valid, bool rx_mac_valid, const sMacAddr &tx_mac,
+                                       const sMacAddr &rx_mac, const sMacAddr &agent_mac);
 
     /**
      * @brief Trigger channel scan initiated by NBAPI.
@@ -770,8 +762,7 @@ private:
     */
     bool handle_tlv_device_inventory(Agent &agent, ieee1905_1::CmduMessageRx &cmdu_rx);
 
-    bool handle_tlv_transport_capabilities(Agent &agent,
-                                       ieee1905_1::CmduMessageRx &cmdu_rx);
+    bool handle_tlv_transport_capabilities(Agent &agent, ieee1905_1::CmduMessageRx &cmdu_rx);
 
     void set_esp(const std::string &param_name, const sMacAddr &reporting_agent_bssid,
                  uint8_t *est_service_info_field);
@@ -930,8 +921,7 @@ private:
     bool send_unassociated_sta_link_metrics_query_message(ieee1905_1::CmduMessageTx &cmdu_tx,
                                                           db &database);
 
-    bool handle_tlv_sensing_capabilities(ieee1905_1::CmduMessageRx &cmdu_rx
-                                                     );
+    bool handle_tlv_sensing_capabilities(ieee1905_1::CmduMessageRx &cmdu_rx);
 };
 
 } // namespace son

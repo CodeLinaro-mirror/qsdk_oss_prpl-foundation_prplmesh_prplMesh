@@ -26,9 +26,9 @@
 #include <btl/broker_client.h>
 #include <btl/broker_client_factory.h>
 
+#include "agent_sensing.h"
 #include <beerocks/tlvf/beerocks_header.h>
 #include <tlvf/wfa_map/tlvChannelPreference.h>
-#include "agent_sensing.h"
 
 #include <set>
 
