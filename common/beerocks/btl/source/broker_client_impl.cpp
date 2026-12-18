@@ -55,7 +55,9 @@ BrokerClientImpl::BrokerClientImpl(std::unique_ptr<beerocks::net::Socket::Connec
             [&](int fd, EventLoop &loop) {
                 LOG(ERROR) << "Client socket error!";
                 handle_close(fd);
-                return true;
+                // Return false to stop the event loop, as on disconnection:
+                // the connection is closed and cannot be recovered.
+                return false;
             },
     };
 
