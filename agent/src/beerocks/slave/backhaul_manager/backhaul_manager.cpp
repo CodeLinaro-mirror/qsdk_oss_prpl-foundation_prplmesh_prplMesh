@@ -54,7 +54,6 @@
 #include <algorithm>
 #include <cerrno>
 #include <set>
-#include <tuple>
 #include <utility>
 
 #include <net/if.h> // if_nametoindex
@@ -491,6 +490,9 @@ void BackhaulManager::on_thread_stop()
     if (m_agent_fd != beerocks::net::FileDescriptor::invalid_descriptor) {
         m_cmdu_server->disconnect(m_agent_fd);
     }
+
+    // Before the bSTA HALs are reset below.
+    stop_owned_dpp_chirp("shutdown");
 
     while (m_radios_info.size() > 0) {
         auto radio_info = m_radios_info.back();
@@ -1396,6 +1398,11 @@ void BackhaulManager::handle_disconnected(int fd)
 
     LOG(INFO) << "Agent socket disconnected";
 
+    if (!(FSM_IS_IN_STATE(OPERATIONAL) || FSM_IS_IN_STATE(CONNECTED))) {
+        // Before the bSTA HALs are reset below.
+        stop_owned_dpp_chirp("agent-disconnected");
+    }
+
     for (auto radio_info : m_radios_info) {
 
         if (!(FSM_IS_IN_STATE(OPERATIONAL) || FSM_IS_IN_STATE(CONNECTED))) {
@@ -1556,10 +1563,11 @@ bool BackhaulManager::handle_backhaul_connect()
                 // Internal Events FD is unique and registered during WPA_ATTACH state
 
                 // External events
-                int ext_event_fd_max           = -1;
-                radio_info->sta_hal_ext_events = radio_info->sta_wlan_hal->get_ext_events_fds();
+                int ext_event_fd_max = -1;
+                auto candidate_fds   = radio_info->sta_wlan_hal->get_ext_events_fds();
+                std::vector<int> registered_fds;
                 LOG(INFO) << "sta_hal_ext_events " << &(radio_info->sta_hal_ext_events);
-                if (radio_info->sta_hal_ext_events.empty()) {
+                if (candidate_fds.empty()) {
                     LOG(WARNING) << "This instance [" << radio_info->sta_iface
                                  << "] of sta_wlan_hal should expose FDs";
                     ext_event_fd_max = 0;
@@ -1596,16 +1604,20 @@ bool BackhaulManager::handle_backhaul_connect()
                                 return false;
                             },
                     };
-                    for (auto &ext_event_fd : radio_info->sta_hal_ext_events) {
-                        if (ext_event_fd > 0) {
+                    for (auto &ext_event_fd : candidate_fds) {
+                        if (ext_event_fd >= 0) {
                             if (!m_event_loop->register_handlers(ext_event_fd,
                                                                  ext_events_handlers)) {
                                 LOG(ERROR) << "Unable to register handlers for external event fd "
                                            << ext_event_fd;
+                                for (auto registered_fd : registered_fds) {
+                                    m_event_loop->remove_handlers(registered_fd);
+                                }
                                 return false;
                             } else if (ext_event_fd < 0) {
                                 ext_event_fd = beerocks::net::FileDescriptor::invalid_descriptor;
                             }
+                            registered_fds.push_back(ext_event_fd);
                             LOG(DEBUG) << "External events queue with fd = " << ext_event_fd;
                         }
                         ext_event_fd_max = std::max(ext_event_fd_max, ext_event_fd);
@@ -1616,12 +1628,17 @@ bool BackhaulManager::handle_backhaul_connect()
                     return false;
                     // beerocks_agent will not receive ACTION_BACKHAUL_CONNECTED_NOTIFICATION
                 }
+                radio_info->sta_hal_ext_events = std::move(candidate_fds);
             }
         }
     }
 
-    // Send the message
-    send_cmdu(m_agent_fd, cmdu_tx);
+    // Send the message. On failure, let the CONNECTED state retry so the Agent, which waits for
+    // this notification without a timeout, is not left waiting.
+    if (!send_cmdu(m_agent_fd, cmdu_tx)) {
+        LOG(ERROR) << "Failed sending ACTION_BACKHAUL_CONNECTED_NOTIFICATION";
+        return false;
+    }
 
     return true;
 }
@@ -1647,6 +1664,359 @@ bool BackhaulManager::handle_backhaul_disconnect()
     m_teardown_fronthaul_on_disconnect = false;
     return true;
 }
+
+void BackhaulManager::prepare_dpp_enrollee()
+{
+#if defined(USE_PRPLMESH_WHM)
+    auto db = AgentDB::get();
+    // No Agent policy switch: only a wireless Agent (not the gateway) prepares, and only for a
+    // bSTA whose operator-owned EndPoint DPP intent is Enable=1 and Role=Enrollee (see below).
+    const bool onboarding_off =
+        db->device_conf.local_gw || m_is_in_reset_state ||
+        db->backhaul.connection_type != AgentDB::sBackhaul::eConnectionType::Wireless;
+    if (onboarding_off || m_dpp_key_io_disabled) {
+        if (onboarding_off) {
+            stop_owned_dpp_chirp("onboarding-off");
+        }
+        m_dpp_agent_unconfigured = false;
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (now < m_dpp_next_check)
+        return;
+    // WAIT_WPS runs every 500ms; avoid hammering the DM on every FSM tick.
+    m_dpp_next_check             = now + std::chrono::seconds(2);
+    m_dpp_agent_unconfigured     = false;
+    std::set<std::string> ifaces = slave_sta_ifaces;
+    for (const auto &info : m_radios_info) {
+        if (!info->sta_iface.empty())
+            ifaces.insert(info->sta_iface);
+    }
+    if (ifaces.empty())
+        return;
+
+    std::map<std::string, std::shared_ptr<sRadioInfo>> radios;
+    for (const auto &iface : ifaces) {
+        for (const auto &info : m_radios_info) {
+            if (info->sta_iface == iface) {
+                // Duplicate or missing bSTA cannot prove the agent is clean.
+                if (radios.count(iface))
+                    return;
+                radios.emplace(iface, info);
+            }
+        }
+        if (!radios.count(iface) || !radios[iface]->sta_wlan_hal ||
+            radios[iface]->sta_wlan_hal->get_state() != bwl::HALState::Operational)
+            return;
+    }
+    auto unconfigured = [&]() {
+        for (const auto &radio : radios) {
+            bool configured = false;
+            if (!radio.second->sta_wlan_hal->dpp_has_enabled_profile(configured) || configured)
+                return false;
+        }
+        return true;
+    };
+    if (!unconfigured())
+        return;
+    m_dpp_agent_unconfigured = true;
+    for (const auto &radio_info : radios) {
+        const auto &iface = radio_info.first;
+        const auto &info  = radio_info.second;
+        auto radio        = db->radio(iface);
+        if (!radio || radio->back.iface_name != iface || !info->dpp_attachment_generation)
+            continue;
+        const auto channels = dpp_enrollee::select_bootstrap_channel_list(
+            radio->wifi_channel.get_freq_type(),
+            dpp_enrollee::make_channel_dfs_map(radio->channels_list));
+        auto &cache            = m_dpp_bootstraps[iface];
+        const bool reattached  = cache.generation != info->dpp_attachment_generation;
+        const auto previous_id = cache.id;
+        const bool list_changed =
+            cache.observe_attachment(info->dpp_attachment_generation, channels.chan_list);
+        if (reattached || list_changed) {
+            cache.next_validate = now;
+        }
+        if (list_changed) {
+            cache.retry_after = {};
+            LOG(INFO) << "DPP bootstrap channel list iface=" << iface
+                      << " chan=" << (channels.chan_list.empty() ? "none" : channels.chan_list)
+                      << " count=" << channels.channel_count << " reason=" << channels.reason;
+            if (previous_id) {
+                LOG(INFO) << "DPP bootstrap STALE iface=" << iface << " id=" << previous_id
+                          << " reason=channel-policy-changed";
+            }
+        }
+        bwl::sta_dpp::sPreparationState state;
+        auto read_state = [&]() { return info->sta_wlan_hal->dpp_read_preparation_state(state); };
+        auto enrollee   = [&]() {
+            return state.endpoint_enabled && state.dpp_enabled && state.role == "Enrollee";
+        };
+        auto ready = [&]() { return read_state() && enrollee(); };
+        if (cache.id) {
+            // Unknown readiness is not proof of loss. Revoked intent pauses preparation;
+            // on restore validate the owned handle rather than allocating unconditionally.
+            if (!read_state())
+                continue;
+            if (!enrollee()) {
+                // Read, not an RPC failure: the operator revoked the intent.
+                if (m_dpp_chirp.owned_iface() == iface) {
+                    stop_owned_dpp_chirp("intent-revoked");
+                }
+                cache.validation_required = true;
+                cache.next_validate       = now;
+                continue;
+            }
+            if (now < cache.next_validate)
+                continue;
+            std::string reason;
+            const auto status =
+                info->sta_wlan_hal->dpp_validate_bootstrap(cache.id, cache.uri, reason);
+            if (status == bwl::sta_dpp::eBootstrapValidation::UNAVAILABLE) {
+                cache.validation_required = true;
+                cache.next_validate       = now + std::chrono::seconds(10);
+                LOG(WARNING) << "DPP bootstrap validation deferred iface=" << iface
+                             << " id=" << cache.id << " reason=" << reason;
+                continue; // Retain ownership; never generate because a query failed.
+            }
+            cache.next_validate = now + std::chrono::seconds(30);
+            if (status == bwl::sta_dpp::eBootstrapValidation::INVALID) {
+                LOG(INFO) << "DPP bootstrap STALE iface=" << iface << " id=" << cache.id
+                          << " reason=" << reason;
+                cache.id = 0;
+                cache.uri.clear();
+            } else if (cache.validation_required) {
+                LOG(INFO) << "DPP bootstrap REUSE iface=" << iface << " id=" << cache.id
+                          << " reason=id-still-registered";
+            }
+            cache.validation_required = status != bwl::sta_dpp::eBootstrapValidation::VALID;
+            continue;
+        }
+        if (now < cache.retry_after || !ready())
+            continue; // The Agent never writes Role or Enable.
+        std::string message;
+        auto key_result = m_dpp_key_store.load_or_create(message);
+        if (!message.empty())
+            LOG(WARNING) << "DPP key store: " << message;
+        if (!dpp_enrollee::is_success(key_result)) {
+            if (key_result == dpp_enrollee::eKeyStoreResult::WRITE_ERROR ||
+                key_result == dpp_enrollee::eKeyStoreResult::INVALID_PATH) {
+                m_dpp_key_io_disabled = true;
+                LOG(ERROR)
+                    << "DPP preparation disabled for this process: persistent key I/O failure";
+                return;
+            }
+            cache.retry_after = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            continue;
+        }
+        // Recheck every bSTA after disk I/O and before each registration RPC.
+        if (!unconfigured()) {
+            m_dpp_agent_unconfigured = false;
+            return;
+        }
+        if (!ready())
+            continue;
+        dpp_enrollee::PrivateKeyCopy key;
+        if (!m_dpp_key_store.get_private_key_hex(key.value)) {
+            cache.retry_after = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            continue;
+        }
+        bwl::sta_dpp::sBootstrapResult result;
+        const bool registered =
+            info->sta_wlan_hal->dpp_bootstrap_gen(key.value, channels.chan_list, result);
+        mapf::crypto::secure_clear(key.value);
+        if (!registered || !result.ok || !result.id || !m_dpp_key_store.matches(result.uri)) {
+            LOG(WARNING) << "DPP bootstrap registration rejected iface=" << iface;
+            cache.retry_after = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            continue;
+        }
+        cache.id                  = result.id;
+        cache.uri                 = result.uri;
+        cache.validation_required = false;
+        cache.next_validate       = now + std::chrono::seconds(30);
+        LOG(INFO) << "DPP bootstrap READY iface=" << iface << " id=" << result.id
+                  << " pkhash=" << m_dpp_key_store.pkhash_hex() << " uri=" << result.uri;
+    }
+#endif // USE_PRPLMESH_WHM
+}
+
+bool BackhaulManager::get_local_bootstrap_uri(std::string &uri, std::string &err_string)
+{
+#if defined(USE_PRPLMESH_WHM)
+    if (m_dpp_key_io_disabled) {
+        err_string = "DPP key store disabled: persistent key I/O failure";
+        return false;
+    }
+    std::string message;
+    auto key_result = m_dpp_key_store.load_or_create(message);
+    if (!message.empty())
+        LOG(WARNING) << "DPP key store: " << message;
+    if (!dpp_enrollee::is_success(key_result)) {
+        if (key_result == dpp_enrollee::eKeyStoreResult::WRITE_ERROR ||
+            key_result == dpp_enrollee::eKeyStoreResult::INVALID_PATH) {
+            m_dpp_key_io_disabled = true;
+            LOG(ERROR) << "DPP preparation disabled for this process: persistent key I/O failure";
+        }
+        err_string = std::string("DPP key store: ") + dpp_enrollee::to_string(key_result);
+        return false;
+    }
+    uri = m_dpp_key_store.bootstrap_uri();
+    if (uri.empty()) {
+        err_string = "failed to build the DPP bootstrap URI";
+        return false;
+    }
+    return true;
+#else
+    err_string = "DPP Enrollee is not supported in this build";
+    return false;
+#endif // USE_PRPLMESH_WHM
+}
+
+bool BackhaulManager::dpp_chirp_holds_wait_wps(std::chrono::steady_clock::time_point expired_at)
+{
+#if defined(USE_PRPLMESH_WHM)
+    return m_dpp_chirp.holds_wait_wps(expired_at);
+#else
+    (void)expired_at;
+    return false;
+#endif
+}
+
+void BackhaulManager::run_dpp_auto_chirp()
+{
+#if defined(USE_PRPLMESH_WHM)
+    m_dpp_chirp.run();
+#endif
+}
+
+void BackhaulManager::stop_owned_dpp_chirp(const char *reason)
+{
+#if defined(USE_PRPLMESH_WHM)
+    m_dpp_chirp.stop_owned(reason);
+#else
+    (void)reason;
+#endif
+}
+
+#if defined(USE_PRPLMESH_WHM)
+bool BackhaulManager::DppChirpHostAdapter::chirp_allowed() const
+{
+    auto db = AgentDB::get();
+    return !db->device_conf.local_gw && !m_owner.m_is_in_reset_state &&
+           db->backhaul.connection_type == AgentDB::sBackhaul::eConnectionType::Wireless;
+}
+
+bool BackhaulManager::DppChirpHostAdapter::agent_unconfigured() const
+{
+    return m_owner.m_dpp_agent_unconfigured;
+}
+
+std::vector<dpp_enrollee::sChirpBsta> BackhaulManager::DppChirpHostAdapter::chirp_bstas() const
+{
+    std::vector<dpp_enrollee::sChirpBsta> bstas;
+    for (const auto &info : m_owner.m_radios_info) {
+        if (!info || info->sta_iface.empty() || !info->sta_wlan_hal ||
+            info->sta_wlan_hal->get_state() != bwl::HALState::Operational) {
+            continue;
+        }
+        dpp_enrollee::sChirpBsta bsta;
+        bsta.iface      = info->sta_iface;
+        bsta.generation = info->dpp_attachment_generation;
+        bsta.not_before = info->dpp_chirp_not_before;
+        bstas.push_back(std::move(bsta));
+    }
+    return bstas;
+}
+
+bool BackhaulManager::DppChirpHostAdapter::chirp_radio(const std::string &sta_iface,
+                                                       beerocks::eFreqType &band,
+                                                       dpp_enrollee::ChannelDfsMap &channels) const
+{
+    auto db          = AgentDB::get();
+    const auto radio = db->radio(sta_iface);
+    if (!radio) {
+        return false;
+    }
+    band     = radio->wifi_channel.get_freq_type();
+    channels = dpp_enrollee::make_channel_dfs_map(radio->channels_list);
+    return true;
+}
+
+beerocks::eFreqType BackhaulManager::DppChirpHostAdapter::preferred_band() const
+{
+    return AgentDB::get()->device_conf.back_radio.backhaul_preferred_radio_band;
+}
+
+const dpp_enrollee::DppBootstrapCache *
+BackhaulManager::DppChirpHostAdapter::main_bootstrap(const std::string &sta_iface) const
+{
+    const auto it = m_owner.m_dpp_bootstraps.find(sta_iface);
+    return it == m_owner.m_dpp_bootstraps.end() ? nullptr : &it->second;
+}
+
+std::shared_ptr<bwl::sta_wlan_hal>
+BackhaulManager::DppChirpHostAdapter::sta_hal(const std::string &sta_iface) const
+{
+    for (const auto &info : m_owner.m_radios_info) {
+        if (info && info->sta_iface == sta_iface && info->sta_wlan_hal) {
+            return info->sta_wlan_hal;
+        }
+    }
+    return nullptr;
+}
+
+bool BackhaulManager::DppChirpHostAdapter::chirp_start(const std::string &sta_iface, uint32_t id)
+{
+    const auto hal = sta_hal(sta_iface);
+    return hal && hal->dpp_chirp(id);
+}
+
+dpp_enrollee::eChirpStopResult
+BackhaulManager::DppChirpHostAdapter::chirp_stop(const std::string &sta_iface)
+{
+    const auto hal = sta_hal(sta_iface);
+    if (!hal) {
+        return dpp_enrollee::eChirpStopResult::NO_HAL;
+    }
+    return hal->dpp_chirp_stop() ? dpp_enrollee::eChirpStopResult::OK
+                                 : dpp_enrollee::eChirpStopResult::FAILED;
+}
+
+bool BackhaulManager::DppChirpHostAdapter::request_cce_scan(const std::string &sta_iface)
+{
+    const auto hal = sta_hal(sta_iface);
+    return hal && hal->request_dpp_cce_scan();
+}
+
+void BackhaulManager::DppChirpHostAdapter::read_scan_results(const std::string &sta_iface,
+                                                             std::vector<bwl::sScanResult> &results)
+{
+    const auto hal = sta_hal(sta_iface);
+    if (hal) {
+        hal->get_scan_results(std::string(), results);
+    }
+}
+
+bwl::sta_dpp::eBootstrapValidation BackhaulManager::DppChirpHostAdapter::validate_bootstrap(
+    const std::string &sta_iface, uint32_t id, const std::string &uri, std::string &reason)
+{
+    const auto hal = sta_hal(sta_iface);
+    if (!hal) {
+        reason = "no HAL";
+        return bwl::sta_dpp::eBootstrapValidation::UNAVAILABLE;
+    }
+    return hal->dpp_validate_bootstrap(id, uri, reason);
+}
+
+bool BackhaulManager::DppChirpHostAdapter::bootstrap_gen(const std::string &sta_iface,
+                                                         const std::string &key_hex,
+                                                         const std::string &chan_list,
+                                                         bwl::sta_dpp::sBootstrapResult &result)
+{
+    const auto hal = sta_hal(sta_iface);
+    return hal && hal->dpp_bootstrap_gen(key_hex, chan_list, result);
+}
+#endif // USE_PRPLMESH_WHM
 
 bool BackhaulManager::backhaul_fsm_main(bool &skip_select)
 {
@@ -1924,8 +2294,17 @@ bool BackhaulManager::backhaul_fsm_main(bool &skip_select)
             }
         }
 
-        handle_backhaul_connect();
-        stop_on_failure_attempts = configuration_stop_on_failure_attempts;
+        // Retry finalization without reassociating an otherwise healthy backhaul.
+        const auto now = std::chrono::steady_clock::now();
+        if (now < m_backhaul_connect_retry_at) {
+            break;
+        }
+        if (!handle_backhaul_connect()) {
+            m_backhaul_connect_retry_at = now + std::chrono::seconds(1);
+            break;
+        }
+        m_backhaul_connect_retry_at = {};
+        stop_on_failure_attempts    = configuration_stop_on_failure_attempts;
 
         LOG(DEBUG) << "clearing blacklist";
         ap_blacklist.clear();
@@ -2012,6 +2391,9 @@ bool BackhaulManager::backhaul_fsm_main(bool &skip_select)
             m_platform_manager_client.reset();
             m_remove_platform_manager_client = false;
         }
+        // Before clear_radio_handlers() and the bSTA HAL reset below.
+        stop_owned_dpp_chirp("restart");
+
         for (auto &radio_info : m_radios_info) {
             {
                 auto db    = AgentDB::get();
@@ -2122,6 +2504,14 @@ bool BackhaulManager::backhaul_fsm_wireless(bool &skip_select)
             // Attach in BLOCKING mode
             auto attach_state = radio_info->sta_wlan_hal->attach(true);
             if (attach_state == bwl::HALState::Operational) {
+#if defined(USE_PRPLMESH_WHM)
+                // A known reattach invalidates the old supplicant bootstrap ID.
+                radio_info->dpp_attachment_generation = ++m_dpp_attachment_generation;
+                // The HAL constructor just wrote the EndPoint (Enable, MultiAPProfile).
+                radio_info->dpp_chirp_not_before =
+                    std::chrono::steady_clock::now() +
+                    std::chrono::seconds(m_dpp_chirp.DPP_CHIRP_EP_SETTLE_SECONDS);
+#endif
                 // Internal Events
                 int int_events_fd = radio_info->sta_wlan_hal->get_int_events_fd();
                 if (int_events_fd >= 0) {
@@ -2287,8 +2677,12 @@ bool BackhaulManager::backhaul_fsm_wireless(bool &skip_select)
     }
     // Wait for WPS command
     case EState::WAIT_WPS: {
-        const bool local_gw = AgentDB::get()->device_conf.local_gw;
-        if (!local_gw && std::chrono::steady_clock::now() > state_time_stamp_timeout) {
+        auto db = AgentDB::get();
+        // A DPP chirp pass, the pause before the next pass and a chirp-triggered exchange have
+        // bounded deadlines; the restart waits for them, see dpp_chirp_holds_wait_wps().
+        if (!db->device_conf.local_gw &&
+            std::chrono::steady_clock::now() > state_time_stamp_timeout &&
+            !dpp_chirp_holds_wait_wps(state_time_stamp_timeout)) {
             LOG(ERROR) << STATE_WAIT_WPS_TIMEOUT_SECONDS
                        << " seconds has passed on state WAIT_WPS, move state to RESTART!";
             FSM_MOVE_STATE(RESTART);
@@ -2322,6 +2716,17 @@ bool BackhaulManager::backhaul_fsm_wireless(bool &skip_select)
             }
         }
 
+        // Timeout handling above may already have moved the FSM to RESTART.
+        if (FSM_IS_IN_STATE(WAIT_WPS)) {
+            prepare_dpp_enrollee();
+            run_dpp_auto_chirp();
+#if defined(USE_PRPLMESH_WHM)
+            if (m_dpp_chirp.take_restart_bsta()) {
+                // Unusable DPP configuration: re-attach the bSTA, see DppEnrolleeChirpCampaign::run().
+                FSM_MOVE_STATE(RESTART);
+            }
+#endif
+        }
         break;
     }
     case EState::INITIATE_SCAN: {
@@ -3282,6 +3687,10 @@ bool BackhaulManager::hal_event_handler(bwl::base_wlan_hal::hal_event_ptr_t even
         break;
     }
     case Event::Connected: {
+#if defined(USE_PRPLMESH_WHM)
+        // Any backhaul connection ends the first-boot DPP chirp campaign for this process.
+        m_dpp_chirp.backhaul_connected(iface);
+#endif
 
         auto iface_hal = get_wireless_hal(iface);
         if (!iface_hal) {
@@ -3695,6 +4104,22 @@ bool BackhaulManager::hal_event_handler(bwl::base_wlan_hal::hal_event_ptr_t even
         } else {
             LOG(ERROR) << "Affiliated_Link_Connected empty message or bSTA configuration";
         }
+    } break;
+    case Event::Dpp_Enrollee_Event: {
+#if defined(USE_PRPLMESH_WHM)
+        auto msg = static_cast<bwl::sta_dpp::sEnrolleeEvent *>(data);
+        if (msg) {
+            m_dpp_chirp.handle_enrollee_event(iface, msg->type, msg->freq);
+        }
+#endif
+    } break;
+    case Event::Dpp_Cce_Scan_Done: {
+#if defined(USE_PRPLMESH_WHM)
+        auto msg = static_cast<bwl::sta_dpp::sCceScanDone *>(data);
+        if (msg) {
+            m_dpp_chirp.handle_cce_scan_done(iface, msg->ok);
+        }
+#endif
     } break;
     // Unhandled events
     default: {

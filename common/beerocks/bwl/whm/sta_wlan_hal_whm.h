@@ -47,6 +47,82 @@ public:
     virtual bool disconnect() override;
     bool clear_persistent_profiles() override;
 
+    /**
+     * @brief Check whether the EndPoint has an enabled persistent profile.
+     *
+     * Backend of the sta_wlan_hal virtual: works on the pWHM EndPoint object of this interface.
+     *
+     * @param[out] configured True when an enabled profile with an SSID exists.
+     * @return True when the complete profile table was read; false means unreadable, not empty.
+     */
+    bool dpp_has_enabled_profile(bool &configured) override;
+
+    /**
+     * @brief Read the EndPoint state that bootstrap registration depends on.
+     *
+     * @param[out] state EndPoint Enable and DPP Enable and Role.
+     * @return True when the state was read.
+     */
+    bool dpp_read_preparation_state(sta_dpp::sPreparationState &state) override;
+
+    /**
+     * @brief Read the EndPoint DPP.GeneratedURI rows.
+     *
+     * @param[out] entries The rows; ID 0 = not registered in the running supplicant.
+     * @return True when the rows were read.
+     */
+    bool dpp_read_generated_uri(std::vector<sta_dpp::sGeneratedUri> &entries) override;
+
+    /**
+     * @brief Check that a registered bootstrap ID is still in the running supplicant.
+     *
+     * Read-only; never registers an entry.
+     *
+     * @param[in] id Bootstrap ID returned by dpp_bootstrap_gen().
+     * @param[in] uri URI the ID was registered with.
+     * @param[out] reason Why the ID is not VALID.
+     * @return Validation result; an unreadable GeneratedURI is UNAVAILABLE, not proof of loss.
+     */
+    sta_dpp::eBootstrapValidation dpp_validate_bootstrap(uint32_t id, const std::string &uri,
+                                                         std::string &reason) override;
+
+    /**
+     * @brief Register the enrollee bootstrap key and read its bootstrap ID.
+     *
+     * @param[in] private_key_hex Enrollee private key. Never logged.
+     * @param[in] chan_list URI channel list ("115/36,40,124/149"), empty for none.
+     * @param[out] result ID and URI on success, reason on failure.
+     * @return true on success.
+     */
+    bool dpp_bootstrap_gen(const std::string &private_key_hex, const std::string &chan_list,
+                           sta_dpp::sBootstrapResult &result) override;
+
+    /**
+     * @brief Start one DPP Presence Announcement pass for a registered bootstrap ID.
+     *
+     * The pass ends by itself; progress is reported with Event::Dpp_Enrollee_Event.
+     *
+     * @param[in] id Bootstrap ID returned by dpp_bootstrap_gen().
+     * @return true if the pass was started.
+     */
+    bool dpp_chirp(uint32_t id) override;
+
+    /**
+     * @brief Stop an ongoing DPP Presence Announcement pass.
+     *
+     * Safe to call when nothing is chirping.
+     *
+     * @return true if the stop request was accepted.
+     */
+    bool dpp_chirp_stop() override;
+
+    /**
+     * @brief Request one radio scan for the DPP CCE watcher, without preempting any scan.
+     *
+     * @return true if a scan was started.
+     */
+    bool request_dpp_cce_scan() override;
+
     virtual bool reassociate() override;
 
     virtual bool roam(const sMacAddr &bssid, ChannelFreqPair channel) override;
@@ -135,10 +211,33 @@ private:
     void subscribe_to_ep_wps_events();
 
     /**
+     * @brief Subscribe to WiFi.EndPoint.*.DPP. CredentialsReceived dm notification
+     * (network received by DPP, same keys as WPS pairingDone).
+     */
+    void subscribe_to_ep_dpp_creds_events();
+
+    /**
+     * @brief Subscribe to EndPoint wpaCtrlEvents and push DPP Enrollee progress events.
+     */
+    void subscribe_to_ep_dpp_events();
+
+    /**
      * *@brief Process the event "pairingDone" when received from the dm
      */
     bool process_ep_wps_event(const std::string &interface,
                               const beerocks::wbapi::AmbiorixVariant *data);
+
+    /**
+     * @brief Process the event "CredentialsReceived" when received from the dm:
+     * store the DPP network as EndPoint Profile "DPP", with its security mode (DPP-only).
+     *
+     * @param[in] interface Name of the interface the event was received for.
+     * @param[in] data Event parameters.
+     * @return true if the profile was stored; false if the credentials were ignored or
+     *         storing failed.
+     */
+    bool process_ep_dpp_creds_event(const std::string &interface,
+                                    const beerocks::wbapi::AmbiorixVariant *data);
 
     /**
      * @brief Process the event "ScanComplete" when received from the dm
@@ -166,6 +265,14 @@ private:
         std::string pass;
         bool hidden_ssid;
         ChannelFreqPair channel;
+        /**
+         * @brief DPP-only: set_profile_params() writes ModeEnabled/MFPConfig from 'sec'.
+         *
+         * When false, the hardcoded WPA3-Personal-Transition config is written instead.
+         * Set only by process_ep_dpp_creds_event(). WPS and connect() leave it false.
+         * Honoring 'sec' for all callers: see pwhm_488_wpa3_profile_sec_followup.md.
+         */
+        bool apply_sec = false;
     };
 
     bool set_profile(Profile &profile);
@@ -193,6 +300,8 @@ private:
     WiFiSec m_active_secutiry = WiFiSec::Invalid;
     uint8_t m_active_channel  = 0;
     bool m_scan_active        = false;
+    /** @brief A DPP CCE watcher scan was started and its ScanComplete was not seen yet. */
+    bool m_dpp_cce_scan_pending = false;
     // Internal EndPoint WPS connection status
     eWpsConnectionStatus m_current_connection_status;
 };

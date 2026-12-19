@@ -199,7 +199,7 @@ void network_health_check_task::handle_responses_timeout(
         TASK_LOG(DEBUG) << "response from " << mac << " timed out";
 
         if (!suspected_dis_clients.empty()) {
-            if (suspected_dis_clients.erase(pending_node) > 0) {
+            if (suspected_dis_clients.erase(pending_node) != 0) {
                 //TASK_LOG(DEBUG) << "suspected_dis_clients.erase " << pending_node;
                 LOG(WARNING) << "CLIENT is not responding!! handle dead client mac = "
                              << pending_node;

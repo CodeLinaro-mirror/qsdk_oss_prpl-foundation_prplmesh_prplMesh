@@ -144,6 +144,7 @@ public:
     virtual bool set_primary_vlan_id(uint16_t primary_vlan_id) override;
     virtual bool set_disabled_subchannels(uint16_t bitmap) override;
     virtual bool set_cce_indication(uint16_t advertise_cce) override;
+    virtual bool set_dpp_onboarding(bool enable) override;
     virtual int add_bss(std::string &ifname, son::wireless_utils::sBssInfoConf &bss_conf,
                         std::string &bridge, bool vbss) override;
     virtual bool remove_bss(std::string &ifname) override;
@@ -304,6 +305,27 @@ private:
                                      int8_t vap_id, const std::string &wds_iface_name);
 
     void handle_operating_standards_changed();
+
+    /**
+     * @brief Whether the fronthaul DPP relay, and with it the CCE, is armed:
+     * EnableDPPOnboarding and the latest DPP CCE Indication.
+     *
+     * @return true when both are set, false otherwise.
+     */
+    bool dpp_relay_enabled() const;
+
+    /**
+     * @brief Write DPP.Enable (and Role=Relay) to the fronthaul VAPs of the radio.
+     *
+     * A disable is also written to VAPs being torn down: hostapd advertises the
+     * CCE on every BSS of its process while any relay controller exists.
+     *
+     * @return false if a bus write failed.
+     */
+    bool apply_dpp_relay_state();
+
+    /// Latest DPP CCE Indication. true until the Controller sends a DISABLE.
+    bool m_advertise_cce = true;
 };
 
 } // namespace whm

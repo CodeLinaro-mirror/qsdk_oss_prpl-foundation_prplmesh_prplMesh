@@ -582,6 +582,11 @@ bool ap_wlan_hal_whm::update_vap_credentials(
     bool teardown_success = true;
     int new_vap_index     = m_radio_info.available_vaps.size();
 
+    // Hoist Ambiorix keys/values used in the VAP loop (Coverity CWE-1176).
+    const std::string dpp_enable_key("Enable");
+    const std::string dpp_role_key("Role");
+    const std::string dpp_role_relay("Relay");
+
     for (const auto &bss_info_conf : bss_info_conf_list) {
         std::string wifi_vap_path, wifi_ssid_path;
         std::string ifname = "new_interface";
@@ -798,6 +803,28 @@ bool ap_wlan_hal_whm::update_vap_credentials(
             LOG(ERROR) << "Failed to update Security object " << wifi_ap_sec_path;
             continue;
         }
+
+        // Fronthaul VAPs only: point hostapd at WiFi.DPPRelay (dpp_controller=).
+        // Backhaul/bSTA must not be Role=Relay. DPP.Enable is persistent, so it is
+        // written in both cases: with DPP onboarding disabled a value left from an
+        // earlier boot would keep the relay (and the CCE) on air with no Agent
+        // relay listener. A CCE Indication DISABLE keeps it off as well, so a
+        // credentials update does not re-arm the CCE. Same rule as
+        // apply_dpp_relay_state().
+        if (bss_info_conf.fronthaul) {
+            const bool dpp_relay         = dpp_relay_enabled();
+            std::string wifi_ap_dpp_path = wifi_vap_path + "DPP.";
+            new_obj.set_type(AMXC_VAR_ID_HTABLE);
+            new_obj.add_child<bool>(dpp_enable_key, dpp_relay);
+            if (dpp_relay) {
+                new_obj.add_child(dpp_role_key, dpp_role_relay);
+            }
+            if (!m_ambiorix_cl.update_object(wifi_ap_dpp_path, new_obj)) {
+                LOG(ERROR) << "Failed to set DPP Enable=" << dpp_relay << " on "
+                           << wifi_ap_dpp_path;
+            }
+        }
+
         if (ifname == "new_interface") {
             // skip update of vap_info, new instance in vap_info will be added asynchronously on a pwhm event
             continue;
@@ -1463,8 +1490,80 @@ bool ap_wlan_hal_whm::set_disabled_subchannels(uint16_t bitmap)
 
 bool ap_wlan_hal_whm::set_cce_indication(uint16_t advertise_cce)
 {
-    LOG(DEBUG) << "ap_wlan_hal_whm: set_cce_indication, advertise_cce=" << advertise_cce;
-    return true;
+    // pWHM has no separate CCE switch: hostapd advertises the CCE while the DPP
+    // relay is armed (fronthaul AccessPoint.{i}.DPP Enable=true, Role=Relay).
+    // The indication gates DPP.Enable together with EnableDPPOnboarding. A
+    // DISABLE also removes the relay controller, so DPP onboarding through this
+    // radio stops until the next ENABLE.
+    m_advertise_cce = (advertise_cce != 0);
+    LOG(DEBUG) << "ap_wlan_hal_whm: set_cce_indication advertise_cce=" << advertise_cce
+               << " enable_dpp_onboarding=" << m_hal_conf.enable_dpp_onboarding << " on "
+               << get_iface_name();
+
+    const bool applied = apply_dpp_relay_state();
+    if (!m_advertise_cce) {
+        return applied;
+    }
+    // A false ENABLE result makes ApManager send Error Response 0x0D (DPP
+    // Onboarding not supported), so it only reports EnableDPPOnboarding=0. Bus
+    // write errors are logged per VAP. ProxyAgentDppTask already answers that
+    // case and does not forward the ENABLE.
+    return m_hal_conf.enable_dpp_onboarding;
+}
+
+bool ap_wlan_hal_whm::set_dpp_onboarding(bool enable)
+{
+    m_hal_conf.enable_dpp_onboarding = enable;
+    LOG(DEBUG) << "ap_wlan_hal_whm: set_dpp_onboarding enable=" << enable
+               << " advertise_cce=" << m_advertise_cce << " on " << get_iface_name();
+    return apply_dpp_relay_state();
+}
+
+bool ap_wlan_hal_whm::dpp_relay_enabled() const
+{
+    return m_hal_conf.enable_dpp_onboarding && m_advertise_cce;
+}
+
+bool ap_wlan_hal_whm::apply_dpp_relay_state()
+{
+    const std::string dpp_enable_key("Enable");
+    const std::string dpp_role_key("Role");
+    const std::string dpp_role_relay("Relay");
+    const bool enable = dpp_relay_enabled();
+
+    bool ok = true;
+    for (const auto &vap_it : m_radio_info.available_vaps) {
+        const auto &vap = vap_it.second;
+        // Same rule as update_vap_credentials(): the DPP relay role is for fronthaul BSSs only.
+        if (!vap.fronthaul) {
+            continue;
+        }
+        auto vap_ext = m_vapsExtInfo.find(vap.bss);
+        if (vap_ext == m_vapsExtInfo.end()) {
+            continue;
+        }
+        // In Relay mode pWHM writes only dpp_controller, and hostapd advertises the
+        // CCE on every BSS of its process while any relay controller exists. One VAP
+        // left with DPP.Enable=true keeps the CCE on air, so a disable also clears
+        // the VAPs being torn down. An enable arms only the active ones.
+        if (enable && vap_ext->second.teardown) {
+            continue;
+        }
+        AmbiorixVariant new_obj(AMXC_VAR_ID_HTABLE);
+        new_obj.add_child<bool>(dpp_enable_key, enable);
+        if (enable) {
+            new_obj.add_child(dpp_role_key, dpp_role_relay);
+        }
+        const std::string dpp_path = vap_ext->second.path + "DPP.";
+        if (!m_ambiorix_cl.update_object(dpp_path, new_obj)) {
+            LOG(ERROR) << "Failed to update DPP settings on " << dpp_path;
+            ok = false;
+        } else {
+            LOG(DEBUG) << "DPP Enable=" << enable << (enable ? " Role=Relay" : "") << " set on "
+                       << dpp_path;
+        }
+    }
+    return ok;
 }
 
 AmbiorixVariantSmartPtr ap_wlan_hal_whm::get_last_assoc_frame(const std::string &vap_iface,

@@ -172,6 +172,10 @@ uint8_t& cACTION_APMANAGER_CONFIGURE::multi_ap_profile() {
     return (uint8_t&)(*m_multi_ap_profile);
 }
 
+uint8_t& cACTION_APMANAGER_CONFIGURE::enable_dpp_onboarding() {
+    return (uint8_t&)(*m_enable_dpp_onboarding);
+}
+
 uint8_t& cACTION_APMANAGER_CONFIGURE::clients_measurement_mode() {
     return (uint8_t&)(*m_clients_measurement_mode);
 }
@@ -330,6 +334,7 @@ size_t cACTION_APMANAGER_CONFIGURE::get_initial_size()
     class_size += sizeof(uint8_t); // channel
     class_size += sizeof(uint8_t); // certification_mode
     class_size += sizeof(uint8_t); // multi_ap_profile
+    class_size += sizeof(uint8_t); // enable_dpp_onboarding
     class_size += sizeof(uint8_t); // clients_measurement_mode
     class_size += sizeof(sFronthaulIface); // bridge_iface
     class_size += sizeof(uint16_t); // hostapd_ctrl_path_length
@@ -354,6 +359,11 @@ bool cACTION_APMANAGER_CONFIGURE::init()
         return false;
     }
     m_multi_ap_profile = reinterpret_cast<uint8_t*>(m_buff_ptr__);
+    if (!buffPtrIncrementSafe(sizeof(uint8_t))) {
+        LOG(ERROR) << "buffPtrIncrementSafe(" << std::dec << sizeof(uint8_t) << ") Failed!";
+        return false;
+    }
+    m_enable_dpp_onboarding = reinterpret_cast<uint8_t*>(m_buff_ptr__);
     if (!buffPtrIncrementSafe(sizeof(uint8_t))) {
         LOG(ERROR) << "buffPtrIncrementSafe(" << std::dec << sizeof(uint8_t) << ") Failed!";
         return false;
@@ -6487,6 +6497,74 @@ bool cACTION_APMANAGER_BSS_SET_QOS_MANAGEMENT_REQUEST::init()
         return false;
     }
     m_scs_enable = reinterpret_cast<uint8_t*>(m_buff_ptr__);
+    if (!buffPtrIncrementSafe(sizeof(uint8_t))) {
+        LOG(ERROR) << "buffPtrIncrementSafe(" << std::dec << sizeof(uint8_t) << ") Failed!";
+        return false;
+    }
+    if (m_parse__) { class_swap(); }
+    return true;
+}
+
+cACTION_APMANAGER_SET_DPP_ONBOARDING_REQUEST::cACTION_APMANAGER_SET_DPP_ONBOARDING_REQUEST(uint8_t* buff, size_t buff_len, bool parse) :
+    BaseClass(buff, buff_len, parse) {
+    m_init_succeeded = init();
+}
+cACTION_APMANAGER_SET_DPP_ONBOARDING_REQUEST::cACTION_APMANAGER_SET_DPP_ONBOARDING_REQUEST(std::shared_ptr<BaseClass> base, bool parse) :
+BaseClass(base->getBuffPtr(), base->getBuffRemainingBytes(), parse){
+    m_init_succeeded = init();
+}
+cACTION_APMANAGER_SET_DPP_ONBOARDING_REQUEST::~cACTION_APMANAGER_SET_DPP_ONBOARDING_REQUEST() {
+}
+uint8_t& cACTION_APMANAGER_SET_DPP_ONBOARDING_REQUEST::enable() {
+    return (uint8_t&)(*m_enable);
+}
+
+void cACTION_APMANAGER_SET_DPP_ONBOARDING_REQUEST::class_swap()
+{
+    tlvf_swap(8*sizeof(eActionOp_APMANAGER), reinterpret_cast<uint8_t*>(m_action_op));
+}
+
+bool cACTION_APMANAGER_SET_DPP_ONBOARDING_REQUEST::finalize()
+{
+    if (m_parse__) {
+        TLVF_LOG(DEBUG) << "finalize() called but m_parse__ is set";
+        return true;
+    }
+    if (m_finalized__) {
+        TLVF_LOG(DEBUG) << "finalize() called for already finalized class";
+        return true;
+    }
+    if (!isPostInitSucceeded()) {
+        TLVF_LOG(ERROR) << "post init check failed";
+        return false;
+    }
+    if (m_inner__) {
+        if (!m_inner__->finalize()) {
+            TLVF_LOG(ERROR) << "m_inner__->finalize() failed";
+            return false;
+        }
+        auto tailroom = m_inner__->getMessageBuffLength() - m_inner__->getMessageLength();
+        m_buff_ptr__ -= tailroom;
+    }
+    class_swap();
+    m_finalized__ = true;
+    return true;
+}
+
+size_t cACTION_APMANAGER_SET_DPP_ONBOARDING_REQUEST::get_initial_size()
+{
+    size_t class_size = 0;
+    class_size += sizeof(uint8_t); // enable
+    return class_size;
+}
+
+bool cACTION_APMANAGER_SET_DPP_ONBOARDING_REQUEST::init()
+{
+    if (getBuffRemainingBytes() < get_initial_size()) {
+        TLVF_LOG(ERROR) << "Not enough available space on buffer. Class init failed";
+        return false;
+    }
+    m_enable = reinterpret_cast<uint8_t*>(m_buff_ptr__);
     if (!buffPtrIncrementSafe(sizeof(uint8_t))) {
         LOG(ERROR) << "buffPtrIncrementSafe(" << std::dec << sizeof(uint8_t) << ") Failed!";
         return false;

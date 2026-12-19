@@ -10,6 +10,12 @@
 #define _BACKHAUL_MANAGER_H
 
 #include "../tasks/task_pool.h"
+#if defined(USE_PRPLMESH_WHM)
+#include "dpp_cce_targets.h"
+#include "dpp_enrollee_channel_pair.h"
+#include "dpp_enrollee_chirp_campaign.h"
+#include "dpp_enrollee_keystore.h"
+#endif
 #include "fdb_monitor.h"
 #include "wan_monitor.h"
 
@@ -35,9 +41,12 @@
 #include "../agent_db.h"
 #include "../agent_ucc_listener.h"
 
+#include <chrono>
 #include <future>
 #include <list>
+#include <map>
 #include <mutex>
+#include <random>
 
 namespace beerocks {
 
@@ -210,6 +219,18 @@ public:
      */
     bool set_mbo_assoc_disallow(const sMacAddr &radio_mac, const sMacAddr &bssid, bool enable);
 
+    /**
+     * @brief Get the DPP Enrollee bootstrap URI of this agent ("DPP:V:2;K:<key>;;").
+     *
+     * Built from the persistent bootstrap key (created if missing), without the supplicant.
+     * Used by the UCC GetLocalBootstrap action.
+     *
+     * @param[out] uri Bootstrap URI.
+     * @param[out] err_string Error description, set on failure.
+     * @return true on success, false otherwise.
+     */
+    bool get_local_bootstrap_uri(std::string &uri, std::string &err_string);
+
     // Forward declaration
     struct sRadioInfo;
 
@@ -252,6 +273,194 @@ private:
     bool handle_cmdu_from_broker(uint32_t iface_index, const sMacAddr &dst_mac,
                                  const sMacAddr &src_mac, ieee1905_1::CmduMessageRx &cmdu_rx);
 
+    /**
+     * @brief Prepare the DPP Enrollee bootstraps of the bSTAs.
+     *
+     * Only on a wireless Agent (not the gateway) whose bSTAs are all operational and have no
+     * enabled profile: sets m_dpp_agent_unconfigured and generates or validates the bootstrap of
+     * every attached bSTA. Polls the data model at most every 2 seconds.
+     */
+    void prepare_dpp_enrollee();
+
+    /**
+     * @brief Start or advance the bounded first-boot DPP chirp campaign.
+     *
+     * Called in WAIT_WPS only.
+     */
+    void run_dpp_auto_chirp();
+
+    /**
+     * @brief Check whether the DPP auto-chirp campaign holds WAIT_WPS.
+     *
+     * True while the DPP auto-chirp campaign defers the expired WAIT_WPS timeout: during a chirp
+     * pass, the pause before the next pass of the cycle and a WATCH round that requested a CCE
+     * scan (all three only while the Agent is an unconfigured Enrollee) and during a
+     * chirp-triggered exchange. Never for more than DPP_CHIRP_HOLD_MAX_SECONDS after expired_at.
+     *
+     * @param[in] expired_at Time the WAIT_WPS timeout expired (state_time_stamp_timeout).
+     * @return True while the campaign holds the expired WAIT_WPS timeout.
+     */
+    bool dpp_chirp_holds_wait_wps(std::chrono::steady_clock::time_point expired_at);
+
+    /**
+     * @brief Stop the chirp the campaign owns.
+     *
+     * Stops the chirp the campaign owns (see DppEnrolleeChirpCampaign::owned_iface())
+     * through the HAL of its bSTA. Call it before that HAL is reset or when the DPP intent ends.
+     * Best effort and idempotent: without an owned chirp nothing is sent. No pass is counted;
+     * the stopped bSTA counts for the EC 6.2.3 pause and chirps first again once allowed.
+     * Events of the stopped pass are ignored because no pass runs.
+     *
+     * @param[in] reason Logged.
+     */
+    void stop_owned_dpp_chirp(const char *reason);
+#if defined(USE_PRPLMESH_WHM)
+    /// Last DPP attachment generation given to a bSTA HAL (sRadioInfo::dpp_attachment_generation).
+    uint64_t m_dpp_attachment_generation = 0;
+    /// Persistent DPP Enrollee key.
+    dpp_enrollee::DppEnrolleeKeyStore m_dpp_key_store{
+        dpp_enrollee::DppEnrolleeKeyStore::default_path()};
+    /// Bootstrap of every bSTA, by bSTA name.
+    std::map<std::string, dpp_enrollee::DppBootstrapCache> m_dpp_bootstraps;
+    /// Set on a persistent key I/O failure: no DPP preparation for the rest of the process.
+    bool m_dpp_key_io_disabled = false;
+    /// Earliest next prepare_dpp_enrollee() check (data model poll every 2 seconds).
+    std::chrono::steady_clock::time_point m_dpp_next_check{};
+    /// Set by prepare_dpp_enrollee(): every bSTA is operational and has no enabled profile.
+    bool m_dpp_agent_unconfigured = false;
+
+    /** @brief The view of the chirp campaign on this Agent: AgentDB, bSTA HALs and bootstraps. */
+    class DppChirpHostAdapter : public dpp_enrollee::DppChirpHost {
+    public:
+        /**
+         * @brief Create the adapter.
+         *
+         * @param[in] owner Backhaul manager the adapter reads; must outlive the adapter.
+         */
+        explicit DppChirpHostAdapter(BackhaulManager &owner) : m_owner(owner) {}
+
+        /**
+         * @brief Check whether the Agent may chirp.
+         *
+         * @return True for a wireless Agent that is not the gateway and not in reset.
+         */
+        bool chirp_allowed() const override;
+
+        /**
+         * @brief Check whether the Agent is an unconfigured Enrollee.
+         *
+         * @return True when every bSTA is operational and has no enabled profile.
+         */
+        bool agent_unconfigured() const override;
+
+        /**
+         * @brief Get the bSTAs with an operational HAL.
+         *
+         * @return The bSTAs, in radio order.
+         */
+        std::vector<dpp_enrollee::sChirpBsta> chirp_bstas() const override;
+
+        /**
+         * @brief Get the band and channels of the radio of a bSTA.
+         *
+         * @param[in] sta_iface bSTA interface name.
+         * @param[out] band Band of the radio.
+         * @param[out] channels Channels of the radio with their DFS state.
+         * @return False when the radio is unknown.
+         */
+        bool chirp_radio(const std::string &sta_iface, beerocks::eFreqType &band,
+                         dpp_enrollee::ChannelDfsMap &channels) const override;
+
+        /**
+         * @brief Get the preferred backhaul band of the device configuration.
+         *
+         * @return The preferred band.
+         */
+        beerocks::eFreqType preferred_band() const override;
+
+        /**
+         * @brief Get the main bootstrap of a bSTA (URI channel list).
+         *
+         * @param[in] sta_iface bSTA interface name.
+         * @return The main bootstrap, nullptr when none.
+         */
+        const dpp_enrollee::DppBootstrapCache *
+        main_bootstrap(const std::string &sta_iface) const override;
+
+        /**
+         * @brief Start a chirp.
+         *
+         * @param[in] sta_iface bSTA interface name.
+         * @param[in] id Bootstrap ID to chirp.
+         * @return False when refused or without HAL.
+         */
+        bool chirp_start(const std::string &sta_iface, uint32_t id) override;
+
+        /**
+         * @brief Stop the chirp of a bSTA (DPP StopActiveChirp).
+         *
+         * @param[in] sta_iface bSTA interface name.
+         * @return Result of the stop.
+         */
+        dpp_enrollee::eChirpStopResult chirp_stop(const std::string &sta_iface) override;
+
+        /**
+         * @brief Request a CCE scan.
+         *
+         * @param[in] sta_iface bSTA interface name.
+         * @return True when the scan started.
+         */
+        bool request_cce_scan(const std::string &sta_iface) override;
+
+        /**
+         * @brief Read the scan results the supplicant already holds; starts no scan.
+         *
+         * @param[in] sta_iface bSTA interface name.
+         * @param[out] results Scan results.
+         */
+        void read_scan_results(const std::string &sta_iface,
+                               std::vector<bwl::sScanResult> &results) override;
+
+        /**
+         * @brief Check that the supplicant still has a bootstrap ID.
+         *
+         * @param[in] sta_iface bSTA interface name.
+         * @param[in] id Bootstrap ID.
+         * @param[in] uri URI the ID was registered with.
+         * @param[out] reason Why the ID is not valid.
+         * @return Validation result.
+         */
+        bwl::sta_dpp::eBootstrapValidation validate_bootstrap(const std::string &sta_iface,
+                                                              uint32_t id, const std::string &uri,
+                                                              std::string &reason) override;
+
+        /**
+         * @brief Register a bootstrap of a key with a URI channel list.
+         *
+         * @param[in] sta_iface bSTA interface name.
+         * @param[in] key_hex Private key (hex).
+         * @param[in] chan_list URI channel list in "chan=" form.
+         * @param[out] result Registered bootstrap ID and URI.
+         * @return True when registered.
+         */
+        bool bootstrap_gen(const std::string &sta_iface, const std::string &key_hex,
+                           const std::string &chan_list,
+                           bwl::sta_dpp::sBootstrapResult &result) override;
+
+    private:
+        /**
+         * @brief Get the HAL of a bSTA.
+         *
+         * @param[in] sta_iface bSTA name.
+         * @return HAL of the bSTA sta_iface, nullptr when none.
+         */
+        std::shared_ptr<bwl::sta_wlan_hal> sta_hal(const std::string &sta_iface) const;
+        BackhaulManager &m_owner; ///< Backhaul manager of the adapter.
+    };
+    DppChirpHostAdapter m_dpp_chirp_host{*this}; ///< Agent side of the chirp campaign.
+    /// Auto chirp: one bounded campaign per Agent process, kept in memory (survives RESTART).
+    dpp_enrollee::DppEnrolleeChirpCampaign m_dpp_chirp{m_dpp_chirp_host, m_dpp_key_store};
+#endif
     bool backhaul_fsm_main(bool &skip_select);
     bool backhaul_fsm_wired(bool &skip_select);
     bool backhaul_fsm_wireless(bool &skip_select);
@@ -467,6 +676,8 @@ private:
     // A disconnect can interrupt CONNECTED before it notifies the Agent. Resume that state on
     // reconnect so the Agent can start AP autoconfiguration.
     bool m_reconnect_pending_connection = false;
+    // Earliest time the CONNECTED state may retry handle_backhaul_connect() after it failed.
+    std::chrono::steady_clock::time_point m_backhaul_connect_retry_at{};
     std::string m_preferred_wired_candidate_iface;
     std::chrono::steady_clock::time_point m_next_wired_controller_probe_time =
         std::chrono::steady_clock::time_point::min();
@@ -481,22 +692,23 @@ private:
     bool m_topology_task_initialized = false; ///< Topology task is ready to receive FDB events.
 
     // state switch mechanism
-    const int SELECT_TIMEOUT_MSC                      = 500;
-    const int DEVICE_QUERY_RESPONSE_TIMEOUT_SECONDS   = 3;
-    const int WAIT_FOR_SCAN_RESULTS_TIMEOUT_SECONDS   = 20;
-    const int WPA_ATTACH_TIMEOUT_SECONDS              = 5;
-    const int CONNECTING_TO_MASTER_TIMEOUT_SECONDS    = 30;
-    const int MAX_FAILED_SCAN_ATTEMPTS                = 3;
-    const int MAX_FAILED_ROAM_SCAN_ATTEMPTS           = 4;
-    const int MAX_FAILED_DHCP_ATTEMPTS                = 2;
-    const int MAX_WIRELESS_ASSOCIATE_TIMEOUT_SECONDS  = 10;
-    const int MAX_WIRELESS_ASSOCIATE_3ADDR_ATTEMPTS   = 2;
-    const int MAX_ETH_FAILED_ATTEMPTS                 = 14;
-    const int POLL_TIMER_TIMEOUT_MS                   = 1000;
-    const int WIRELESS_WAIT_FOR_RECONNECT_TIMEOUT     = 30;
-    const int RSSI_POLL_INTERVAL_MS                   = 1000;
-    const int STATE_WAIT_ENABLE_TIMEOUT_SECONDS       = 600;
-    const int STATE_WAIT_WPS_TIMEOUT_SECONDS          = 120;
+    const int SELECT_TIMEOUT_MSC                     = 500;
+    const int DEVICE_QUERY_RESPONSE_TIMEOUT_SECONDS  = 3;
+    const int WAIT_FOR_SCAN_RESULTS_TIMEOUT_SECONDS  = 20;
+    const int WPA_ATTACH_TIMEOUT_SECONDS             = 5;
+    const int CONNECTING_TO_MASTER_TIMEOUT_SECONDS   = 30;
+    const int MAX_FAILED_SCAN_ATTEMPTS               = 3;
+    const int MAX_FAILED_ROAM_SCAN_ATTEMPTS          = 4;
+    const int MAX_FAILED_DHCP_ATTEMPTS               = 2;
+    const int MAX_WIRELESS_ASSOCIATE_TIMEOUT_SECONDS = 10;
+    const int MAX_WIRELESS_ASSOCIATE_3ADDR_ATTEMPTS  = 2;
+    const int MAX_ETH_FAILED_ATTEMPTS                = 14;
+    const int POLL_TIMER_TIMEOUT_MS                  = 1000;
+    const int WIRELESS_WAIT_FOR_RECONNECT_TIMEOUT    = 30;
+    const int RSSI_POLL_INTERVAL_MS                  = 1000;
+    const int STATE_WAIT_ENABLE_TIMEOUT_SECONDS      = 600;
+    const int STATE_WAIT_WPS_TIMEOUT_SECONDS         = 120;
+
     const int AP_BLACK_LIST_TIMEOUT_SECONDS           = 120;
     const int AP_BLACK_LIST_FAILED_ATTEMPTS_THRESHOLD = 2;
     const int INTERFACE_BRING_UP_TIMEOUT_SECONDS      = 600;
@@ -575,7 +787,16 @@ public:
         sMacAddr radio_mac;       /**< Radio ID (= radio MAC address) */
         std::string hostap_iface; /**< Name of the radio interface */
         std::string sta_iface;    /**< Name of the bSTA interface on the radio (if any) */
-        uint8_t primary_channel;  /**< Primary Channel of the radio */
+#if defined(USE_PRPLMESH_WHM)
+        /// DPP attachment generation of the bSTA HAL; changes on every HAL attach.
+        uint64_t dpp_attachment_generation = 0;
+        /// No DPP chirp before this time (HAL attach + DPP_CHIRP_EP_SETTLE_SECONDS). The attach
+        /// writes the EndPoint (Enable, MultiAPProfile); a pWHM commit during the chirp
+        /// reconfigures wpa_supplicant, which drops the runtime DPP settings. Too soon after
+        /// those writes can leave a broken fronthaul object; the settle delay avoids that.
+        std::chrono::steady_clock::time_point dpp_chirp_not_before{};
+#endif
+        uint8_t primary_channel; /**< Primary Channel of the radio */
         std::shared_ptr<bwl::sta_wlan_hal> sta_wlan_hal;
         std::vector<int> sta_hal_ext_events = {beerocks::net::FileDescriptor::invalid_descriptor};
         int sta_hal_int_events              = beerocks::net::FileDescriptor::invalid_descriptor;

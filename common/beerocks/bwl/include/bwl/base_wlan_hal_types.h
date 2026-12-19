@@ -29,7 +29,9 @@ enum class HALType {
 
     AccessPoint,
     Monitor,
-    Station
+    Station,
+    // TODO: PPM-4425 not a radio HAL; replace with an Agent-level DPP relay client.
+    Slave
 };
 
 enum class IfaceType {
@@ -260,6 +262,8 @@ struct hal_conf_t {
     bool is_repeater         = false;
     bool certification_mode  = false;
     uint8_t multi_ap_profile = MULTIAP_PROFILE_2;
+    /// Agent EnableDPPOnboarding: fronthaul VAPs may be set to DPP Role=Relay.
+    bool enable_dpp_onboarding = false;
 };
 
 //sta_wlan_hal
@@ -415,19 +419,6 @@ typedef struct {
     sMacAddr bssid;              // BSSID of the affiliated link
     eAffiliatedLinkAction action;
 } sACTION_APMANAGER_AFFILIATED_LINK_CHANGED_NOTIFICATION;
-
-typedef struct {
-    char hash[65];
-    sMacAddr enrollee_mac;
-} sACTION_APMANAGER_DPP_PRESENCE_ANNOUNCEMENT;
-
-typedef struct {
-    sMacAddr enrollee_mac;
-} sACTION_APMANAGER_DPP_AUTHENTICATION_RESPONSE;
-
-typedef struct {
-    sMacAddr enrollee_mac;
-} sACTION_APMANAGER_DPP_CONFIGURATION_REQUEST;
 
 typedef struct {
     sClientAssociationParams params;

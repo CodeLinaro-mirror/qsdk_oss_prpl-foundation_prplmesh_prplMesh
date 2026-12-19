@@ -84,6 +84,7 @@ class cACTION_APMANAGER_CONFIGURE : public BaseClass
         uint8_t& channel();
         uint8_t& certification_mode();
         uint8_t& multi_ap_profile();
+        uint8_t& enable_dpp_onboarding();
         uint8_t& clients_measurement_mode();
         sFronthaulIface& bridge_iface();
         uint16_t& hostapd_ctrl_path_length();
@@ -105,6 +106,7 @@ class cACTION_APMANAGER_CONFIGURE : public BaseClass
         uint8_t* m_channel = nullptr;
         uint8_t* m_certification_mode = nullptr;
         uint8_t* m_multi_ap_profile = nullptr;
+        uint8_t* m_enable_dpp_onboarding = nullptr;
         uint8_t* m_clients_measurement_mode = nullptr;
         sFronthaulIface* m_bridge_iface = nullptr;
         uint16_t* m_hostapd_ctrl_path_length = nullptr;
@@ -1713,6 +1715,27 @@ class cACTION_APMANAGER_BSS_SET_QOS_MANAGEMENT_REQUEST : public BaseClass
         sMacAddr* m_bssid = nullptr;
         uint8_t* m_mscs_enable = nullptr;
         uint8_t* m_scs_enable = nullptr;
+};
+
+class cACTION_APMANAGER_SET_DPP_ONBOARDING_REQUEST : public BaseClass
+{
+    public:
+        cACTION_APMANAGER_SET_DPP_ONBOARDING_REQUEST(uint8_t* buff, size_t buff_len, bool parse = false);
+        explicit cACTION_APMANAGER_SET_DPP_ONBOARDING_REQUEST(std::shared_ptr<BaseClass> base, bool parse = false);
+        ~cACTION_APMANAGER_SET_DPP_ONBOARDING_REQUEST();
+
+        static eActionOp_APMANAGER get_action_op(){
+            return (eActionOp_APMANAGER)(ACTION_APMANAGER_SET_DPP_ONBOARDING_REQUEST);
+        }
+        uint8_t& enable();
+        void class_swap() override;
+        bool finalize() override;
+        static size_t get_initial_size();
+
+    private:
+        bool init();
+        eActionOp_APMANAGER* m_action_op = nullptr;
+        uint8_t* m_enable = nullptr;
 };
 
 }; // close namespace: beerocks_message

@@ -33,7 +33,7 @@
 #include <tlvf/wfa_map/tlvClientInfo.h>
 #include <tlvf/wfa_map/tlvClientSecurityContext.h>
 #include <tlvf/wfa_map/tlvDppCceIndication.h>
-#include <tlvf/wfa_map/tlvDppChirpValue.h>
+#include <tlvf/wfa_map/tlvProfile2ErrorCode.h>
 #include <tlvf/wfa_map/tlvProfile2ReasonCode.h>
 #include <tlvf/wfa_map/tlvProfile2StatusCode.h>
 #include <tlvf/wfa_map/tlvQoSManagementDescriptor.h>
@@ -837,7 +837,28 @@ void ApManager::handle_dpp_cce_indication_message(ieee1905_1::CmduMessageRx &cmd
                    << " does not contain CCE Indication TLV";
         return;
     }
-    ap_wlan_hal->set_cce_indication(dpp_cce_indication_tlv->advertise_cee());
+    const auto advertise_cce = dpp_cce_indication_tlv->advertise_cee();
+    if (ap_wlan_hal->set_cce_indication(advertise_cce) || !advertise_cce) {
+        return;
+    }
+
+    // EasyMesh 5.3.4: if the CCE cannot be included on all fronthaul BSSs, respond with an
+    // Error Response carrying a Profile-2 Error Code TLV with Reason Code 0x0D.
+    LOG(WARNING) << "DPP CCE Indication mid=" << std::hex << mid << std::dec
+                 << ": CCE ENABLE not applied on all fronthaul BSSs of " << m_iface
+                 << ", sending Error Response (Reason Code 0x0D)";
+    if (!cmdu_tx.create(0, ieee1905_1::eMessageType::ERROR_RESPONSE_MESSAGE)) {
+        LOG(ERROR) << "cmdu creation of type ERROR_RESPONSE_MESSAGE failed";
+        return;
+    }
+    auto error_code_tlv = cmdu_tx.addClass<wfa_map::tlvProfile2ErrorCode>();
+    if (!error_code_tlv) {
+        LOG(ERROR) << "addClass wfa_map::tlvProfile2ErrorCode failed";
+        return;
+    }
+    error_code_tlv->reason_code() =
+        wfa_map::tlvProfile2ErrorCode::eReasonCode::DPP_ONBOARDING_NOT_SUPPORTED;
+    send_cmdu(cmdu_tx);
 }
 
 void ApManager::handle_direct_encap_dpp_message(ieee1905_1::CmduMessageRx &cmdu_rx)
@@ -851,7 +872,9 @@ void ApManager::handle_direct_encap_dpp_message(ieee1905_1::CmduMessageRx &cmdu_
         return;
     }
 
-    // forwarding of dpp authentication response message to BWL layer to be implemented.
+    // TODO: FEAT-268 - Agent side of Direct Encap DPP: forward the tlvDppMessage frame to BWL
+    // and send DIRECT_ENCAP_DPP_MESSAGE replies back to the Controller.
+    // Ethernet Direct Encap is not the TCP last-hop (hostapd↔pWHM :8908).
 }
 
 void ApManager::handle_virtual_bss_request(ieee1905_1::CmduMessageRx &cmdu_rx)
@@ -1253,12 +1276,13 @@ void ApManager::handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx)
         }
 
         bwl::hal_conf_t hal_conf;
-        hal_conf.ap_acs_enabled     = config->channel() == 0;
-        hal_conf.certification_mode = config->certification_mode();
-        hal_conf.multi_ap_profile   = config->multi_ap_profile();
-        hal_conf.wpa_ctrl_path      = config->hostapd_ctrl_path_str();
-        m_clients_measurement_mode  = config->clients_measurement_mode();
-        m_bridge_iface              = config->bridge_iface().iface_name;
+        hal_conf.ap_acs_enabled        = config->channel() == 0;
+        hal_conf.certification_mode    = config->certification_mode();
+        hal_conf.multi_ap_profile      = config->multi_ap_profile();
+        hal_conf.enable_dpp_onboarding = config->enable_dpp_onboarding();
+        hal_conf.wpa_ctrl_path         = config->hostapd_ctrl_path_str();
+        m_clients_measurement_mode     = config->clients_measurement_mode();
+        m_bridge_iface                 = config->bridge_iface().iface_name;
 
         for (size_t index = 0; index < config->monitored_vap_ifaces_size(); ++index) {
             auto monitored_vap = config->monitored_vap_ifaces(index);
@@ -2340,6 +2364,22 @@ void ApManager::handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx)
             return;
         }
         ap_wlan_hal->set_primary_vlan_id(request->primary_vlan_id());
+        break;
+    }
+    case beerocks_message::ACTION_APMANAGER_SET_DPP_ONBOARDING_REQUEST: {
+        auto request =
+            beerocks_header
+                ->addClass<beerocks_message::cACTION_APMANAGER_SET_DPP_ONBOARDING_REQUEST>();
+        if (!request) {
+            LOG(ERROR) << "addClass has failed";
+            return;
+        }
+        const bool enable = (request->enable() != 0);
+        LOG(INFO) << "ACTION_APMANAGER_SET_DPP_ONBOARDING_REQUEST enable=" << enable;
+        if (!ap_wlan_hal->set_dpp_onboarding(enable)) {
+            LOG(ERROR) << "Failed to apply DPP onboarding=" << enable << " on "
+                       << ap_wlan_hal->get_iface_name();
+        }
         break;
     }
     case beerocks_message::ACTION_APMANAGER_SET_MAP_CONTROLLER_PROFILE: {
@@ -3845,80 +3885,8 @@ bool ApManager::hal_event_handler(bwl::base_wlan_hal::hal_event_ptr_t event_ptr)
         // Send the mismatched message
         send_cmdu(cmdu_tx);
     } break;
-    case Event::DPP_PRESENCE_ANNOUNCEMENT: {
-        LOG(DEBUG) << "DPP Presence Announcement";
-        auto dpp_presence = static_cast<bwl::sACTION_APMANAGER_DPP_PRESENCE_ANNOUNCEMENT *>(data);
-
-        auto cmdu_tx_header =
-            cmdu_tx.create(0, ieee1905_1::eMessageType::CHIRP_NOTIFICATION_MESSAGE);
-        if (!cmdu_tx_header) {
-            LOG(ERROR) << "cmdu creation of type CHIRP_NOTIFICATION_MESSAGE failed!";
-            return false;
-        }
-
-        auto chirp_value_tlv = cmdu_tx.addClass<wfa_map::tlvDppChirpValue>();
-        if (!chirp_value_tlv) {
-            LOG(ERROR) << "addClass wfa_map::tlvDppChirpValue!";
-            return false;
-        }
-
-        chirp_value_tlv->set_hash(dpp_presence->hash, sizeof(dpp_presence->hash));
-        chirp_value_tlv->hash_length() = sizeof(dpp_presence->hash);
-        // establish
-        chirp_value_tlv->flags().hash_validity                = true;
-        chirp_value_tlv->flags().enrollee_mac_address_present = true;
-        chirp_value_tlv->set_dest_sta_mac(dpp_presence->enrollee_mac);
-        send_cmdu(cmdu_tx);
-    } break;
-    case Event::DPP_AUTHENTICATION_RESPONSE: {
-        LOG(DEBUG) << "DPP Authentication Response";
-        auto dpp_authentication_response =
-            static_cast<bwl::sACTION_APMANAGER_DPP_AUTHENTICATION_RESPONSE *>(data);
-
-        auto cmdu_tx_header =
-            cmdu_tx.create(0, ieee1905_1::eMessageType::PROXIED_ENCAP_DPP_MESSAGE);
-        if (!cmdu_tx_header) {
-            LOG(ERROR) << "cmdu creation of type PROXIED_ENCAP_DPP_MESSAGE failed!";
-            return false;
-        }
-
-        auto encap_1905_dpp_tlv = cmdu_tx.addClass<wfa_map::tlv1905EncapDpp>();
-        if (!encap_1905_dpp_tlv) {
-            LOG(ERROR) << "addClass wfa_map::tlv1905EncapDpp!";
-            return false;
-        }
-
-        encap_1905_dpp_tlv->frame_type() =
-            wfa_map::tlv1905EncapDpp::eFrameType::DPP_AUTHENTICATION_RESPONSE;
-        encap_1905_dpp_tlv->frame_flags().dpp_frame_indicator          = false;
-        encap_1905_dpp_tlv->frame_flags().enrollee_mac_address_present = true;
-        encap_1905_dpp_tlv->set_dest_sta_mac(dpp_authentication_response->enrollee_mac);
-        send_cmdu(cmdu_tx);
-    } break;
-    case Event::DPP_CONFIGURATION_REQUEST: {
-        LOG(DEBUG) << "DPP Configuration Request";
-        auto dpp_configuration_request =
-            static_cast<bwl::sACTION_APMANAGER_DPP_CONFIGURATION_REQUEST *>(data);
-
-        auto cmdu_tx_header =
-            cmdu_tx.create(0, ieee1905_1::eMessageType::PROXIED_ENCAP_DPP_MESSAGE);
-        if (!cmdu_tx_header) {
-            LOG(ERROR) << "cmdu creation of type PROXIED_ENCAP_DPP_MESSAGE failed!";
-            return false;
-        }
-
-        auto encap_1905_dpp_tlv = cmdu_tx.addClass<wfa_map::tlv1905EncapDpp>();
-        if (!encap_1905_dpp_tlv) {
-            LOG(ERROR) << "addClass wfa_map::tlv1905EncapDpp!";
-            return false;
-        }
-
-        encap_1905_dpp_tlv->frame_type() = wfa_map::tlv1905EncapDpp::eFrameType::DPP_GAS_FRAME;
-        encap_1905_dpp_tlv->frame_flags().dpp_frame_indicator          = true;
-        encap_1905_dpp_tlv->frame_flags().enrollee_mac_address_present = true;
-        encap_1905_dpp_tlv->set_dest_sta_mac(dpp_configuration_request->enrollee_mac);
-        send_cmdu(cmdu_tx);
-    } break;
+    // DPP Presence Announcement / Auth Response / Config Request are not BWL events: the
+    // agent builds Chirp Notification and Proxied Encap DPP messages in dpp_agent_task.cpp.
     // Unhandled events
     default:
         LOG(ERROR) << "Unhandled event: " << int(event);
