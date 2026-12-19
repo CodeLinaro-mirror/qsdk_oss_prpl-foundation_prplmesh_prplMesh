@@ -13,6 +13,16 @@ rm -f /var/log/messages && syslog-ng-ctl reload
 sh /etc/init.d/ssh-server stop || true
 rm -f /etc/rc.d/S*ssh-server
 
+# tr181-firewall drops IPv4 entering br-lan/br-guest with a source outside the default LAN/guest
+# subnet, even when it is only bridged, and leaves its rules in place when it is stopped. While it
+# still runs, disable its IPv4 spoofing protection and wait until it has removed its DROP rules.
+if ls /etc/rc.d/S*tr181-firewall >/dev/null 2>&1; then
+    ubus -t 30 wait_for Firewall || true
+    ba-cli 'Firewall.InterfaceSetting.[Alias == "lan"].IPv4SpoofingProtection=0' || true
+    ba-cli 'Firewall.InterfaceSetting.[Alias == "guest"].IPv4SpoofingProtection=0' || true
+    timeout 10 sh -c "while iptables -t raw -S PREROUTING_Spoofing | grep -q -- '-j DROP'; do sleep 1; done" || true
+fi
+
 # Stop and disable the firewall:
 sh /etc/init.d/tr181-firewall stop || true
 rm -f /etc/rc.d/S*tr181-firewall
