@@ -48,7 +48,13 @@ const uint8_t k_alg_p384[] = {0x30, 0x10, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x
 const uint8_t k_alg_p521[] = {0x30, 0x10, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d,
                               0x02, 0x01, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x23};
 
-/** DER AlgorithmIdentifier of curve. Unknown values fall back to P-256. */
+/**
+ * @brief Get the DER AlgorithmIdentifier of a curve.
+ *
+ * @param[in] curve Curve to look up. Unknown values map to P-256.
+ * @param[out] der Points to a static DER buffer.
+ * @param[out] len Length of der in bytes.
+ */
 void algorithm_id(EcCurve curve, const uint8_t *&der, size_t &len)
 {
     switch (curve) {
@@ -68,7 +74,12 @@ void algorithm_id(EcCurve curve, const uint8_t *&der, size_t &len)
     }
 }
 
-/** Append a DER length field (short form, or long form up to 0xffff). */
+/**
+ * @brief Append a DER length in short or long form.
+ *
+ * @param[in,out] out Buffer to append to.
+ * @param[in] len Length to encode. At most 0xffff.
+ */
 void append_der_length(std::vector<uint8_t> &out, size_t len)
 {
     if (len < 0x80) {
@@ -83,7 +94,12 @@ void append_der_length(std::vector<uint8_t> &out, size_t len)
     }
 }
 
-/** Value of one hex digit (either case), or -1 if ch is not a hex digit. */
+/**
+ * @brief Map a hex digit to its value.
+ *
+ * @param[in] ch Hex digit, upper or lower case.
+ * @return The value, or -1 when ch is not a hex digit.
+ */
 int hex_value(char ch)
 {
     if (ch >= '0' && ch <= '9') {
@@ -98,7 +114,13 @@ int hex_value(char ch)
     return -1;
 }
 
-/** Strict hex decode: even length, hex digits only. out is empty on failure. */
+/**
+ * @brief Strict hex decode: even length, hex digits only.
+ *
+ * @param[in] hex Text to decode.
+ * @param[out] out Decoded bytes. Wiped and empty on failure.
+ * @return true on success, false otherwise.
+ */
 bool from_hex(const std::string &hex, std::vector<uint8_t> &out)
 {
     out.clear();
@@ -118,7 +140,13 @@ bool from_hex(const std::string &hex, std::vector<uint8_t> &out)
     return true;
 }
 
-/** Lower-case hex of len bytes of data. */
+/**
+ * @brief Encode bytes as lower-case hex.
+ *
+ * @param[in] data Bytes to encode.
+ * @param[in] len Number of bytes.
+ * @return The hex text, two digits per byte.
+ */
 std::string to_hex(const uint8_t *data, size_t len)
 {
     static const char digits[] = "0123456789abcdef";
@@ -131,7 +159,14 @@ std::string to_hex(const uint8_t *data, size_t len)
     return out;
 }
 
-/** Curve of an EC key, or false for non-EC keys and unsupported curves. */
+/**
+ * @brief Get the curve of an EC key.
+ *
+ * @param[in] key Key to inspect. May be null.
+ * @param[out] curve Curve of the key. Unchanged on failure.
+ * @return true on success, false for a null or non-EC key or an unsupported
+ * curve.
+ */
 bool key_curve(EVP_PKEY *key, EcCurve &curve)
 {
     if (!key || EVP_PKEY_base_id(key) != EVP_PKEY_EC) {
@@ -159,7 +194,14 @@ bool key_curve(EVP_PKEY *key, EcCurve &curve)
 #endif
 }
 
-/** OpenSSL key check. Also checks the private part when the key has one. */
+/**
+ * @brief Run the OpenSSL key check.
+ *
+ * @param[in] key EC key to check.
+ * @param[in] with_private true to also check the private part. OpenSSL 1.1
+ * always checks the private part when the key has one.
+ * @return true if the key passes the check, false otherwise.
+ */
 bool key_is_valid(EVP_PKEY *key, bool with_private)
 {
 #if OPENSSL_VERSION_NUMBER < 0x30000000L
@@ -176,7 +218,14 @@ bool key_is_valid(EVP_PKEY *key, bool with_private)
 #endif
 }
 
-/** X || Y of the public point, each zero-padded to coord_len. */
+/**
+ * @brief Read the public point as X || Y.
+ *
+ * @param[in] key EC key to read.
+ * @param[in] coord_len Length in bytes of one coordinate on the curve of key.
+ * @param[out] xy X || Y, each zero-padded to coord_len. Empty on failure.
+ * @return true on success, false otherwise.
+ */
 bool read_xy(EVP_PKEY *key, size_t coord_len, std::vector<uint8_t> &xy)
 {
     xy.clear();
@@ -559,4 +608,3 @@ bool EcKey::same_public_key(const EcKey &other) const
 
 } // namespace crypto
 } // namespace mapf
-

@@ -21,11 +21,16 @@
 namespace mapf {
 namespace crypto {
 
-/** Deleter for EvpPkeyPtr. */
+/** @brief unique_ptr deleter that frees an EVP_PKEY. */
 struct EvpPkeyDeleter {
-    /** Free key with EVP_PKEY_free(). Null is allowed. */
+    /**
+     * @brief Free the key with EVP_PKEY_free().
+     *
+     * @param[in] key Key to free. May be null.
+     */
     void operator()(EVP_PKEY *key) const noexcept;
 };
+/** @brief Owning pointer to an EVP_PKEY. */
 using EvpPkeyPtr = std::unique_ptr<EVP_PKEY, EvpPkeyDeleter>;
 
 /** Elliptic curves allowed for DPP keys. */
@@ -79,6 +84,11 @@ bool curve_from_nid(int nid, EcCurve &curve);
  */
 class EcKey {
 public:
+    /**
+     * @brief Encoding of the public point in a SubjectPublicKeyInfo.
+     *
+     * Compressed is 0x02/0x03 || X, Uncompressed is 0x04 || X || Y.
+     */
     enum class PointFormat : uint8_t { Compressed, Uncompressed };
     // Enum AutoPrint generated code snippet begining- DON'T EDIT!
     // clang-format off
@@ -101,15 +111,30 @@ public:
      *
      * The key is kept only if it is an EC key on a supported curve. Otherwise
      * the EcKey is empty and the key is freed.
+     *
+     * @param[in] key Key to adopt.
      */
     explicit EcKey(EvpPkeyPtr key);
 
+    /** @brief Move constructor; the moved-from key is left empty. */
     EcKey(EcKey &&) = default;
+
+    /**
+     * @brief Move assignment; the moved-from key is left empty.
+     *
+     * @return This key.
+     */
     EcKey &operator=(EcKey &&) = default;
     EcKey(const EcKey &)       = delete;
     EcKey &operator=(const EcKey &) = delete;
 
-    /** @brief Generate a new key pair on curve. */
+    /**
+     * @brief Generate a new key pair.
+     *
+     * @param[in] curve Curve of the new key.
+     * @param[out] out New key pair. Empty on failure.
+     * @return true on success, false otherwise.
+     */
     static bool generate(EcCurve curve, EcKey &out);
 
     /**
@@ -118,6 +143,11 @@ public:
      * Strict: even length, hex digits only, no trailing bytes, key on curve and
      * passing the OpenSSL key check. Temporaries are wiped. This is the format
      * the Agent key store and the Controller already persist.
+     *
+     * @param[in] curve Curve the key must be on.
+     * @param[in] hex Hex of the DER ECPrivateKey.
+     * @param[out] out Loaded key pair. Empty on failure.
+     * @return true on success, false otherwise.
      */
     static bool from_private_hex(EcCurve curve, const std::string &hex, EcKey &out);
 
@@ -125,36 +155,93 @@ public:
      * @brief Load a public key from a DER SubjectPublicKeyInfo.
      *
      * Accepts compressed and uncompressed points. No trailing bytes allowed.
+     *
+     * @param[in] der DER SubjectPublicKeyInfo.
+     * @param[in] len Length of der in bytes.
+     * @param[out] out Loaded public key. Empty on failure.
+     * @return true on success, false otherwise.
      */
     static bool from_public_der(const uint8_t *der, size_t len, EcKey &out);
 
-    /** @brief Load a public key from X || Y (2 * coord_len bytes). */
+    /**
+     * @brief Load a public key from X || Y.
+     *
+     * @param[in] curve Curve of the key.
+     * @param[in] xy X || Y, each coordinate coord_len bytes.
+     * @param[in] len Length of xy in bytes. Must be 2 * coord_len.
+     * @param[out] out Loaded public key. Empty on failure.
+     * @return true on success, false otherwise.
+     */
     static bool from_public_xy(EcCurve curve, const uint8_t *xy, size_t len, EcKey &out);
-    /** @brief true if the EcKey holds a key. */
+
+    /**
+     * @brief Check whether the EcKey holds a key.
+     *
+     * @return true if it holds a key, false when it is empty.
+     */
     explicit operator bool() const { return static_cast<bool>(m_key); }
 
-    /** @brief Non-owning access for OpenSSL calls. Null when empty. */
+    /**
+     * @brief Non-owning access for OpenSSL calls.
+     *
+     * @return The key, or nullptr when the EcKey is empty.
+     */
     EVP_PKEY *get() const { return m_key.get(); }
 
-    /** @brief Give up ownership. The EcKey is empty afterwards. */
+    /**
+     * @brief Give up ownership. The EcKey is empty afterwards.
+     *
+     * @return The key, or an empty pointer when the EcKey was empty.
+     */
     EvpPkeyPtr release();
 
-    /** @brief Curve of the key. Only meaningful when the key is not empty. */
+    /**
+     * @brief Get the curve of the key.
+     *
+     * @return Curve of the key. Only meaningful when the key is not empty.
+     */
     EcCurve curve() const { return m_curve; }
 
-    /** @brief true if the key holds a private part, false for a public-only key. */
+    /**
+     * @brief Check whether the key has a private part.
+     *
+     * @return true if it has one, false when it has not or the EcKey is empty.
+     */
     bool has_private_key() const;
 
-    /** @brief Hex of the DER ECPrivateKey. The caller must wipe out. */
+    /**
+     * @brief Export the private key as hex of its DER ECPrivateKey.
+     *
+     * @param[out] out Hex of the DER ECPrivateKey. Wiped first, empty on
+     * failure. The caller must wipe it with secure_clear() after use.
+     * @return true on success, false when there is no private part or the
+     * encoding fails.
+     */
     bool private_hex(std::string &out) const;
 
-    /** @brief DER SubjectPublicKeyInfo with the requested point format. */
+    /**
+     * @brief Export the public key as a DER SubjectPublicKeyInfo.
+     *
+     * @param[in] format Encoding of the public point.
+     * @param[out] out DER SubjectPublicKeyInfo. Empty on failure.
+     * @return true on success, false when the EcKey is empty.
+     */
     bool public_der(PointFormat format, std::vector<uint8_t> &out) const;
 
-    /** @brief X || Y, each zero-padded to coord_len. */
+    /**
+     * @brief Export the public point as X || Y.
+     *
+     * @param[out] out X || Y, each zero-padded to coord_len. Empty on failure.
+     * @return true on success, false when the EcKey is empty.
+     */
     bool public_xy(std::vector<uint8_t> &out) const;
 
-    /** @brief X, zero-padded to coord_len. */
+    /**
+     * @brief Export the X coordinate of the public point.
+     *
+     * @param[out] out X, zero-padded to coord_len. Empty on failure.
+     * @return true on success, false when the EcKey is empty.
+     */
     bool public_x(std::vector<uint8_t> &out) const;
 
     /**
@@ -162,10 +249,19 @@ public:
      *
      * This is the DPP bootstrapping key hash for the compressed form that DPP
      * devices publish in their URI.
+     *
+     * @param[out] out 32-byte hash. Empty on failure.
+     * @return true on success, false when the EcKey is empty.
      */
     bool public_key_hash(std::vector<uint8_t> &out) const;
 
-    /** @brief true if both keys are set, on the same curve, with the same point. */
+    /**
+     * @brief Compare the public points of two keys.
+     *
+     * @param[in] other Key to compare with.
+     * @return true if both keys are set, on the same curve, with the same
+     * point, false otherwise.
+     */
     bool same_public_key(const EcKey &other) const;
 
     /**
@@ -186,12 +282,11 @@ public:
     static bool private_hex_of(EVP_PKEY *key, std::string &out);
     /** @} */
 private:
-    EvpPkeyPtr m_key;
-    EcCurve m_curve = EcCurve::P256;
+    EvpPkeyPtr m_key;                ///< Owned key. Null when the EcKey is empty
+    EcCurve m_curve = EcCurve::P256; ///< Curve of m_key
 };
 
 } // namespace crypto
 } // namespace mapf
 
 #endif // MAPF_COMMON_EC_KEY_H_
-

@@ -29,20 +29,6 @@ namespace {
 constexpr mode_t k_owner_only = S_IRUSR | S_IWUSR;
 
 /**
- * @brief Overwrite a buffer with zeros through a volatile pointer.
- *
- * @param[out] data Buffer to wipe.
- * @param[in] size Size of data in bytes.
- */
-void secure_zero(void *data, size_t size)
-{
-    auto *bytes = static_cast<volatile unsigned char *>(data);
-    while (size-- > 0) {
-        *bytes++ = 0;
-    }
-}
-
-/**
  * @brief Build an error message from an errno value.
  *
  * @param[in] what Action that failed, e.g. "cannot open".
@@ -298,4 +284,3 @@ const char *to_string(SecureFile::eReadResult result)
 }
 
 } // namespace beerocks
-
