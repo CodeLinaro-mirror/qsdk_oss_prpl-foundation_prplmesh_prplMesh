@@ -28,6 +28,7 @@ class TestableDppOnboardingTask : public son::dpp_onboarding_task {
 public:
     using son::dpp_onboarding_task::dpp_onboarding_task;
     using son::dpp_onboarding_task::handle_event;
+    using son::dpp_onboarding_task::wifi_backhaul_hold;
     using son::dpp_onboarding_task::work;
 
     /**
@@ -104,6 +105,20 @@ protected:
     }
 
     /**
+     * @brief Add an Agent whose backhaul topology_task recorded as Wi-Fi.
+     *
+     * @param[in] al_mac AL MAC address of the Agent.
+     * @return The Agent, so the test can change its backhaul later.
+     */
+    std::shared_ptr<prplmesh::controller::db::Agent>
+    add_wifi_backhaul_agent(const std::string &al_mac)
+    {
+        auto agent = m_database->m_agents.add(tlvf::mac_from_string(al_mac));
+        agent->backhaul.backhaul_iface_type = beerocks::IFACE_TYPE_WIFI_UNSPECIFIED;
+        return agent;
+    }
+
+    /**
      * @brief Mark an entry onboarded, as dpp_protocol_task does before pushing CONF_RECEIVED.
      *
      * @param[in] alias Alias of the bootstrap entry to mark.
@@ -143,7 +158,7 @@ protected:
     DppOnboardingTaskCceDisabledTest() { m_enable_dpp_cce = false; }
 };
 
-// EnableDPPCCE=false: no CCE until the first URI is stored, then it is never withdrawn.
+// EnableDPPCCE=false: CCE is desired only while a URI is stored.
 TEST_F(DppOnboardingTaskCceDisabledTest, cce_waits_for_first_uri)
 {
     m_task->work();
@@ -157,21 +172,88 @@ TEST_F(DppOnboardingTaskCceDisabledTest, cce_waits_for_first_uri)
     EXPECT_TRUE(m_task->is_cce_desired());
     ASSERT_TRUE(m_database->remove_dpp_bootstrap_info("enrollee1"));
     m_task->work();
+    EXPECT_FALSE(m_task->is_cce_desired());
+}
+
+// EnableDPPCCE set to false at runtime withdraws the CCE; setting it back re-enables it.
+TEST_F(DppOnboardingTaskTest, runtime_disable_withdraws_cce)
+{
+    m_task->work();
+    EXPECT_TRUE(m_task->is_cce_desired());
+    m_database->settings_enable_dpp_cce(false);
+    m_task->work();
+    EXPECT_FALSE(m_task->is_cce_desired());
+    // A joining agent gets DISABLE and does not re-enable it.
+    m_task->send_cce_to_agent(tlvf::mac_from_string("02:00:00:00:00:01"));
+    EXPECT_FALSE(m_task->is_cce_desired());
+    m_database->settings_enable_dpp_cce(true);
+    m_task->work();
     EXPECT_TRUE(m_task->is_cce_desired());
 }
 
+// EnableDPPCCE set to false at runtime keeps the CCE while a URI is stored.
+TEST_F(DppOnboardingTaskTest, runtime_disable_keeps_cce_with_uri)
+{
+    add_uri("enrollee1", "KEY1");
+    m_task->work();
+    m_database->settings_enable_dpp_cce(false);
+    m_task->work();
+    EXPECT_TRUE(m_task->is_cce_desired());
+    ASSERT_TRUE(m_database->remove_dpp_bootstrap_info("enrollee1"));
+    m_task->work();
+    EXPECT_FALSE(m_task->is_cce_desired());
+}
+
 // EnableDPPCCE=false: an Agent with a Wi-Fi backhaul enables CCE without any URI
-// (EasyMesh 5.3.10.2), and it stays enabled.
+// (EasyMesh 5.3.10.2), and it stays enabled while that backhaul lasts.
 TEST_F(DppOnboardingTaskCceDisabledTest, wifi_backhaul_enables_cce_without_uri)
 {
     m_task->work();
     EXPECT_FALSE(m_task->is_cce_desired());
+    add_wifi_backhaul_agent("02:00:00:00:00:01");
     m_task->event_received(son::dpp_onboarding_task::WIFI_BACKHAUL_OBSERVED);
     m_task->execute();
     EXPECT_TRUE(m_task->is_cce_desired());
     m_task->work();
     EXPECT_TRUE(m_task->is_cce_desired());
     EXPECT_EQ(0U, m_database->get_dpp_bootstrap_info_count());
+}
+
+// EnableDPPCCE set to false at runtime does not withdraw the CCE while an Agent has a Wi-Fi
+// backhaul (EasyMesh 5.3.10.2).
+TEST_F(DppOnboardingTaskTest, runtime_disable_keeps_cce_with_wifi_backhaul)
+{
+    m_task->work();
+    add_wifi_backhaul_agent("02:00:00:00:00:01");
+    m_task->event_received(son::dpp_onboarding_task::WIFI_BACKHAUL_OBSERVED);
+    m_task->execute();
+    m_database->settings_enable_dpp_cce(false);
+    m_task->work();
+    EXPECT_TRUE(m_task->is_cce_desired());
+}
+
+// EnableDPPCCE=false: the CCE is withdrawn once the last Wi-Fi backhaul is gone for the hold time.
+TEST_F(DppOnboardingTaskCceDisabledTest, wifi_backhaul_gone_withdraws_cce)
+{
+    auto agent = add_wifi_backhaul_agent("02:00:00:00:00:01");
+    m_task->work();
+    EXPECT_TRUE(m_task->is_cce_desired());
+
+    // Within the hold time a Topology Response reporting Ethernet does not withdraw it.
+    agent->backhaul.backhaul_iface_type = beerocks::IFACE_TYPE_ETHERNET;
+    m_task->work();
+    EXPECT_TRUE(m_task->is_cce_desired());
+
+    m_task->wifi_backhaul_hold = std::chrono::milliseconds(0);
+    m_task->work();
+    EXPECT_FALSE(m_task->is_cce_desired());
+
+    agent->backhaul.backhaul_iface_type = beerocks::IFACE_TYPE_WIFI_UNSPECIFIED;
+    m_task->work();
+    EXPECT_TRUE(m_task->is_cce_desired());
+    ASSERT_TRUE(m_database->m_agents.erase(agent->al_mac));
+    m_task->work();
+    EXPECT_FALSE(m_task->is_cce_desired());
 }
 
 TEST_F(DppOnboardingTaskTest, uri_provisioned_cce_desired)

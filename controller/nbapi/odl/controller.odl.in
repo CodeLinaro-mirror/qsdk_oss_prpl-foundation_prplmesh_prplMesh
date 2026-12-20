@@ -256,9 +256,9 @@
                     }
 
                     /* Used by dpp_onboarding_task; true advertises the DPP CCE from start,
-                    false only once the first DPP bootstrap URI is stored or an Agent has a
-                    Wi-Fi backhaul. Setting it to false does not withdraw a CCE that is
-                    already advertised. */
+                    false only while a DPP bootstrap URI is stored or an Agent has a Wi-Fi
+                    backhaul (kept 60 s after it is gone). Setting it to false withdraws the CCE
+                    (DPP CCE Indication DISABLE) unless one of those conditions holds. */
                     %persistent bool EnableDPPCCE {
                         default true;
                     }
