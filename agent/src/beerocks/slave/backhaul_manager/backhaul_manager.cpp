@@ -3403,8 +3403,13 @@ bool BackhaulManager::handle_slave_backhaul_message(int fd, ieee1905_1::CmduMess
         // We just create a valid parameter for compilation purpose.
         std::pair<uint8_t, beerocks::eFreqType> channel =
             std::make_pair(0, beerocks::eFreqType::FREQ_24G);
+        // A zero BSSID means no BSSID is forced: the HAL clears ForceBSSID.
+        const auto &bssid_mac   = config_data->bssid_attr().data;
+        const std::string bssid = bssid_mac == beerocks::net::network_utils::ZERO_MAC
+                                      ? std::string()
+                                      : tlvf::mac_to_string(bssid_mac);
         sta_wlan_hal->connect(config_data->ssid_str(), config_data->network_key_str(), sec, false,
-                              tlvf::mac_to_string(config_data->bssid_attr().data), channel, false);
+                              bssid, channel, false);
         break;
     }
     case beerocks_message::ACTION_BACKHAUL_MLD_UPDATE_REQUEST: {
