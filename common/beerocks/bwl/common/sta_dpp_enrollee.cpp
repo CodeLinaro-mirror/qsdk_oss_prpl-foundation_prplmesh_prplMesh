@@ -268,7 +268,7 @@ eEnrolleeEvent parse_enrollee_event(const std::string &line, uint32_t *freq_mhz)
 
 void apply_cce_scan_keys(const sCceScanKeys &keys, sScanResult &entry)
 {
-    entry.dpp_cce_known   = keys.has_cce_known && keys.cce_known && keys.has_cce;
+    entry.dpp_cce_known   = keys.has_cce;
     entry.dpp_cce_present = entry.dpp_cce_known && keys.cce;
     entry.seen_ms_ago     = -1;
     if (keys.has_seen && keys.seen_ms_ago >= 0) {

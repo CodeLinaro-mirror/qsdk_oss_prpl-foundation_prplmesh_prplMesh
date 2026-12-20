@@ -531,12 +531,10 @@ TEST(StaDppCceScanKeys, MissingKeysAreUnknown)
 TEST(StaDppCceScanKeys, KnownEntryReportsPresenceAndAge)
 {
     sCceScanKeys keys;
-    keys.has_cce       = true;
-    keys.cce           = true;
-    keys.has_cce_known = true;
-    keys.cce_known     = true;
-    keys.has_seen      = true;
-    keys.seen_ms_ago   = 1500;
+    keys.has_cce     = true;
+    keys.cce         = true;
+    keys.has_seen    = true;
+    keys.seen_ms_ago = 1500;
     bwl::sScanResult entry;
     apply_cce_scan_keys(keys, entry);
     EXPECT_TRUE(entry.dpp_cce_known);
@@ -549,23 +547,11 @@ TEST(StaDppCceScanKeys, KnownEntryReportsPresenceAndAge)
     EXPECT_FALSE(entry.dpp_cce_present);
 }
 
-TEST(StaDppCceScanKeys, PresenceWithoutKnownIsUnknown)
+TEST(StaDppCceScanKeys, UnreadableCceIsUnknown)
 {
     sCceScanKeys keys;
-    keys.has_cce = true;
-    keys.cce     = true;
-    auto entry   = entry_with_stale_cce();
-    apply_cce_scan_keys(keys, entry); // DPPCCEKnown missing
-    EXPECT_FALSE(entry.dpp_cce_known);
-    EXPECT_FALSE(entry.dpp_cce_present);
-
-    keys.has_cce_known = true; // DPPCCEKnown false: no element buffer was parsed
-    apply_cce_scan_keys(keys, entry);
-    EXPECT_FALSE(entry.dpp_cce_known);
-    EXPECT_FALSE(entry.dpp_cce_present);
-
-    keys.cce_known = true;
-    keys.has_cce   = false; // DPPCCE missing or unreadable
+    keys.cce   = true; // value without a readable DPPCCE key
+    auto entry = entry_with_stale_cce();
     apply_cce_scan_keys(keys, entry);
     EXPECT_FALSE(entry.dpp_cce_known);
     EXPECT_FALSE(entry.dpp_cce_present);
