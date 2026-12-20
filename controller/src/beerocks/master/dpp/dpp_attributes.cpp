@@ -97,7 +97,6 @@ bool split_dpp_public_action_frame(const std::vector<uint8_t> &frame, uint8_t ex
 void build_dpp_public_action_prefix(uint8_t frame_type, std::vector<uint8_t> &frame)
 {
     frame.clear();
-    frame.push_back(k_dpp_public_action_category);
     frame.push_back(k_dpp_public_action_vendor);
     frame.insert(frame.end(), k_dpp_oui, k_dpp_oui + sizeof(k_dpp_oui));
     frame.push_back(k_dpp_oui_type);

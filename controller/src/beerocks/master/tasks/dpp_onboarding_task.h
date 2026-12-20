@@ -25,7 +25,7 @@ class dpp_protocol_task;
 /**
  * @brief FEAT-68 Controller-as-Configurator onboarding orchestration.
  *
- * Owns URI sync against the bootstrap store, CCE ENABLE, wait states
+ * Owns URI sync against the bootstrap store, CCE ENABLE/DISABLE, wait states
  * for Authentication / Configuration / Connection Status, and success/failure
  * cleanup. URI replace resets the protocol session and re-enters Auth
  * wait; cleanup after success/clear allows a second onboarding.
@@ -57,7 +57,7 @@ public:
         BOOTSTRAP_TRIGGERED,
         // dpp_protocol_task sent a (first or restarted) DPP Authentication Request.
         AUTH_STARTED,
-        // Validated Wi-Fi backhaul evidence; does not restart onboarding.
+        // topology_task recorded a Wi-Fi backhaul; reconcile CCE now. Does not restart onboarding.
         WIFI_BACKHAUL_OBSERVED
     };
 
@@ -65,18 +65,19 @@ public:
      * @brief Desired CCE state: enabled from the first work() when EnableDPPCCE is set (default), otherwise from the first stored URI.
      *
      * Stays set after a failed or timed-out session and after onboarding (EasyMesh 5.3.1
-     * recommends keeping the CCE advertised). URI clear does not disable it.
-     * This is not on-air confirmation.
+     * recommends keeping the CCE advertised). Cleared when EnableDPPCCE is off, no URI is stored
+     * and no Agent has had a Wi-Fi backhaul for wifi_backhaul_hold. This is not on-air
+     * confirmation.
      *
-     * @return true once the CCE has been enabled (from the first work()), false before.
+     * @return true while the CCE is desired, false otherwise.
      */
     bool is_cce_desired() const { return cce_advertised; }
 
     /**
-     * @brief Reconcile CCE policy, then send ENABLE to one agent if CCE was already advertised.
-     * A fresh enable broadcasts to all eligible agents, so no targeted copy is sent.
+     * @brief Reconcile CCE policy, then send the current ENABLE or DISABLE to one agent.
+     * A state change broadcasts to all eligible agents, so no targeted copy is sent then.
      *
-     * @param[in] al_mac AL MAC address of the agent to send the ENABLE to.
+     * @param[in] al_mac AL MAC address of the agent to send the indication to.
      */
     void send_cce_to_agent(const sMacAddr &al_mac);
 
@@ -113,6 +114,10 @@ protected:
      */
     void handle_task_end() override;
 
+    // How long the CCE is kept after the last Agent with a Wi-Fi backhaul is gone. Rides out
+    // Topology Responses that briefly report Ethernet while a bSTA moves to another parent.
+    std::chrono::milliseconds wifi_backhaul_hold{60000};
+
 private:
     /** @brief Onboarding state: idle, or waiting for Auth, Configuration or Conn Status. */
     enum class State { IDLE, WAIT_AUTH, WAIT_CONF, WAIT_CONN_STATUS };
@@ -127,17 +132,26 @@ private:
      */
     bool sync_bootstrap_uri();
     /**
-     * @brief Enable the CCE if it is not already desired and EnableDPPCCE is set, a URI is
-     * stored or an Agent with a Wi-Fi backhaul was seen (EasyMesh 5.3.10.2). It is never
-     * withdrawn.
+     * @brief Desire the CCE while EnableDPPCCE is set, a URI is stored or an Agent has a
+     * Wi-Fi backhaul (EasyMesh 5.3.10.2); otherwise withdraw it. Sends an indication only when
+     * the desired state changes.
      */
     void reconcile_cce_policy();
     /**
-     * @brief Mark the CCE as desired and broadcast a DPP CCE Indication ENABLE to all agents.
+     * @brief Check the database for a Wi-Fi backhaul, as last recorded by topology_task.
+     *
+     * @return true if an Agent has a Wi-Fi backhaul now or had one within wifi_backhaul_hold.
+     */
+    bool wifi_backhaul_requires_cce();
+    /**
+     * @brief Set the desired CCE state and broadcast a DPP CCE Indication ENABLE or DISABLE to
+     * all agents.
      *
      * The desired flag is set even when there is no controller context to send it.
+     *
+     * @param[in] advertise true for ENABLE, false for DISABLE.
      */
-    void enable_cce();
+    void set_cce_advertised(bool advertise);
     /**
      * @brief Stop expecting a Connection Status Result and reset the protocol task session.
      */
@@ -177,9 +191,9 @@ private:
     std::shared_ptr<dpp_protocol_task> m_protocol_task;
     State state = State::IDLE;
     std::string last_bootstrap_fingerprint;
-    // Set on the first Agent seen with a Wi-Fi backhaul; never cleared. Forces the CCE on
-    // even when EnableDPPCCE is false (EasyMesh 5.3.10.2).
-    bool wifi_backhaul_observed = false;
+    // When an Agent with a Wi-Fi backhaul was last found; valid once wifi_backhaul_seen is set.
+    std::chrono::steady_clock::time_point wifi_backhaul_last_seen;
+    bool wifi_backhaul_seen = false;
     // Desired state, not confirmation that any agent is advertising on air.
     bool cce_advertised     = false;
     bool expect_conn_status = false;

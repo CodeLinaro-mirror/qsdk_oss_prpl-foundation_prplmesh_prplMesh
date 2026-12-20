@@ -13,6 +13,8 @@
 #include "../controller.h"
 #include "../db/db.h"
 
+#include <bcl/beerocks_utils.h>
+
 #include <algorithm>
 #include <easylogging++.h>
 
@@ -51,40 +53,60 @@ dpp_onboarding_task::dpp_onboarding_task(db &database_,
 
 std::string dpp_onboarding_task::consume_reason(void *obj) { return take_reason(obj); }
 
-void dpp_onboarding_task::enable_cce()
+void dpp_onboarding_task::set_cce_advertised(bool advertise)
 {
     // Desired state is tracked even if the indication cannot be sent now; agents get it from
     // their next AP Capability Report (send_cce_to_agent).
-    cce_advertised       = true;
+    cce_advertised       = advertise;
     auto *controller_ctx = database.get_controller_ctx();
     if (!controller_ctx) {
-        TASK_LOG(ERROR) << "No controller context for DPP CCE Indication enable";
+        TASK_LOG(ERROR) << "No controller context for DPP CCE Indication "
+                        << (advertise ? "ENABLE" : "DISABLE");
         return;
     }
 
-    TASK_LOG(DEBUG) << "Sending DPP CCE Indication ENABLE";
-    controller_ctx->send_dpp_cce_indication(true);
+    TASK_LOG(INFO) << "Sending DPP CCE Indication " << (advertise ? "ENABLE" : "DISABLE");
+    controller_ctx->send_dpp_cce_indication(advertise);
 }
 
 void dpp_onboarding_task::reconcile_cce_policy()
 {
     // EnableDPPCCE on (default): CCE is desired from the start, so an Enrollee can find a CCE
     // BSS before its URI is stored (EasyMesh 5.3.1 recommends keeping it advertised).
-    // EnableDPPCCE off: CCE is enabled once the first URI is stored.
-    // Either way, an Agent with a Wi-Fi backhaul enables it on all Agents (EasyMesh 5.3.10.2).
-    // Once enabled it is never withdrawn.
-    if (!cce_advertised && (database.settings_enable_dpp_cce() ||
-                            database.has_dpp_bootstrap_info() || wifi_backhaul_observed)) {
-        enable_cce();
+    // EnableDPPCCE off: CCE is desired only while a URI is stored.
+    // Either way, an Agent with a Wi-Fi backhaul keeps it on all Agents (EasyMesh 5.3.10.2).
+    // When none of these holds (e.g. EnableDPPCCE set to false at runtime), it is withdrawn.
+    const bool desired = database.settings_enable_dpp_cce() || database.has_dpp_bootstrap_info() ||
+                         wifi_backhaul_requires_cce();
+    if (desired != cce_advertised) {
+        set_cce_advertised(desired);
     }
+}
+
+bool dpp_onboarding_task::wifi_backhaul_requires_cce()
+{
+    const auto now = std::chrono::steady_clock::now();
+    for (const auto &agent_entry : database.m_agents) {
+        const auto &agent = agent_entry.second;
+        if (agent && !agent->is_gateway &&
+            beerocks::utils::is_device_wireless(agent->backhaul.backhaul_iface_type)) {
+            wifi_backhaul_last_seen = now;
+            wifi_backhaul_seen      = true;
+            return true;
+        }
+    }
+    if (wifi_backhaul_seen && now - wifi_backhaul_last_seen >= wifi_backhaul_hold) {
+        wifi_backhaul_seen = false;
+    }
+    return wifi_backhaul_seen;
 }
 
 void dpp_onboarding_task::send_cce_to_agent(const sMacAddr &al_mac)
 {
     const bool was_advertised = cce_advertised;
     reconcile_cce_policy();
-    // A fresh enable already queued an all-agent ENABLE that includes this agent.
-    if (!was_advertised) {
+    // A state change already queued an all-agent indication that includes this agent.
+    if (cce_advertised != was_advertised) {
         return;
     }
     auto *controller_ctx = database.get_controller_ctx();
@@ -92,8 +114,10 @@ void dpp_onboarding_task::send_cce_to_agent(const sMacAddr &al_mac)
         TASK_LOG(ERROR) << "No controller context for DPP CCE Indication to agent " << al_mac;
         return;
     }
-    TASK_LOG(DEBUG) << "Sending DPP CCE Indication ENABLE to agent " << al_mac;
-    controller_ctx->send_dpp_cce_indication_to_agent(al_mac, true);
+    // Also send DISABLE: an agent advertises the CCE by default until told otherwise.
+    TASK_LOG(DEBUG) << "Sending DPP CCE Indication " << (cce_advertised ? "ENABLE" : "DISABLE")
+                    << " to agent " << al_mac;
+    controller_ctx->send_dpp_cce_indication_to_agent(al_mac, cce_advertised);
 }
 
 void dpp_onboarding_task::reset_active_session()
@@ -127,7 +151,7 @@ void dpp_onboarding_task::finish_success()
     // Allow the next pending URI or a later URI clear/replace to start immediately.
     clear_pending_events();
     // The CCE stays enabled after onboarding: EasyMesh 5.3.1 recommends keeping it advertised
-    // so bSTAs and DPP STAs can (re)configure. It is never withdrawn.
+    // so bSTAs and DPP STAs can (re)configure. Only reconcile_cce_policy() withdraws it.
     wait_for(k_poll_interval_ms);
 }
 
@@ -265,11 +289,8 @@ void dpp_onboarding_task::handle_event(int event_type, void *obj)
     auto reason = consume_reason(obj);
     switch (event_type) {
     case WIFI_BACKHAUL_OBSERVED:
-        if (!wifi_backhaul_observed) {
-            TASK_LOG(INFO)
-                << "Wi-Fi backhaul observed; CCE is enabled on all Agents (EasyMesh 5.3.10.2)";
-            wifi_backhaul_observed = true;
-        }
+        TASK_LOG(DEBUG) << "Wi-Fi backhaul observed; CCE stays enabled on all Agents while it "
+                           "lasts (EasyMesh 5.3.10.2)";
         // Do not reset the protocol session, pending events, retry or authentication deadline.
         reconcile_cce_policy();
         break;

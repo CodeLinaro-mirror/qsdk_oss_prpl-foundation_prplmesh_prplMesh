@@ -183,8 +183,10 @@ protected:
                              responder_xy.size());
         ASSERT_TRUE(dpp::aes_siv_encrypt_vector(
             k2, clear,
-            {std::vector<uint8_t>(response.begin() + 2, response.begin() + 8),
-             std::vector<uint8_t>(response.begin() + 8, response.end())},
+            {std::vector<uint8_t>(response.begin() + dpp::k_dpp_public_action_header_offset,
+                                  response.begin() + dpp::k_dpp_public_action_attrs_offset),
+             std::vector<uint8_t>(response.begin() + dpp::k_dpp_public_action_attrs_offset,
+                                  response.end())},
             encrypted));
         dpp::append_dpp_attr(response, dpp::k_dpp_attr_wrapped_data, encrypted.data(),
                              encrypted.size());

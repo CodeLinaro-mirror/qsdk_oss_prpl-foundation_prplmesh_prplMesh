@@ -295,10 +295,13 @@ public:
                         m_bootstrap_hash.size());
         append_dpp_attr(frame, k_dpp_attr_r_protocol_key, pr_xy.data(), pr_xy.size());
         std::vector<uint8_t> wrapped;
-        if (!aes_siv_encrypt_vector(k2, clear,
-                                    {std::vector<uint8_t>(frame.begin() + 2, frame.begin() + 8),
-                                     std::vector<uint8_t>(frame.begin() + 8, frame.end())},
-                                    wrapped)) {
+        if (!aes_siv_encrypt_vector(
+                k2, clear,
+                {std::vector<uint8_t>(frame.begin() + k_dpp_public_action_header_offset,
+                                      frame.begin() + k_dpp_public_action_attrs_offset),
+                 std::vector<uint8_t>(frame.begin() + k_dpp_public_action_attrs_offset,
+                                      frame.end())},
+                wrapped)) {
             return AssertionFailure() << "cannot wrap DPP Authentication Response";
         }
         append_dpp_attr(frame, k_dpp_attr_wrapped_data, wrapped.data(), wrapped.size());
