@@ -39,6 +39,11 @@ static constexpr auto k_chirp_log_interval = std::chrono::seconds(60);
 static constexpr auto k_chirp_log_forget   = std::chrono::minutes(10);
 static constexpr size_t k_chirp_log_max    = 8;
 
+/** Chirp hashes heard on the relay, to match the Chirp Value TLV of a downlink Authentication
+ *  Request. A chirping Enrollee repeats its Presence Announcement every few seconds. */
+static constexpr auto k_heard_chirp_keep  = std::chrono::seconds(60);
+static constexpr size_t k_heard_chirp_max = 8;
+
 /** Downlink frames held while hostapd is not connected to the relay. */
 static constexpr size_t k_downlink_queue_max   = 4;
 static constexpr auto k_downlink_queue_max_age = std::chrono::seconds(3);
@@ -186,7 +191,8 @@ void DppAgentTask::drop_stale_downlink()
 }
 
 void DppAgentTask::queue_downlink_frame(uint8_t tcp_type, const uint8_t *frame, size_t frame_len,
-                                        uint16_t mid)
+                                        uint16_t mid, const uint8_t *chirp_hash,
+                                        const sMacAddr *dest)
 {
     if (!frame || frame_len == 0) {
         return;
@@ -203,6 +209,14 @@ void DppAgentTask::queue_downlink_frame(uint8_t tcp_type, const uint8_t *frame, 
     entry.mid      = mid;
     entry.frame.assign(frame, frame + frame_len);
     entry.queued = std::chrono::steady_clock::now();
+    if (chirp_hash) {
+        entry.check_chirp = true;
+        std::memcpy(entry.chirp_hash, chirp_hash, DPP_BOOTSTRAP_KEY_HASH_LEN);
+    }
+    if (dest) {
+        entry.has_dest = true;
+        entry.dest     = *dest;
+    }
     LOG(DEBUG) << "DPP: queued downlink frame for hostapd (mid=" << std::hex << mid << std::dec
                << ", " << frame_len << " bytes, depth " << m_pending_downlink.size() << "/"
                << k_downlink_queue_max << ")";
@@ -213,6 +227,15 @@ void DppAgentTask::flush_pending_downlink()
     drop_stale_downlink();
     while (m_hostapd_connected && !m_pending_downlink.empty()) {
         const auto &entry = m_pending_downlink.front();
+        if (entry.check_chirp && !is_heard_chirp(entry.chirp_hash)) {
+            LOG(INFO) << "DPP: dropping queued Authentication Request (mid=" << std::hex
+                      << entry.mid << std::dec << ") for chirp hash "
+                      << string_utils::bytes_to_hex_string(entry.chirp_hash,
+                                                           DPP_BOOTSTRAP_KEY_HASH_LEN)
+                      << ": not heard by this Agent";
+            m_pending_downlink.pop_front();
+            continue;
+        }
         if (!send_dpp_frame(entry.tcp_type, entry.frame.data(), entry.frame.size())) {
             LOG(WARNING) << "DPP: keeping " << m_pending_downlink.size()
                          << " queued frame(s) for next hostapd connect";
@@ -224,12 +247,17 @@ void DppAgentTask::flush_pending_downlink()
                    << " bytes to hostapd (type=" << std::hex << static_cast<int>(entry.tcp_type)
                    << std::dec << ", mid=" << std::hex << entry.mid << std::dec
                    << ", waited=" << waited.count() << "ms)";
+        if (entry.has_dest) {
+            m_last_enrollee_mac       = entry.dest;
+            m_last_enrollee_mac_valid = true;
+        }
         m_pending_downlink.pop_front();
     }
 }
 
 void DppAgentTask::on_chirp_received(const sMacAddr &enrollee_mac, const uint8_t hash[32])
 {
+    note_heard_chirp(hash);
     const auto now = std::chrono::steady_clock::now();
     m_chirp_macs.erase(std::remove_if(m_chirp_macs.begin(), m_chirp_macs.end(),
                                       [&](const ChirpMac &entry) {
@@ -361,6 +389,32 @@ const sMacAddr *DppAgentTask::find_chirp_mac(const uint8_t hash[32]) const
     return nullptr;
 }
 
+void DppAgentTask::note_heard_chirp(const uint8_t hash[32])
+{
+    const auto now = std::chrono::steady_clock::now();
+    m_heard_chirps.erase(std::remove_if(m_heard_chirps.begin(), m_heard_chirps.end(),
+                                        [&](const HeardChirp &entry) {
+                                            return now - entry.seen > k_heard_chirp_keep ||
+                                                   std::memcmp(entry.hash, hash, 32) == 0;
+                                        }),
+                         m_heard_chirps.end());
+    if (m_heard_chirps.size() >= k_heard_chirp_max) {
+        m_heard_chirps.erase(m_heard_chirps.begin());
+    }
+    HeardChirp entry{};
+    std::memcpy(entry.hash, hash, 32);
+    entry.seen = now;
+    m_heard_chirps.push_back(entry);
+}
+
+bool DppAgentTask::is_heard_chirp(const uint8_t hash[32]) const
+{
+    const auto now = std::chrono::steady_clock::now();
+    return std::any_of(m_heard_chirps.begin(), m_heard_chirps.end(), [&](const HeardChirp &entry) {
+        return now - entry.seen <= k_heard_chirp_keep && std::memcmp(entry.hash, hash, 32) == 0;
+    });
+}
+
 bool DppAgentTask::send_dpp_frame(uint8_t tcp_type, const uint8_t *frame, size_t frame_len)
 {
     if (!m_hostapd_connected) {
@@ -465,6 +519,7 @@ void DppAgentTask::handle_presence_announcement(const uint8_t *frame, size_t fra
     }
     LOG(DEBUG) << "DPP: found R_BOOTSTRAP_KEY_HASH "
                << string_utils::bytes_to_hex_string(hash, sizeof(hash));
+    note_heard_chirp(hash);
     if (const auto *mac = find_chirp_mac(hash)) {
         m_pending_chirp = false;
         send_chirp_notification(hash, mac);
@@ -685,12 +740,11 @@ void DppAgentTask::handle_proxied_encap_dpp_from_controller(ieee1905_1::CmduMess
     }
 
     std::string dest_sta = "<none>";
+    const sMacAddr *dest = nullptr;
     if (encap_tlv->frame_flags().enrollee_mac_address_present) {
-        auto dest = encap_tlv->dest_sta_mac();
+        dest = encap_tlv->dest_sta_mac();
         if (dest) {
-            dest_sta                  = tlvf::mac_to_string(*dest);
-            m_last_enrollee_mac       = *dest;
-            m_last_enrollee_mac_valid = true;
+            dest_sta = tlvf::mac_to_string(*dest);
         }
     }
     LOG(DEBUG) << "DPP: downlink PROXIED_ENCAP mid=" << std::hex << mid << std::dec
@@ -700,10 +754,10 @@ void DppAgentTask::handle_proxied_encap_dpp_from_controller(ieee1905_1::CmduMess
                << " rx_len=" << frame_len << " rx_prefix=" << dpp_prefix_hex(frame, frame_len);
 
     // hostapd TCP type 0x09 already means Public Action Vendor Specific. Payload
-    // must start at DPP OUI 50:6F:9A. Controller Auth frames include 802.11
-    // Category (0x04) + Action (0x09); EasyMesh "from the Action field" is 0x09
-    // only. Strip either prefix. Leaving 0x04 in place makes hostapd close TCP
-    // with no DPP-TX.
+    // must start at DPP OUI 50:6F:9A. EasyMesh carries the frame from the Action
+    // field (0x09). Older controllers also sent the 802.11 Category (0x04), so
+    // strip either prefix. Leaving 0x04 in place makes hostapd close TCP with no
+    // DPP-TX.
     const uint8_t *send_frame = frame;
     size_t send_frame_len     = frame_len;
     if (tcp_type == WLAN_PA_VENDOR_SPECIFIC && send_frame_len >= 2 &&
@@ -714,6 +768,35 @@ void DppAgentTask::handle_proxied_encap_dpp_from_controller(ieee1905_1::CmduMess
                send_frame[0] == WLAN_PA_VENDOR_SPECIFIC) {
         send_frame += 1;
         send_frame_len -= 1;
+    }
+
+    // hostapd sends the Authentication Request to broadcast, so an Agent relaying for one
+    // Enrollee could reach another. With the relay owning the chirp path, an Authentication
+    // Request for a chirp hash this Agent did not hear is not meant for its Enrollees.
+    // While the relay is not active the request is queued, and the check runs when it
+    // is flushed to hostapd.
+    const uint8_t *deferred_chirp_hash = nullptr;
+    if (tcp_type == WLAN_PA_VENDOR_SPECIFIC && send_frame_len > DPP_HDR_LEN &&
+        send_frame[DPP_SUBTYPE_OFFSET] == DPP_PA_AUTHENTICATION_REQ) {
+        auto chirp_tlv      = cmdu_rx.getClass<wfa_map::tlvDppChirpValue>();
+        const bool has_hash = chirp_tlv && chirp_tlv->flags().hash_validity &&
+                              chirp_tlv->hash_length() == DPP_BOOTSTRAP_KEY_HASH_LEN &&
+                              chirp_tlv->hash();
+        if (has_hash && !m_relay_active) {
+            deferred_chirp_hash = chirp_tlv->hash();
+        } else if (has_hash && !is_heard_chirp(chirp_tlv->hash())) {
+            LOG(INFO) << "DPP: dropping Authentication Request (mid=" << std::hex << mid << std::dec
+                      << ") for chirp hash "
+                      << string_utils::bytes_to_hex_string(chirp_tlv->hash(),
+                                                           DPP_BOOTSTRAP_KEY_HASH_LEN)
+                      << ": not heard by this Agent";
+            return;
+        }
+    }
+
+    if (dest && !deferred_chirp_hash) {
+        m_last_enrollee_mac       = *dest;
+        m_last_enrollee_mac_valid = true;
     }
 
     if (tcp_type == WLAN_PA_VENDOR_SPECIFIC && send_frame_len > DPP_HDR_LEN) {
@@ -748,7 +831,8 @@ void DppAgentTask::handle_proxied_encap_dpp_from_controller(ieee1905_1::CmduMess
 
     if (!m_hostapd_connected || !m_pending_downlink.empty()) {
         // hostapd not on the relay yet, or a backlog exists: queue to keep order.
-        queue_downlink_frame(tcp_type, send_frame, send_frame_len, mid);
+        queue_downlink_frame(tcp_type, send_frame, send_frame_len, mid, deferred_chirp_hash,
+                             deferred_chirp_hash ? dest : nullptr);
         flush_pending_downlink();
         return;
     }
