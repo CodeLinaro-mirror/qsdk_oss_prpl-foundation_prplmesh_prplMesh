@@ -340,8 +340,10 @@ protected:
         ASSERT_EQ(3U, transport.calls);
         ASSERT_TRUE(protocol->session_state().authentication_confirm_sent);
         auth_confirm = last_sent_frame(MessageType::PROXIED_ENCAP_DPP_MESSAGE);
-        ASSERT_GT(auth_confirm.size(), 8U);
-        EXPECT_EQ(dpp::k_dpp_authentication_confirm, auth_confirm[7]);
+        ASSERT_GT(auth_confirm.size(), dpp::k_dpp_public_action_attrs_offset);
+        EXPECT_EQ(dpp::k_dpp_authentication_confirm,
+                  auth_confirm[dpp::k_dpp_public_action_attrs_offset - 1]);
+        EXPECT_EQ(dpp::k_dpp_public_action_vendor, auth_confirm[0]);
     }
 
     /**
@@ -643,8 +645,9 @@ TEST_F(DppProtocolTaskTest, BadAuthResponseBeforeAcceptanceIsDroppedWithoutAbort
     EXPECT_TRUE(protocol->session_state().authentication_confirm_sent);
     EXPECT_TRUE(protocol->session_state().proxy_agent_pinned);
     const auto confirm = last_sent_frame(MessageType::PROXIED_ENCAP_DPP_MESSAGE);
-    ASSERT_GT(confirm.size(), 8U);
-    EXPECT_EQ(dpp::k_dpp_authentication_confirm, confirm[7]);
+    ASSERT_GT(confirm.size(), dpp::k_dpp_public_action_attrs_offset);
+    EXPECT_EQ(dpp::k_dpp_authentication_confirm,
+              confirm[dpp::k_dpp_public_action_attrs_offset - 1]);
 }
 
 TEST_F(DppProtocolTaskTest, AuthenticatedSessionIsNotTakenOverAfterTimeout)
@@ -1034,8 +1037,9 @@ TEST_F(DppProtocolTaskTest, ProxiedSessionWithoutAnyEnrolleeMacCompletesAuthenti
     EXPECT_TRUE(protocol->session_state().authentication_confirm_sent);
     EXPECT_FALSE(last_sent_enrollee_mac_present());
     const auto confirm = last_sent_frame(MessageType::PROXIED_ENCAP_DPP_MESSAGE);
-    ASSERT_GT(confirm.size(), 8U);
-    EXPECT_EQ(dpp::k_dpp_authentication_confirm, confirm[7]);
+    ASSERT_GT(confirm.size(), dpp::k_dpp_public_action_attrs_offset);
+    EXPECT_EQ(dpp::k_dpp_authentication_confirm,
+              confirm[dpp::k_dpp_public_action_attrs_offset - 1]);
 
     // A retransmission that reveals the Enrollee MAC replays the Confirm to that MAC.
     add_proxied(k_auth_response, false, response, 3, &agent_mac);

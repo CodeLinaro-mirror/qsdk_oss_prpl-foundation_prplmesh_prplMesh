@@ -73,6 +73,11 @@ constexpr uint16_t k_dpp_attr_conn_status        = 0x101c;
 constexpr uint8_t k_dpp_configuration_result     = 11;
 constexpr uint8_t k_dpp_connection_status_result = 12;
 
+/// Offset of the WFA OUI in a frame started by build_dpp_public_action_prefix().
+constexpr size_t k_dpp_public_action_header_offset = 1;
+/// Offset of the first attribute in a frame started by build_dpp_public_action_prefix().
+constexpr size_t k_dpp_public_action_attrs_offset = 7;
+
 /**
  * @brief Non-owning view of one DPP attribute inside a frame buffer.
  *
@@ -148,8 +153,9 @@ bool split_dpp_public_action_frame(const std::vector<uint8_t> &frame, uint8_t ex
 /**
  * @brief Start a DPP Public Action frame with its fixed header.
  *
- * Clears @a frame, then writes Category, Action, WFA OUI, OUI type, crypto suite and
- * @a frame_type.
+ * Clears @a frame, then writes the Public Action field (0x09), WFA OUI, OUI type, crypto
+ * suite and @a frame_type. The Category byte (0x04) is not written: EasyMesh carries DPP
+ * frames in the Encap DPP TLV starting from the Action field.
  *
  * @param[in] frame_type DPP frame type.
  * @param[out] frame Buffer that receives the header.

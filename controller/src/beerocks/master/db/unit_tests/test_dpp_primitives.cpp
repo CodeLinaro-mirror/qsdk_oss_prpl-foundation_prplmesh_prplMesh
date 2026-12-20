@@ -92,7 +92,10 @@ TEST(DppAttributes, SplitsFullAndStrippedPublicActionHeaders)
 {
     std::vector<uint8_t> frame{0xff};
     dpp::build_dpp_public_action_prefix(dpp::k_dpp_authentication_response, frame);
-    ASSERT_EQ(8U, frame.size());
+    // The builder starts at the Action field; add Category to also cover the full 802.11 layout.
+    ASSERT_EQ(dpp::k_dpp_public_action_attrs_offset, frame.size());
+    EXPECT_EQ(dpp::k_dpp_public_action_vendor, frame[0]);
+    frame.insert(frame.begin(), dpp::k_dpp_public_action_category);
     dpp::append_dpp_attr_u8(frame, dpp::k_dpp_attr_status, 0);
     for (size_t skip : {size_t(0), size_t(2)}) {
         const std::vector<uint8_t> input(frame.begin() + skip, frame.end());
@@ -466,7 +469,8 @@ TEST(DppSessionStart, AcceptsPaddedStandardBase64BootstrapKey)
     size_t offset = 0;
     ASSERT_TRUE(dpp::find_dpp_public_action_attributes(frame.data(), frame.size(), type, offset));
     EXPECT_EQ(dpp::k_dpp_authentication_request, type);
-    EXPECT_EQ(8U, offset);
+    EXPECT_EQ(dpp::k_dpp_public_action_attrs_offset, offset);
+    EXPECT_EQ(dpp::k_dpp_public_action_vendor, frame[0]); // No Category byte on the wire.
     ASSERT_GT(frame.size(), offset);
     dpp::DppAttributeView version;
     ASSERT_TRUE(dpp::parse_required_attr(frame.data() + offset, frame.size() - offset,
@@ -694,6 +698,8 @@ TEST(DppAttributes, ConnectorExtractionAndActionOnlyHeader)
 {
     std::vector<uint8_t> frame;
     dpp::build_dpp_public_action_prefix(dpp::k_dpp_configuration_result, frame);
+    // Add Category so the loop below covers full, action-only and OUI-first layouts.
+    frame.insert(frame.begin(), dpp::k_dpp_public_action_category);
     const auto header_only = frame;
     dpp::append_dpp_attr_u8(frame, dpp::k_dpp_attr_status, 0);
     const std::string expected("a\0b", 3);

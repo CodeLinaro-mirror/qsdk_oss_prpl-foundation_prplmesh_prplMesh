@@ -123,7 +123,7 @@ TEST_F(DppAuthResponseTest, RejectsInvalidResponseHeader)
     frame.back() = dpp::k_dpp_authentication_request;
     expect_rejection(frame, "Invalid DPP Authentication Response frame");
     frame = response_prefix();
-    frame.resize(7);
+    frame.resize(dpp::k_dpp_public_action_attrs_offset - 1);
     expect_rejection(frame, "Invalid DPP Authentication Response frame");
 }
 

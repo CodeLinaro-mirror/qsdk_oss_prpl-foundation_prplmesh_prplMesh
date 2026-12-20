@@ -178,8 +178,9 @@ bool DppConfiguratorSession::start(const std::string &peer_bootstrap_public_key,
         append_dpp_attr_u8(auth_request_frame, k_dpp_attr_protocol_version, m_version);
     }
 
-    const std::vector<uint8_t> dpp_header(auth_request_frame.begin() + 2,
-                                          auth_request_frame.begin() + 8);
+    const std::vector<uint8_t> dpp_header(auth_request_frame.begin() +
+                                              k_dpp_public_action_header_offset,
+                                          auth_request_frame.begin() + attr_start);
     const std::vector<uint8_t> attrs_before(auth_request_frame.begin() + attr_start,
                                             auth_request_frame.end());
     std::vector<uint8_t> wrapped;
@@ -429,8 +430,9 @@ bool DppConfiguratorSession::handle_authentication_response(
     append_dpp_attr(auth_confirm_frame, k_dpp_attr_r_bootstrap_hash, m_peer_bootstrap_hash.data(),
                     m_peer_bootstrap_hash.size());
 
-    const std::vector<uint8_t> conf_header(auth_confirm_frame.begin() + 2,
-                                           auth_confirm_frame.begin() + 8);
+    const std::vector<uint8_t> conf_header(auth_confirm_frame.begin() +
+                                               k_dpp_public_action_header_offset,
+                                           auth_confirm_frame.begin() + attr_start);
     const std::vector<uint8_t> attrs_before(auth_confirm_frame.begin() + attr_start,
                                             auth_confirm_frame.end());
     std::vector<uint8_t> confirm_wrapped;
