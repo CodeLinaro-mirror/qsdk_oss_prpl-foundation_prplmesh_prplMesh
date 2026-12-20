@@ -903,6 +903,7 @@ bool slave_thread::read_platform_configuration()
     LOG(DEBUG) << beerocks::utils::get_zwdfs_string(device_conf.zwdfs_flag);
     LOG(DEBUG) << "best_channel_rank_threshold: " << device_conf.best_channel_rank_threshold;
     LOG(DEBUG) << "multi_chan_bcn_req_duration: " << device_conf.multi_chan_bcn_req_duration;
+    LOG(DEBUG) << "enable_dpp_onboarding: " << device_conf.enable_dpp_onboarding;
     LOG(DEBUG) << "max_prioritization_rules: " << device_conf.max_prioritization_rules;
     LOG(DEBUG) << "check_connectivity_to_controller_enable: "
                << device_conf.check_connectivity_to_controller_enable;
@@ -929,6 +930,7 @@ bool slave_thread::read_platform_configuration()
             std::move(device_conf.best_channel_rank_threshold);
         db->device_conf.multi_chan_bcn_req_duration =
             std::move(device_conf.multi_chan_bcn_req_duration);
+        db->device_conf.enable_dpp_onboarding    = device_conf.enable_dpp_onboarding;
         db->device_conf.max_prioritization_rules = std::move(device_conf.max_prioritization_rules);
         db->device_conf.check_connectivity_to_controller_enable =
             std::move(device_conf.check_connectivity_to_controller_enable);

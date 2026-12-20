@@ -1669,10 +1669,12 @@ void BackhaulManager::prepare_dpp_enrollee()
 {
 #if defined(USE_PRPLMESH_WHM)
     auto db = AgentDB::get();
-    // No Agent policy switch: only a wireless Agent (not the gateway) prepares, and only for a
-    // bSTA whose operator-owned EndPoint DPP intent is Enable=1 and Role=Enrollee (see below).
+    // Only a wireless Agent (not the gateway) with Configuration.EnableDPPOnboarding prepares,
+    // and only for a bSTA whose operator-owned EndPoint DPP intent is Enable=1 and
+    // Role=Enrollee (see below). Clearing EnableDPPOnboarding stops a running chirp and releases
+    // the WAIT_WPS hold on the next tick.
     const bool onboarding_off =
-        db->device_conf.local_gw || m_is_in_reset_state ||
+        db->device_conf.local_gw || !db->device_conf.enable_dpp_onboarding || m_is_in_reset_state ||
         db->backhaul.connection_type != AgentDB::sBackhaul::eConnectionType::Wireless;
     if (onboarding_off || m_dpp_key_io_disabled) {
         if (onboarding_off) {
@@ -1902,7 +1904,8 @@ void BackhaulManager::stop_owned_dpp_chirp(const char *reason)
 bool BackhaulManager::DppChirpHostAdapter::chirp_allowed() const
 {
     auto db = AgentDB::get();
-    return !db->device_conf.local_gw && !m_owner.m_is_in_reset_state &&
+    return !db->device_conf.local_gw && db->device_conf.enable_dpp_onboarding &&
+           !m_owner.m_is_in_reset_state &&
            db->backhaul.connection_type == AgentDB::sBackhaul::eConnectionType::Wireless;
 }
 
