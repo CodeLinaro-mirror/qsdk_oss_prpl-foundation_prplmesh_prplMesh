@@ -243,6 +243,21 @@ private:
     const sMacAddr *find_chirp_mac(const uint8_t hash[32]) const;
 
     /**
+     * @brief Record a chirp hash heard on this Agent (Presence Announcement or DPP-CHIRP-RX).
+     *
+     * @param[in] hash Bootstrapping key hash of the chirp.
+     */
+    void note_heard_chirp(const uint8_t hash[32]);
+
+    /**
+     * @brief Check whether a chirp hash was heard on this Agent recently.
+     *
+     * @param[in] hash Bootstrapping key hash from a Chirp Value TLV.
+     * @return true if the hash was heard within k_heard_chirp_keep.
+     */
+    bool is_heard_chirp(const uint8_t hash[32]) const;
+
+    /**
      * @brief Find the Enrollee MAC from AccessPoint DPP-RX near a chirp.
      *
      * @param[in] ref Time the Presence Announcement was received over the relay.
@@ -314,6 +329,8 @@ private:
      * @brief Handle a Proxied Encap DPP message received from the Controller.
      *
      * Extracts the encapsulated DPP frame and sends it to hostapd via TCP.
+     * While the relay is active, an Authentication Request whose Chirp Value TLV carries a
+     * hash this Agent did not hear is dropped: hostapd would broadcast it to any Enrollee.
      * If hostapd is not connected to the relay (or earlier frames are still
      * pending), the frame is queued in m_pending_downlink and flushed in order
      * on the next hostapd connect.
@@ -349,6 +366,14 @@ private:
         std::chrono::steady_clock::time_point seen; ///< When DPP-CHIRP-RX was received.
     };
     std::vector<ChirpMac> m_chirp_macs; ///< Recent DPP-CHIRP-RX entries (5 s, at most 8).
+
+    /** @brief Chirp hash heard on this Agent, see is_heard_chirp(). */
+    struct HeardChirp {
+        uint8_t hash[32];                           ///< Bootstrapping key hash of the chirp.
+        std::chrono::steady_clock::time_point seen; ///< When the chirp was last heard.
+    };
+    /** Recent entries (60 s, at most 8). Kept across relay restarts. */
+    std::vector<HeardChirp> m_heard_chirps;
 
     bool m_pending_chirp = false; ///< A Chirp Notification is held for the Enrollee MAC.
     uint8_t m_pending_hash[32]{}; ///< Hash of the held Chirp Notification.
@@ -392,11 +417,19 @@ private:
      * @param[in] frame     Frame body.
      * @param[in] frame_len Length of the frame body in bytes.
      * @param[in] mid       Message ID of the Proxied Encap DPP CMDU, for logs.
+     * @param[in] chirp_hash Chirp hash of an Authentication Request queued while the relay
+     *                       was not active, checked by flush_pending_downlink(); or nullptr.
+     * @param[in] dest      Enrollee MAC to use once that request is sent; or nullptr.
      */
     void queue_downlink_frame(uint8_t tcp_type, const uint8_t *frame, size_t frame_len,
-                              uint16_t mid);
+                              uint16_t mid, const uint8_t *chirp_hash = nullptr,
+                              const sMacAddr *dest = nullptr);
 
-    /** @brief Send queued frames in order while hostapd is connected. */
+    /**
+     * @brief Send queued frames in order while hostapd is connected.
+     *
+     * Drops a queued Authentication Request whose chirp hash is not heard.
+     */
     void flush_pending_downlink();
 
     /** @brief Drop queued frames older than k_downlink_queue_max_age. */
@@ -408,6 +441,10 @@ private:
         uint16_t mid;                                 ///< Message ID of the Proxied Encap DPP CMDU.
         std::vector<uint8_t> frame;                   ///< Frame body.
         std::chrono::steady_clock::time_point queued; ///< When the frame was queued.
+        bool check_chirp       = false;               ///< Drop at flush unless chirp_hash is heard.
+        uint8_t chirp_hash[32] = {};                  ///< Chirp Value TLV hash, when check_chirp.
+        bool has_dest          = false; ///< Set m_last_enrollee_mac to dest once sent.
+        sMacAddr dest{};                ///< Enrollee MAC, when has_dest.
     };
     /**
      * Downlink frames that arrived while hostapd was not connected to the relay.

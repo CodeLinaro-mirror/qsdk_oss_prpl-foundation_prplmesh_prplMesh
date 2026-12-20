@@ -136,11 +136,13 @@ protected:
     }
 
     /**
-     * Deliver a PROXIED_ENCAP_DPP_MESSAGE to the task as received from src.
+     * Deliver a PROXIED_ENCAP_DPP_MESSAGE to the task as received from src, with a Chirp
+     * Value TLV when chirp_hash is set; hash_valid sets its Hash Validity flag.
      * @return the handle_cmdu() result.
      */
     bool downlink(const Bytes &frame, eFrameType frame_type, bool gas,
-                  const sMacAddr *enrollee = nullptr, const sMacAddr *src = nullptr)
+                  const sMacAddr *enrollee = nullptr, const sMacAddr *src = nullptr,
+                  const uint8_t *chirp_hash = nullptr, bool hash_valid = true)
     {
         std::fill(std::begin(m_dl_buf), std::end(m_dl_buf), 0);
         ieee1905_1::CmduMessageTx tx(m_dl_buf, sizeof(m_dl_buf));
@@ -160,7 +162,20 @@ protected:
             return false;
         }
         tlv->frame_type() = frame_type;
-        if (!tlv->set_encapsulated_frame(frame.data(), frame.size()) || !tx.finalize()) {
+        if (!tlv->set_encapsulated_frame(frame.data(), frame.size())) {
+            ADD_FAILURE() << "set_encapsulated_frame() failed";
+            return false;
+        }
+        if (chirp_hash) {
+            auto chirp = tx.addClass<wfa_map::tlvDppChirpValue>();
+            if (!chirp || !chirp->set_hash(chirp_hash, DPP_BOOTSTRAP_KEY_HASH_LEN)) {
+                ADD_FAILURE() << "building the Chirp Value TLV failed";
+                return false;
+            }
+            chirp->flags().hash_validity = hash_valid;
+            chirp->hash_length()         = DPP_BOOTSTRAP_KEY_HASH_LEN;
+        }
+        if (!tx.finalize()) {
             ADD_FAILURE() << "building the encapsulated frame failed";
             return false;
         }
@@ -458,6 +473,116 @@ TEST_F(DppAgentTaskTest, relay_stop_clears_pending_chirp)
     m_task.work();
     EXPECT_TRUE(m_ctx.controller_cmdus.empty());
     EXPECT_FALSE(m_task.is_relay_active());
+}
+
+TEST_F(DppAgentTaskTest, downlink_auth_request_for_unheard_chirp_is_dropped)
+{
+    m_task.on_relay_status(true);
+    uplink(WLAN_PA_VENDOR_SPECIFIC, presence_announcement(0x5A));
+
+    uint8_t other[DPP_BOOTSTRAP_KEY_HASH_LEN];
+    std::memset(other, 0x66, sizeof(other));
+    const Bytes body = dpp_pa(DPP_PA_AUTHENTICATION_REQ);
+    ASSERT_TRUE(downlink(prepend({WLAN_PA_VENDOR_SPECIFIC}, body),
+                         eFrameType::DPP_AUTHENTICATION_REQUEST, false, &m_enrollee, nullptr,
+                         other));
+    EXPECT_TRUE(m_ctx.hostapd_frames.empty());
+
+    // The dropped request does not set the Enrollee MAC used on the uplink.
+    uplink(WLAN_PA_VENDOR_SPECIFIC, dpp_pa(DPP_PA_AUTHENTICATION_RESP));
+    ASSERT_FALSE(m_ctx.controller_cmdus.empty());
+    auto encap = sent_encap(m_ctx.controller_cmdus.size() - 1);
+    ASSERT_NE(encap, nullptr);
+    EXPECT_FALSE(bool(encap->frame_flags().enrollee_mac_address_present));
+}
+
+TEST_F(DppAgentTaskTest, downlink_auth_request_for_heard_chirp_is_relayed)
+{
+    m_task.on_relay_status(true);
+    const Bytes body = dpp_pa(DPP_PA_AUTHENTICATION_REQ);
+
+    // Heard as a relayed Presence Announcement.
+    uint8_t presence_hash[DPP_BOOTSTRAP_KEY_HASH_LEN];
+    std::memset(presence_hash, 0x5A, sizeof(presence_hash));
+    uplink(WLAN_PA_VENDOR_SPECIFIC, presence_announcement(0x5A));
+    ASSERT_TRUE(downlink(prepend({WLAN_PA_VENDOR_SPECIFIC}, body),
+                         eFrameType::DPP_AUTHENTICATION_REQUEST, false, &m_enrollee, nullptr,
+                         presence_hash));
+    ASSERT_EQ(m_ctx.hostapd_frames.size(), 1u);
+    EXPECT_EQ(m_ctx.hostapd_frames[0].body, body);
+
+    // Heard as DPP-CHIRP-RX only.
+    uint8_t chirp_hash[DPP_BOOTSTRAP_KEY_HASH_LEN];
+    std::memset(chirp_hash, 0x77, sizeof(chirp_hash));
+    m_task.on_chirp_received(m_enrollee, chirp_hash);
+    ASSERT_TRUE(downlink(prepend({WLAN_PA_VENDOR_SPECIFIC}, body),
+                         eFrameType::DPP_AUTHENTICATION_REQUEST, false, &m_enrollee, nullptr,
+                         chirp_hash));
+    EXPECT_EQ(m_ctx.hostapd_frames.size(), 2u);
+}
+
+TEST_F(DppAgentTaskTest, downlink_auth_request_queued_before_relay_is_checked_at_flush)
+{
+    uint8_t unheard[DPP_BOOTSTRAP_KEY_HASH_LEN];
+    std::memset(unheard, 0x66, sizeof(unheard));
+    uint8_t heard[DPP_BOOTSTRAP_KEY_HASH_LEN];
+    std::memset(heard, 0x77, sizeof(heard));
+    m_task.on_chirp_received(m_enrollee, heard);
+    const sMacAddr other = tlvf::mac_from_string("02:11:22:33:44:66");
+
+    // Queued while the relay is not active; the chirp hash is checked when flushed.
+    const Bytes dropped = dpp_pa(DPP_PA_AUTHENTICATION_REQ, {0x01});
+    const Bytes kept    = dpp_pa(DPP_PA_AUTHENTICATION_REQ, {0x02});
+    ASSERT_TRUE(downlink(prepend({WLAN_PA_VENDOR_SPECIFIC}, dropped),
+                         eFrameType::DPP_AUTHENTICATION_REQUEST, false, &other, nullptr, unheard));
+    ASSERT_TRUE(downlink(prepend({WLAN_PA_VENDOR_SPECIFIC}, kept),
+                         eFrameType::DPP_AUTHENTICATION_REQUEST, false, &m_enrollee, nullptr,
+                         heard));
+    m_task.on_relay_status(true);
+    ASSERT_EQ(m_ctx.hostapd_frames.size(), 1u);
+    EXPECT_EQ(m_ctx.hostapd_frames[0].body, kept);
+
+    // Only the sent request sets the Enrollee MAC used on the uplink.
+    uplink(WLAN_PA_VENDOR_SPECIFIC, dpp_pa(DPP_PA_AUTHENTICATION_RESP));
+    ASSERT_FALSE(m_ctx.controller_cmdus.empty());
+    auto encap = sent_encap(m_ctx.controller_cmdus.size() - 1);
+    ASSERT_NE(encap, nullptr);
+    ASSERT_TRUE(bool(encap->frame_flags().enrollee_mac_address_present));
+    EXPECT_EQ(*encap->dest_sta_mac(), m_enrollee);
+
+    // Only Authentication Requests are filtered by the Chirp Value TLV.
+    const Bytes confirm = dpp_pa(DPP_PA_AUTHENTICATION_CONF);
+    ASSERT_TRUE(downlink(prepend({WLAN_PA_VENDOR_SPECIFIC}, confirm),
+                         eFrameType::DPP_AUTHENTICATION_CONFIRM, false, nullptr, nullptr, unheard));
+    EXPECT_EQ(m_ctx.hostapd_frames.size(), 2u);
+}
+
+TEST_F(DppAgentTaskTest, downlink_auth_request_without_valid_chirp_hash_is_relayed)
+{
+    m_task.on_relay_status(true);
+    uint8_t hash[DPP_BOOTSTRAP_KEY_HASH_LEN];
+    std::memset(hash, 0x66, sizeof(hash));
+    const Bytes body = dpp_pa(DPP_PA_AUTHENTICATION_REQ);
+
+    // No Chirp Value TLV.
+    ASSERT_TRUE(downlink(prepend({WLAN_PA_VENDOR_SPECIFIC}, body),
+                         eFrameType::DPP_AUTHENTICATION_REQUEST, false));
+    // Chirp Value TLV with Hash Validity 0.
+    ASSERT_TRUE(downlink(prepend({WLAN_PA_VENDOR_SPECIFIC}, body),
+                         eFrameType::DPP_AUTHENTICATION_REQUEST, false, nullptr, nullptr, hash,
+                         false));
+    EXPECT_EQ(m_ctx.hostapd_frames.size(), 2u);
+}
+
+TEST_F(DppAgentTaskTest, downlink_legacy_prefix_auth_request_for_unheard_chirp_is_dropped)
+{
+    m_task.on_relay_status(true);
+    uint8_t hash[DPP_BOOTSTRAP_KEY_HASH_LEN];
+    std::memset(hash, 0x66, sizeof(hash));
+    ASSERT_TRUE(downlink(
+        prepend({WLAN_ACTION_PUBLIC, WLAN_PA_VENDOR_SPECIFIC}, dpp_pa(DPP_PA_AUTHENTICATION_REQ)),
+        eFrameType::DPP_AUTHENTICATION_REQUEST, false, nullptr, nullptr, hash));
+    EXPECT_TRUE(m_ctx.hostapd_frames.empty());
 }
 
 } // namespace beerocks
