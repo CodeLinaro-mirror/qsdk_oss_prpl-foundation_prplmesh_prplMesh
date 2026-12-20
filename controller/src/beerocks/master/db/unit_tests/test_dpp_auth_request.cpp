@@ -126,18 +126,21 @@ protected:
                              bootstrap_hash.size());
         if (echo_initiator_hash) {
             dpp::DppAttributeView hash;
-            ASSERT_TRUE(dpp::parse_required_attr(request.data() + 8, request.size() - 8,
-                                                 dpp::k_dpp_attr_i_bootstrap_hash,
-                                                 SHA256_DIGEST_LENGTH, hash));
+            ASSERT_TRUE(dpp::parse_required_attr(
+                request.data() + dpp::k_dpp_public_action_attrs_offset,
+                request.size() - dpp::k_dpp_public_action_attrs_offset,
+                dpp::k_dpp_attr_i_bootstrap_hash, SHA256_DIGEST_LENGTH, hash));
             dpp::append_dpp_attr(frame, dpp::k_dpp_attr_i_bootstrap_hash, hash.data, hash.len);
         }
         ASSERT_TRUE(dpp::ec_public_xy(responder.get(), coord_len, xy));
         dpp::append_dpp_attr(frame, dpp::k_dpp_attr_r_protocol_key, xy.data(), xy.size());
-        ASSERT_TRUE(
-            dpp::aes_siv_encrypt_vector(k2, clear,
-                                        {std::vector<uint8_t>(frame.begin() + 2, frame.begin() + 8),
-                                         std::vector<uint8_t>(frame.begin() + 8, frame.end())},
-                                        wrapped));
+        ASSERT_TRUE(dpp::aes_siv_encrypt_vector(
+            k2, clear,
+            {std::vector<uint8_t>(frame.begin() + dpp::k_dpp_public_action_header_offset,
+                                  frame.begin() + dpp::k_dpp_public_action_attrs_offset),
+             std::vector<uint8_t>(frame.begin() + dpp::k_dpp_public_action_attrs_offset,
+                                  frame.end())},
+            wrapped));
         dpp::append_dpp_attr(frame, dpp::k_dpp_attr_wrapped_data, wrapped.data(), wrapped.size());
     }
 
@@ -221,7 +224,11 @@ protected:
         dpp::build_dpp_public_action_prefix(type, frame);
         std::vector<uint8_t> wrapped;
         ASSERT_TRUE(dpp::aes_siv_encrypt_vector(
-            ke, clear, {std::vector<uint8_t>(frame.begin() + 2, frame.end()), {}}, wrapped));
+            ke, clear,
+            {std::vector<uint8_t>(frame.begin() + dpp::k_dpp_public_action_header_offset,
+                                  frame.end()),
+             {}},
+            wrapped));
         dpp::append_dpp_attr(frame, dpp::k_dpp_attr_wrapped_data, wrapped.data(), wrapped.size());
     }
 
@@ -236,15 +243,18 @@ protected:
         make_response(frame);
         ASSERT_FALSE(::testing::Test::HasFatalFailure());
         dpp::DppAttributeView wrapped;
-        ASSERT_TRUE(dpp::get_dpp_attr(frame.data() + 8, frame.size() - 8,
+        ASSERT_TRUE(dpp::get_dpp_attr(frame.data() + dpp::k_dpp_public_action_attrs_offset,
+                                      frame.size() - dpp::k_dpp_public_action_attrs_offset,
                                       dpp::k_dpp_attr_wrapped_data, wrapped));
         frame.resize(static_cast<size_t>(wrapped.header - frame.data()));
         std::vector<uint8_t> encrypted;
-        ASSERT_TRUE(
-            dpp::aes_siv_encrypt_vector(k2, clear,
-                                        {std::vector<uint8_t>(frame.begin() + 2, frame.begin() + 8),
-                                         std::vector<uint8_t>(frame.begin() + 8, frame.end())},
-                                        encrypted));
+        ASSERT_TRUE(dpp::aes_siv_encrypt_vector(
+            k2, clear,
+            {std::vector<uint8_t>(frame.begin() + dpp::k_dpp_public_action_header_offset,
+                                  frame.begin() + dpp::k_dpp_public_action_attrs_offset),
+             std::vector<uint8_t>(frame.begin() + dpp::k_dpp_public_action_attrs_offset,
+                                  frame.end())},
+            encrypted));
         dpp::append_dpp_attr(frame, dpp::k_dpp_attr_wrapped_data, encrypted.data(),
                              encrypted.size());
     }
@@ -284,7 +294,8 @@ TEST_F(DppExchangeTest, VersionEncoding)
         initialize(NID_X9_62_prime256v1, version);
         ASSERT_FALSE(HasFatalFailure());
         dpp::DppAttributeView attr;
-        const bool found = dpp::get_dpp_attr(request.data() + 8, request.size() - 8,
+        const bool found = dpp::get_dpp_attr(request.data() + dpp::k_dpp_public_action_attrs_offset,
+                                             request.size() - dpp::k_dpp_public_action_attrs_offset,
                                              dpp::k_dpp_attr_protocol_version, attr);
         EXPECT_EQ(version != 1, found);
         if (found) {
@@ -770,11 +781,11 @@ TEST_F(DppExchangeTest, ResultFrameValidationStages)
             result_frame(type, clear, frame);
             ASSERT_FALSE(HasFatalFailure());
             if (variant == 0) {
-                frame[7] ^= 1;
+                frame[dpp::k_dpp_public_action_attrs_offset - 1] ^= 1;
             } else if (variant == 1) {
-                frame.resize(8);
+                frame.resize(dpp::k_dpp_public_action_attrs_offset);
             } else if (variant == 2) {
-                frame.resize(8);
+                frame.resize(dpp::k_dpp_public_action_attrs_offset);
                 const std::vector<uint8_t> short_cipher(15);
                 dpp::append_dpp_attr(frame, dpp::k_dpp_attr_wrapped_data, short_cipher.data(),
                                      short_cipher.size());

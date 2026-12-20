@@ -112,8 +112,10 @@ public:
         append_dpp_attr_u8(response, k_dpp_attr_status, k_dpp_status_ok);
         append_dpp_attr(response, k_dpp_attr_r_bootstrap_hash, hash.data(), hash.size());
         append_dpp_attr(response, k_dpp_attr_r_protocol_key, pr_xy.data(), pr_xy.size());
-        const std::vector<uint8_t> ad_header(response.begin() + 2, response.begin() + 8);
-        const std::vector<uint8_t> ad_attrs(response.begin() + 8, response.end());
+        const std::vector<uint8_t> ad_header(response.begin() + k_dpp_public_action_header_offset,
+                                             response.begin() + k_dpp_public_action_attrs_offset);
+        const std::vector<uint8_t> ad_attrs(response.begin() + k_dpp_public_action_attrs_offset,
+                                            response.end());
         if (!aes_siv_encrypt_vector(k2, clear, {ad_header, ad_attrs}, encrypted)) {
             return ::testing::AssertionFailure() << "response wrapping failed";
         }
@@ -235,7 +237,8 @@ private:
     {
         using namespace son::controller_dpp;
         build_dpp_public_action_prefix(type, frame);
-        const std::vector<uint8_t> header(frame.begin() + 2, frame.end());
+        const std::vector<uint8_t> header(frame.begin() + k_dpp_public_action_header_offset,
+                                          frame.end());
         std::vector<uint8_t> wrapped;
         if (!aes_siv_encrypt_vector(ke, clear, {header, {}}, wrapped)) {
             return ::testing::AssertionFailure() << "result wrapping failed";
