@@ -126,8 +126,10 @@
             /* Gates DPP onboarding support of this Agent (default must stay true):
              *  - the DPP-over-TCP relay (WiFi.DPPRelay Enable) for Proxied Encap
              *    enrollee onboarding, started at STATE_OPERATIONAL;
-             *  - the "DPP Onboarding" bit announced in the AP Capability report.
-             * Runtime changes apply without an Agent reset: false stops the relay,
+             *  - the "DPP Onboarding" bit announced in the AP Capability report;
+             *  - this Agent's own DPP Enrollee chirping on its bSTAs (wireless backhaul only,
+             *    also gated by WiFi.EndPoint.{i}.DPP.Enable and Role=Enrollee).
+             * Runtime changes apply without an Agent reset: false stops the relay and the chirp,
              * true starts it when the Agent is operational, and an AP Capability
              * report announces the new bit once auto-configuration has completed. */
             %persistent bool EnableDPPOnboarding {
