@@ -72,6 +72,7 @@ if (BUILD_TESTS)
         gate/unit_tests/gate_test.cpp
         unit_tests/ap_mld_configuration_test.cpp
         tasks/unit_tests/mld_unit_utils_test.cpp
+        tasks/unit_tests/bsta_bssid_utils_test.cpp
         traffic_separation/unit_tests/traffic_separation_utils_test.cpp
         backhaul_manager/unit_tests/dpp_enrollee_keystore_test.cpp
         ${MODULE_PATH}/backhaul_manager/dpp_enrollee_keystore.cpp

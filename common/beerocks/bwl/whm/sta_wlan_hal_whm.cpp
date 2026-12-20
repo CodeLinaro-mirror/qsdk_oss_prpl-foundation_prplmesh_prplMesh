@@ -1260,6 +1260,14 @@ bool sta_wlan_hal_whm::set_profile_params(const Profile &profile)
             LOG(ERROR) << "Failed setting bssid on interface " << get_iface_name();
             return false;
         }
+    } else {
+        // The profile is reused by alias: clear a ForceBSSID left by an earlier connect.
+        // pwhm treats an empty ForceBSSID as no forced BSSID.
+        params.set_type(AMXC_VAR_ID_HTABLE);
+        params.add_child("ForceBSSID", std::string());
+        if (!m_ambiorix_cl.update_object(profile_path, params)) {
+            LOG(WARNING) << "Failed clearing ForceBSSID on interface " << get_iface_name();
+        }
     }
 
     // Optional: set channel : not supported by pwhm
