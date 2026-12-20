@@ -232,8 +232,6 @@ bool evaluate_profiles(ProfileTableBus &bus, bool &configured);
 struct sCceScanKeys {
     bool has_cce        = false; ///< DPPCCE was read.
     bool cce            = false; ///< DPPCCE
-    bool has_cce_known  = false; ///< DPPCCEKnown was read.
-    bool cce_known      = false; ///< DPPCCEKnown
     bool has_seen       = false; ///< SeenMsAgo was read.
     int64_t seen_ms_ago = -1;    ///< SeenMsAgo, -1 unknown
 };
@@ -241,9 +239,8 @@ struct sCceScanKeys {
 /**
  * @brief Fill the CCE fields of a scan entry.
  *
- * The entry is known only when DPPCCEKnown is true and
- * DPPCCE is readable; present only when known and DPPCCE is true. A missing or negative age is
- * -1; a larger age than int32_t holds is clamped.
+ * The entry is known only when DPPCCE is readable; present only when known and DPPCCE
+ * is true. A missing or negative age is -1; a larger age than int32_t holds is clamped.
  *
  * @param[in] keys CCE keys read from pWHM.
  * @param[in,out] entry Scan entry whose CCE fields are set.
