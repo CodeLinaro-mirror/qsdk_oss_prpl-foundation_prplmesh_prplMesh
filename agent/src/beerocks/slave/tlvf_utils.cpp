@@ -129,15 +129,44 @@ std::vector<uint8_t> get_operating_class_non_oper_channels(
     return non_oper_channels;
 }
 
+/**
+ * @brief Check whether a channels list holds at least one usable channel.
+ *
+ * A channel is usable when at least one bandwidth is reported for it. The platform can create
+ * channel entries without any applicable bandwidth, so the presence of an entry is not enough.
+ *
+ * @param channels_list List of supported channels.
+ * @return true if at least one channel has a non-empty supported bandwidth list.
+ */
+static bool has_usable_channel(
+    const std::unordered_map<uint8_t, beerocks::AgentDB::sRadio::sChannelInfo> &channels_list)
+{
+    for (const auto &channel_info_element : channels_list) {
+        if (!channel_info_element.second.supported_bw_list.empty()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::vector<uint8_t> get_radio_static_non_oper_channels(const beerocks::AgentDB::sRadio &radio,
                                                         uint8_t operating_class)
 {
-    // On an AFC-granted 6 GHz Standard Power radio, channels_list follows PossibleChannels and so
-    // reflects the current grant. A grant can change at any time, so it must not be reported as
-    // statically non-operable; it goes through Channel Preference instead (EasyMesh 17.2.7).
+    // On a 6 GHz radio, channels_list follows PossibleChannels, which is runtime regulatory state
+    // and not a static capability:
+    //  - On an AFC-granted Standard Power radio it reflects the current grant, which can change
+    //    at any time.
+    //  - On a Standard Power radio before the first grant (e.g. right after boot) it is empty,
+    //    because the regulatory domain blocks the whole band (NO_IR) until a grant arrives.
+    // Neither case may be reported as statically non-operable. Otherwise the AP Radio Basic
+    // Capabilities TLV holds no 6 GHz operating class, the controller finds no matching BSS
+    // configuration and tears the radio down, and hostapd never requests the AFC grant. Dynamic
+    // non-operability goes through Channel Preference instead (EasyMesh 17.2.7). Only the radio
+    // maximum bandwidth is used as a static limit here.
     if (radio.wifi_channel.get_freq_type() != beerocks::eFreqType::FREQ_6G ||
         radio.max_supported_bw == beerocks::eWiFiBandwidth::BANDWIDTH_UNKNOWN ||
-        !beerocks::afc_channel_preference::is_regulatory_applicable(&radio)) {
+        (!beerocks::afc_channel_preference::is_regulatory_applicable(&radio) &&
+         has_usable_channel(radio.channels_list))) {
         return get_operating_class_non_oper_channels(radio.channels_list, operating_class);
     }
 

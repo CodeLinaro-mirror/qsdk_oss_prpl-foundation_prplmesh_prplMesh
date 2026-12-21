@@ -351,8 +351,8 @@ TEST_F(AfcAgentTlvTest, afc_reason_channels_are_reported)
 
 TEST_F(AfcAgentTlvTest, regulatory_reason_keeps_statically_non_operable_channels)
 {
-    // Not regulatory applicable -> channels are static non-operable (channels_list empty),
-    // but reason 0xC must still be reported.
+    // Reason 0xC channels are always reported, whether or not they are in the static
+    // non-operable set.
     radio6g->channel_preferences[AgentDB::sChannelPreference(
         131, Pref::NON_OPERABLE, Reason::OPERATION_DISALLOWED_BY_REGULATORY_RESTRICTION)] = {9};
 
@@ -406,6 +406,29 @@ TEST_F(AfcAgentTlvTest, non_afc_reason_keeps_dynamic_channels)
     EXPECT_EQ(*oc.channel_list(0), 36);
 }
 
+TEST_F(AfcAgentTlvTest, pre_grant_6g_non_operable_channels_are_reported)
+{
+    // 6 GHz Standard Power before the first AFC grant: no platform data, channels_list empty.
+    // The channels are not statically non-operable (the radio supports them), so the
+    // non-operable preference must reach the controller instead of being filtered out.
+    radio6g->channel_preferences[AgentDB::sChannelPreference(131, Pref::NON_OPERABLE,
+                                                             Reason::UNSPECIFIED)] = {1, 5, 37};
+
+    ASSERT_TRUE(afc_channel_preference::add_channel_preference_tlv(cmdu_tx, MAC_6G));
+
+    ieee1905_1::CmduMessageRx rx(rx_buffer, sizeof(rx_buffer));
+    auto tlv = parse(rx);
+    ASSERT_NE(tlv, nullptr);
+    ASSERT_EQ(tlv->operating_classes_list_length(), 1U);
+    auto &oc = std::get<1>(tlv->operating_classes_list(0));
+    EXPECT_EQ(oc.operating_class(), 131);
+    EXPECT_EQ(oc.flags().preference, static_cast<uint8_t>(Pref::NON_OPERABLE));
+    ASSERT_EQ(oc.channel_list_length(), 3U);
+    EXPECT_EQ(*oc.channel_list(0), 1);
+    EXPECT_EQ(*oc.channel_list(1), 5);
+    EXPECT_EQ(*oc.channel_list(2), 37);
+}
+
 // ---------------------------------------------------------------------------
 // get_radio_static_non_oper_channels() (tlvf_utils.cpp)
 // ---------------------------------------------------------------------------
@@ -421,8 +444,35 @@ TEST_F(AfcAgentTest, static_non_oper_non_6g_uses_channels_list)
 
 TEST_F(AfcAgentTest, static_non_oper_6g_not_regulatory_uses_channels_list)
 {
+    // Not regulatory applicable and channels_list holds a usable channel -> channels_list used.
     set_platform(MAC_6G, true, false, {37});
-    EXPECT_EQ(get_radio_static_non_oper_channels(*radio6g, 131), op_class_channels(131));
+    radio6g->channels_list[37].supported_bw_list = {make_bw(BANDWIDTH_20, 10)};
+    auto non_oper = get_radio_static_non_oper_channels(*radio6g, 131);
+    EXPECT_EQ(std::count(non_oper.begin(), non_oper.end(), 37), 0);
+    EXPECT_EQ(non_oper.size(), op_class_channels(131).size() - 1);
+}
+
+TEST_F(AfcAgentTest, static_non_oper_6g_no_usable_channel_ignores_channels_list)
+{
+    // Standard Power boot before the first AFC grant: no AFC platform data and an empty
+    // channels_list (PossibleChannels is empty while the band is NO_IR). Only max BW applies,
+    // so the 6 GHz op classes stay in the AP Radio Basic Capabilities TLV.
+    radio6g->max_supported_bw = BANDWIDTH_80;
+    EXPECT_TRUE(get_radio_static_non_oper_channels(*radio6g, 131).empty());
+    EXPECT_TRUE(get_radio_static_non_oper_channels(*radio6g, 133).empty());
+    EXPECT_EQ(get_radio_static_non_oper_channels(*radio6g, 134), op_class_channels(134));
+
+    // Same with platform data that is not (yet) regulatory applicable.
+    set_platform(MAC_6G, true, false, {});
+    EXPECT_TRUE(get_radio_static_non_oper_channels(*radio6g, 131).empty());
+}
+
+TEST_F(AfcAgentTest, static_non_oper_6g_channel_without_bw_is_not_usable)
+{
+    // A channel entry without any applicable bandwidth does not make channels_list usable.
+    radio6g->max_supported_bw                    = BANDWIDTH_80;
+    radio6g->channels_list[37].supported_bw_list = {};
+    EXPECT_TRUE(get_radio_static_non_oper_channels(*radio6g, 131).empty());
 }
 
 TEST_F(AfcAgentTest, static_non_oper_6g_unknown_bw_uses_channels_list)
