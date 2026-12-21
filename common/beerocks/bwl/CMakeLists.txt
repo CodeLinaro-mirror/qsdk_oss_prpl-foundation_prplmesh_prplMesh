@@ -161,6 +161,7 @@ elseif(BWL_TYPE STREQUAL "DUMMY")
         ${MODULE_PATH}/dummy/ap_wlan_hal_dummy.cpp
         ${MODULE_PATH}/dummy/base_wlan_hal_dummy.cpp
         ${MODULE_PATH}/dummy/sta_wlan_hal_dummy.cpp
+        ${MODULE_PATH}/dummy/slave_wlan_hal_dummy.cpp
     )
 
 elseif(BWL_TYPE STREQUAL "WHM")
@@ -226,11 +227,17 @@ if (BUILD_TESTS)
         ${MODULE_PATH}/unit_tests/assoc_frame_body_extract_test.cpp
         ${MODULE_PATH}/unit_tests/csv_bitmask_filtering.cpp
         ${MODULE_PATH}/unit_tests/key_value_parser_test.cpp
+        ${MODULE_PATH}/unit_tests/sta_dpp_enrollee_test.cpp
+        ${MODULE_PATH}/unit_tests/test_slave_wlan_hal.cpp
     )
     if(BWL_TYPE STREQUAL "WHM")
         list(APPEND unit_tests_sources
              ${MODULE_PATH}/unit_tests/whm_cac_duration_test.cpp
         )
+    endif()
+    if(BWL_TYPE STREQUAL "DUMMY")
+        list(APPEND unit_tests_sources
+             ${MODULE_PATH}/unit_tests/test_slave_wlan_hal_dummy.cpp)
     endif()
     # The fake Ambiorix bus overrides symbols of the shared wbapi library.
     if(BWL_TYPE STREQUAL "WHM" AND BUILD_SHARED_LIBS)
@@ -280,4 +287,5 @@ if (BUILD_TESTS)
     target_link_libraries(${TEST_PROJECT_NAME} gtest_main gmock)
     install(TARGETS ${TEST_PROJECT_NAME} DESTINATION tests)
     add_test(NAME ${TEST_PROJECT_NAME} COMMAND $<TARGET_FILE:${TEST_PROJECT_NAME}>)
+
 endif()

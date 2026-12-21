@@ -165,6 +165,9 @@ public:
         int zwdfs_flag;
         uint32_t best_channel_rank_threshold;
         uint16_t multi_chan_bcn_req_duration;
+        /** Agent Configuration.EnableDPPOnboarding: start the DPP-over-TCP relay at
+         * STATE_OPERATIONAL and let a wireless Agent chirp as a DPP Enrollee. */
+        bool enable_dpp_onboarding = true;
 
         std::string vendor;
         std::string model;

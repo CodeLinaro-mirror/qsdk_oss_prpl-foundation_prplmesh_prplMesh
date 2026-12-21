@@ -13,6 +13,8 @@
 
 #include <easylogging++.h>
 
+#include <algorithm>
+
 using namespace beerocks;
 using namespace wbapi;
 
@@ -67,7 +69,9 @@ sta_wlan_hal_whm::sta_wlan_hal_whm(const std::string &iface_name, hal_event_cb_t
     m_current_connection_status = eWpsConnectionStatus::eDisconnected;
     subscribe_to_ep_events();
     subscribe_to_ep_wps_events();
+    subscribe_to_ep_dpp_creds_events();
     subscribe_to_scan_complete_events();
+    subscribe_to_ep_dpp_events();
 }
 
 const std::vector<int> &sta_wlan_hal_whm::get_ext_events_fds() const
@@ -204,8 +208,86 @@ void sta_wlan_hal_whm::subscribe_to_ep_wps_events()
     m_ambiorix_cl.subscribe_to_object_event(wifi_wps_path, event_handler, filter);
 }
 
+void sta_wlan_hal_whm::subscribe_to_ep_dpp_creds_events()
+{
+    // m_ep_path may be resolved after construction: subscribe on all EndPoints and
+    // keep only ours in the callback (same pattern as subscribe_to_ep_dpp_events()).
+    std::string wifi_ep_path   = wbapi_utils::search_path_ep();
+    auto event_handler         = std::make_shared<sAmbiorixEventHandler>();
+    event_handler->event_type  = AMX_CL_DPP_CREDENTIALS_RECEIVED;
+    event_handler->callback_fn = [this](AmbiorixVariant &event_data) -> void {
+        std::string path;
+        event_data.read_child(path, "path");
+        if (m_ep_path.empty()) {
+            LOG(WARNING) << "DPP credentials on " << path
+                         << " before EndPoint path is known, iface=" << get_iface_name();
+            return;
+        }
+        if (path != m_ep_path + "DPP.") {
+            return;
+        }
+        process_ep_dpp_creds_event(get_iface_name(), &event_data);
+    };
+    std::string filter = "(path matches '" + wifi_ep_path + "[0-9]+.DPP.$') && (notification == '" +
+                         AMX_CL_DPP_CREDENTIALS_RECEIVED + "')";
+    if (!m_ambiorix_cl.subscribe_to_object_event(wifi_ep_path, event_handler, filter)) {
+        LOG(ERROR) << "Failed to subscribe to EndPoint DPP " << AMX_CL_DPP_CREDENTIALS_RECEIVED
+                   << " for " << get_iface_name();
+    }
+}
+
+void sta_wlan_hal_whm::subscribe_to_ep_dpp_events()
+{
+    // pWHM forwards only DPP progress lines here; DPP-CONFOBJ-* (credentials) is never forwarded.
+    std::string wifi_ep_path   = wbapi_utils::search_path_ep();
+    auto event_handler         = std::make_shared<sAmbiorixEventHandler>();
+    event_handler->event_type  = AMX_CL_WPA_CTRL_EVT;
+    event_handler->callback_fn = [this](AmbiorixVariant &event_data) -> void {
+        std::string line, path, if_name;
+        if (!event_data.read_child(line, "eventData") || line.empty()) {
+            return;
+        }
+        // Keep only this EndPoint: match the resolved path, else the interface name.
+        event_data.read_child(path, "path");
+        event_data.read_child(if_name, "ifName");
+        if ((m_ep_path.empty() || path != m_ep_path) && if_name != get_iface_name()) {
+            return;
+        }
+        uint32_t freq   = 0;
+        const auto type = sta_dpp::parse_enrollee_event(line, &freq);
+        if (type == sta_dpp::eEnrolleeEvent::NONE) {
+            return;
+        }
+        // DPP-TX comes once per chirp channel: DEBUG only, the pass end log counts the chirps.
+        if (type == sta_dpp::eEnrolleeEvent::CHIRP_TX) {
+            LOG(DEBUG) << "DPP enrollee event iface=" << get_iface_name() << ": " << line;
+        } else {
+            LOG(INFO) << "DPP enrollee event iface=" << get_iface_name() << ": " << line;
+        }
+        auto event  = std::make_shared<sta_dpp::sEnrolleeEvent>();
+        event->type = type;
+        event->freq = freq;
+        event_queue_push(Event::Dpp_Enrollee_Event, std::move(event));
+    };
+
+    std::string filter = "(path matches '" + wifi_ep_path + "[0-9]+.$') && (notification == '" +
+                         AMX_CL_WPA_CTRL_EVT + "')";
+    if (!m_ambiorix_cl.subscribe_to_object_event(wifi_ep_path, event_handler, filter)) {
+        LOG(ERROR) << "Failed to subscribe to EndPoint " << AMX_CL_WPA_CTRL_EVT << " for "
+                   << get_iface_name();
+    }
+}
+
 bool sta_wlan_hal_whm::process_scan_complete_event(const std::string &result)
 {
+    // End of a DPP CCE watcher scan: report it. The regular scan state below is unchanged.
+    const auto cce_end = sta_dpp::cce_scan_complete(m_dpp_cce_scan_pending, result);
+    if (cce_end != sta_dpp::eCceScanComplete::NONE) {
+        m_dpp_cce_scan_pending = false;
+        auto done              = std::make_shared<sta_dpp::sCceScanDone>();
+        done->ok               = (cce_end == sta_dpp::eCceScanComplete::DONE);
+        event_queue_push(Event::Dpp_Cce_Scan_Done, std::move(done));
+    }
 
     if (result == "error") {
         LOG(DEBUG) << " received ScanComplete event with Error indication!";
@@ -359,6 +441,10 @@ int sta_wlan_hal_whm::get_scan_results(const std::string &ssid, std::vector<sSca
     auto ssid_results_as_list =
         results_as_wrapped_list.read_children<AmbiorixVariantListSmartPtr>();
 
+    // Named std::string keys avoid a temporary key on every map.find() (Coverity CWE-1176).
+    const std::string k_dpp_cce     = "DPPCCE";
+    const std::string k_seen_ms_ago = "SeenMsAgo";
+
     for (auto &ssid_results_map : *ssid_results_as_list) {
         auto data_map = ssid_results_map.read_children<AmbiorixVariantMapSmartPtr>();
         auto &map     = *data_map;
@@ -398,6 +484,14 @@ int sta_wlan_hal_whm::get_scan_results(const std::string &ssid, std::vector<sSca
             map["RSSI"].get(rssi);
             ap.rssi = (int8_t)rssi;
         }
+
+        // DPP CCE metadata (DPPCCE, SeenMsAgo); an unreadable key leaves it unknown.
+        sta_dpp::sCceScanKeys cce_keys;
+        auto key          = map.find(k_dpp_cce);
+        cce_keys.has_cce  = key != map.end() && key->second.get(cce_keys.cce);
+        key               = map.find(k_seen_ms_ago);
+        cce_keys.has_seen = key != map.end() && key->second.get(cce_keys.seen_ms_ago);
+        sta_dpp::apply_cce_scan_keys(cce_keys, ap);
 
         list.push_back(ap);
     }
@@ -675,6 +769,344 @@ bool sta_wlan_hal_whm::get_mld_link_local_mac(std::string &out_mac_str)
     return false;
 }
 
+namespace {
+
+/**
+ * @brief Endpoint DPP access over Ambiorix.
+ *
+ * Never logs the key; never writes DPP Enable or Role.
+ */
+class WhmEndpointDppBus : public sta_dpp::EndpointDppBus {
+public:
+    /**
+     * @brief Construct the bus on one EndPoint.
+     *
+     * @param[in] cl Ambiorix client used for every access.
+     * @param[in] ep_path EndPoint object path, ending with ".".
+     */
+    WhmEndpointDppBus(AmbiorixClient &cl, const std::string &ep_path)
+        : m_cl(cl), m_ep_path(ep_path), m_dpp_path(ep_path + "DPP.")
+    {
+    }
+
+    bool read_dpp_intent(bool &enable, std::string &role) override
+    {
+        auto obj = m_cl.get_object(m_dpp_path);
+        return obj && obj->read_child(enable, "Enable") && obj->read_child(role, "Role");
+    }
+
+    bool call_bootstrap_gen(const std::string &curve, const std::string &chan_list,
+                            const std::string &key_hex, uint32_t &id) override
+    {
+        id = 0;
+        AmbiorixVariant args(AMXC_VAR_ID_HTABLE), result;
+        args.add_child("curve", curve);
+        if (!chan_list.empty()) {
+            args.add_child("chanlist", chan_list);
+        }
+        args.add_child("key", key_hex);
+        // The call logs only path and method on failure, never args.
+        if (!m_cl.call(m_dpp_path, "GenerateBootstrapURI", args, result)) {
+            return false;
+        }
+        // The call returns the GeneratedURI instance index; that row holds the
+        // wpa_supplicant bootstrap ID (and the URI).
+        uint32_t index = 0;
+        auto values    = result.read_children<AmbiorixVariantListSmartPtr>();
+        if (!values || values->empty() || !values->front().get(index) || !index) {
+            return false;
+        }
+        auto row = m_cl.get_object(m_dpp_path + "GeneratedURI." + std::to_string(index) + ".");
+        return row && row->read_child(id, "ID");
+    }
+
+    bool read_generated_uri(std::vector<sta_dpp::sGeneratedUri> &entries) override
+    {
+        entries.clear();
+        auto qrs =
+            m_cl.get_object_multi<AmbiorixVariantMapSmartPtr>(m_dpp_path + "GeneratedURI.*.");
+        if (!qrs) {
+            return false;
+        }
+        for (auto const &it : *qrs) {
+            sta_dpp::sGeneratedUri entry;
+            if (!it.second.read_child(entry.id, "ID") || !it.second.read_child(entry.uri, "URI")) {
+                // Incomplete enumeration is not proof that a URI is missing.
+                entries.clear();
+                return false;
+            }
+            entries.push_back(std::move(entry));
+        }
+        return true;
+    }
+
+    /**
+     * @brief Find the object path of the one GeneratedURI row that holds a bootstrap ID.
+     *
+     * Used to call Chirp() on that row.
+     *
+     * @param[in] id Bootstrap ID to look for.
+     * @param[out] path Row object path, empty on failure.
+     * @param[out] reason Why no path was found, empty on success.
+     * @return True when exactly one readable row holds the ID.
+     */
+    bool find_generated_uri_path(uint32_t id, std::string &path, const char *&reason)
+    {
+        path.clear();
+        reason = "GeneratedURI unreadable";
+        auto qrs =
+            m_cl.get_object_multi<AmbiorixVariantMapSmartPtr>(m_dpp_path + "GeneratedURI.*.");
+        if (!qrs) {
+            return false;
+        }
+        for (auto const &it : *qrs) {
+            uint32_t row_id  = 0;
+            const auto index = wbapi_utils::get_object_id(it.first);
+            if (index <= 0 || !it.second.read_child(row_id, "ID")) {
+                path.clear();
+                return false;
+            }
+            if (row_id != id) {
+                continue;
+            }
+            if (!path.empty()) {
+                path.clear();
+                reason = "several GeneratedURI rows have the ID";
+                return false;
+            }
+            path = m_dpp_path + "GeneratedURI." + std::to_string(index) + ".";
+        }
+        reason = path.empty() ? "no GeneratedURI row has the ID" : "";
+        return !path.empty();
+    }
+
+private:
+    AmbiorixClient &m_cl;   ///< Ambiorix client used for every access.
+    std::string m_ep_path;  ///< EndPoint object path.
+    std::string m_dpp_path; ///< EndPoint DPP object path.
+};
+
+/**
+ * @brief EndPoint Profile table over Ambiorix.
+ *
+ * pWHM has no ProfileNumberOfEntries: the instances are enumerated.
+ */
+class WhmProfileTableBus : public sta_dpp::ProfileTableBus {
+public:
+    /**
+     * @brief Construct the bus on the Profile table of one EndPoint.
+     *
+     * @param[in] cl Ambiorix client used for every access.
+     * @param[in] ep_path EndPoint object path, ending with ".".
+     */
+    WhmProfileTableBus(AmbiorixClient &cl, const std::string &ep_path)
+        : m_cl(cl), m_ep_path(ep_path)
+    {
+    }
+
+    bool read_profiles(std::vector<sta_dpp::sProfileEntry> &entries) override
+    {
+        entries.clear();
+        // No profile is an empty map; only a failed read is null.
+        auto profiles = m_cl.get_object_multi<AmbiorixVariantMapSmartPtr>(m_ep_path + "Profile.*.");
+        if (!profiles) {
+            return false;
+        }
+        for (const auto &it : *profiles) {
+            sta_dpp::sProfileEntry entry;
+            entry.path = it.first;
+            if (wbapi_utils::get_object_id(it.first) <= 0 ||
+                !it.second.read_child(entry.enable, "Enable") ||
+                !it.second.read_child(entry.ssid, "SSID")) {
+                entries.clear();
+                return false;
+            }
+            entries.push_back(std::move(entry));
+        }
+        return true;
+    }
+
+private:
+    AmbiorixClient &m_cl;  ///< Ambiorix client used for every access.
+    std::string m_ep_path; ///< EndPoint object path.
+};
+
+/** @brief Radio scan access for the CCE watcher. Has no stopScan on purpose. */
+class WhmCceScanBus : public sta_dpp::CceScanBus {
+public:
+    /**
+     * @brief Construct the bus on one radio.
+     *
+     * @param[in] cl Ambiorix client used for every access.
+     * @param[in] radio_path Radio object path, ending with ".".
+     */
+    WhmCceScanBus(AmbiorixClient &cl, const std::string &radio_path)
+        : m_cl(cl), m_radio_path(radio_path)
+    {
+    }
+
+    bool read_scan_in_progress(bool &in_progress) override
+    {
+        auto obj = m_cl.get_object(m_radio_path + "ScanResults.");
+        return obj && obj->read_child(in_progress, "ScanInProgress");
+    }
+
+    bool start_scan(const std::string &reason) override
+    {
+        AmbiorixVariant args(AMXC_VAR_ID_HTABLE), result;
+        args.add_child("scanReason", reason);
+        return m_cl.call(m_radio_path, "startScan", args, result);
+    }
+
+private:
+    AmbiorixClient &m_cl;     ///< Ambiorix client used for every access.
+    std::string m_radio_path; ///< Radio object path.
+};
+
+} // namespace
+
+bool sta_wlan_hal_whm::dpp_has_enabled_profile(bool &configured)
+{
+    configured = false;
+    if (m_ep_path.empty()) {
+        return false;
+    }
+    WhmProfileTableBus bus(m_ambiorix_cl, m_ep_path);
+    return sta_dpp::evaluate_profiles(bus, configured);
+}
+
+bool sta_wlan_hal_whm::dpp_read_preparation_state(sta_dpp::sPreparationState &state)
+{
+    state = {};
+    if (m_ep_path.empty()) {
+        return false;
+    }
+    auto ep = m_ambiorix_cl.get_object(m_ep_path);
+    WhmEndpointDppBus bus(m_ambiorix_cl, m_ep_path);
+    if (!ep || !ep->read_child(state.endpoint_enabled, "Enable") ||
+        !bus.read_dpp_intent(state.dpp_enabled, state.role)) {
+        return false;
+    }
+    return true;
+}
+
+bool sta_wlan_hal_whm::dpp_read_generated_uri(std::vector<sta_dpp::sGeneratedUri> &entries)
+{
+    entries.clear();
+    if (m_ep_path.empty()) {
+        return false;
+    }
+    WhmEndpointDppBus bus(m_ambiorix_cl, m_ep_path);
+    return bus.read_generated_uri(entries);
+}
+
+sta_dpp::eBootstrapValidation
+sta_wlan_hal_whm::dpp_validate_bootstrap(uint32_t id, const std::string &uri, std::string &reason)
+{
+    if (m_ep_path.empty()) {
+        reason = "endpoint path unknown";
+        return sta_dpp::eBootstrapValidation::UNAVAILABLE;
+    }
+    WhmEndpointDppBus bus(m_ambiorix_cl, m_ep_path);
+    return sta_dpp::validate_bootstrap(bus, id, uri, reason);
+}
+
+bool sta_wlan_hal_whm::dpp_bootstrap_gen(const std::string &private_key_hex,
+                                         const std::string &chan_list,
+                                         sta_dpp::sBootstrapResult &result)
+{
+    if (m_ep_path.empty()) {
+        result       = sta_dpp::sBootstrapResult();
+        result.error = "endpoint path unknown";
+        LOG(ERROR) << "dpp_bootstrap_gen: " << result.error;
+        return false;
+    }
+    WhmEndpointDppBus bus(m_ambiorix_cl, m_ep_path);
+    if (!sta_dpp::register_bootstrap(bus, private_key_hex, chan_list, result)) {
+        LOG(ERROR) << "dpp_bootstrap_gen " << m_ep_path << " failed: " << result.error;
+        return false;
+    }
+    LOG(DEBUG) << "dpp_bootstrap_gen " << m_ep_path << ": id=" << result.id
+               << " uri=" << result.uri;
+    return true;
+}
+
+bool sta_wlan_hal_whm::dpp_chirp(uint32_t id)
+{
+    if (m_ep_path.empty() || !id) {
+        return false;
+    }
+    // Do not disturb an association or WPS run on this EndPoint.
+    std::string status;
+    if (m_ambiorix_cl.get_param(status, m_ep_path, "ConnectionStatus") &&
+        (status == "Connected" || status == "Connecting" || status == "WPS_Pairing")) {
+        LOG(DEBUG) << "DPP chirp skipped: " << m_ep_path << " is busy (ConnectionStatus=" << status
+                   << ")";
+        return false;
+    }
+    // Chirp() is a method of the GeneratedURI row; it chirps with the row's ID.
+    WhmEndpointDppBus bus(m_ambiorix_cl, m_ep_path);
+    std::string qr_path;
+    const char *reason = "";
+    if (!bus.find_generated_uri_path(id, qr_path, reason)) {
+        LOG(WARNING) << "DPP chirp id=" << id << " on " << m_ep_path << ": " << reason;
+        return false;
+    }
+    AmbiorixVariant args(AMXC_VAR_ID_HTABLE), result;
+    if (!m_ambiorix_cl.call(qr_path, "Chirp", args, result)) {
+        LOG(WARNING) << "DPP Chirp id=" << id << " rejected by " << qr_path;
+        return false;
+    }
+    bool started = false;
+    auto values  = result.read_children<AmbiorixVariantListSmartPtr>();
+    if (!values || values->empty() || !values->front().get(started) || !started) {
+        LOG(WARNING) << "DPP Chirp id=" << id << " not started by " << qr_path;
+        return false;
+    }
+    return true;
+}
+
+bool sta_wlan_hal_whm::dpp_chirp_stop()
+{
+    if (m_ep_path.empty()) {
+        return false;
+    }
+    AmbiorixVariant args(AMXC_VAR_ID_HTABLE), result;
+    if (!m_ambiorix_cl.call(m_ep_path + "DPP.", "StopActiveChirp", args, result)) {
+        LOG(WARNING) << "DPP StopActiveChirp rejected by " << m_ep_path;
+        return false;
+    }
+    bool stopped = false;
+    auto values  = result.read_children<AmbiorixVariantListSmartPtr>();
+    if (!values || values->empty() || !values->front().get(stopped) || !stopped) {
+        LOG(WARNING) << "DPP StopActiveChirp failed on " << m_ep_path;
+        return false;
+    }
+    return true;
+}
+
+bool sta_wlan_hal_whm::request_dpp_cce_scan()
+{
+    if (m_radio_path.empty()) {
+        return false;
+    }
+    // m_scan_active is only read, never set: the regular scan flow keeps its own state.
+    WhmCceScanBus bus(m_ambiorix_cl, m_radio_path);
+    auto outcome = sta_dpp::request_cce_scan(bus, m_scan_active);
+    if (outcome == sta_dpp::eCceScanRequest::STARTED) {
+        // A refusal keeps the flag: an earlier watcher scan may still run.
+        m_dpp_cce_scan_pending = true;
+    }
+    if (outcome == sta_dpp::eCceScanRequest::START_FAILED) {
+        LOG(WARNING) << "DPP CCE scan request on " << m_radio_path << ": "
+                     << sta_dpp::cce_scan_request_name(outcome);
+    } else {
+        LOG(DEBUG) << "DPP CCE scan request on " << m_radio_path << ": "
+                   << sta_dpp::cce_scan_request_name(outcome);
+    }
+    return outcome == sta_dpp::eCceScanRequest::STARTED;
+}
+
 bool sta_wlan_hal_whm::enable_disable_ep(bool enable)
 {
     LOG(TRACE) << __func__ << " - NOT IMPLEMENTED";
@@ -828,6 +1260,14 @@ bool sta_wlan_hal_whm::set_profile_params(const Profile &profile)
             LOG(ERROR) << "Failed setting bssid on interface " << get_iface_name();
             return false;
         }
+    } else {
+        // The profile is reused by alias: clear a ForceBSSID left by an earlier connect.
+        // pwhm treats an empty ForceBSSID as no forced BSSID.
+        params.set_type(AMXC_VAR_ID_HTABLE);
+        params.add_child("ForceBSSID", std::string());
+        if (!m_ambiorix_cl.update_object(profile_path, params)) {
+            LOG(WARNING) << "Failed clearing ForceBSSID on interface " << get_iface_name();
+        }
     }
 
     // Optional: set channel : not supported by pwhm
@@ -838,10 +1278,32 @@ bool sta_wlan_hal_whm::set_profile_params(const Profile &profile)
 
     // Configure Profile.Security object
     params.set_type(AMXC_VAR_ID_HTABLE);
-    params.add_child("ModeEnabled", "WPA3-Personal-Transition");
+    std::string mode_enabled = "WPA3-Personal-Transition";
+    std::string mfp_config   = "Optional";
+    if (profile.apply_sec) {
+        // DPP-only path (Profile::apply_sec): store the security mode from the DPP
+        // Configuration Object, so a WPA3-only network stays WPA3-only.
+        // WPS and connect() do not set apply_sec and keep the hardcoded values above:
+        // WPS can report WPA2-WPA3-Personal, which maps to WiFiSec::Invalid.
+        // General fix: pwhm_488_wpa3_profile_sec_followup.md.
+        switch (profile.sec) {
+        case WiFiSec::WPA3_PSK:
+            mode_enabled = "WPA3-Personal";
+            mfp_config   = "Required";
+            break;
+        case WiFiSec::WPA2_PSK:      // WPA2-only: store as Transition so the profile
+        case WiFiSec::WPA2_WPA3_PSK: // still works if the AP moves to WPA3 later.
+            break;
+        default:
+            LOG(WARNING) << "DPP profile: unsupported security " << profile.sec << ", using "
+                         << mode_enabled;
+            break;
+        }
+    }
+    params.add_child("ModeEnabled", mode_enabled);
     params.add_child("KeyPassphrase", profile.pass);
     params.add_child("SAEPassphrase", profile.pass);
-    params.add_child("MFPConfig", "Optional");
+    params.add_child("MFPConfig", mfp_config);
     ret = m_ambiorix_cl.update_object(profile_security_path, params);
     if (!ret) {
         LOG(ERROR) << "Failed setting security params on interface " << get_iface_name();
@@ -1190,6 +1652,51 @@ bool sta_wlan_hal_whm::process_ep_wps_event(const std::string &interface,
     }
 
     return true;
+}
+
+bool sta_wlan_hal_whm::process_ep_dpp_creds_event(const std::string &interface,
+                                                  const AmbiorixVariant *data)
+{
+    std::string ssid, key, mode;
+    data->read_child(ssid, "SSID");
+    data->read_child(key, "KeyPassPhrase");
+    data->read_child(mode, "securitymode");
+    WiFiSec sec = utils_wlan_hal_whm::security_type_from_string(mode);
+    if (ssid.empty() || key.empty() || sec == WiFiSec::Invalid) {
+        LOG(ERROR) << "DPP credentials ignored, interface: " << interface << ", SSID: " << ssid
+                   << ", securitymode: " << mode << ", key " << (key.empty() ? "missing" : "set");
+        std::fill(key.begin(), key.end(), '\0');
+        key.clear();
+        return false;
+    }
+
+    LOG(INFO) << "DPP credentials received, interface: " << interface << ", SSID: " << ssid
+              << ", securitymode: " << mode;
+
+    // DPP-only: use the security mode from the DPP Configuration Object
+    // (DPP-CONFOBJ-AKM), so a WPA3-only network is not stored as Transition.
+    Profile profile = {
+        .id           = -1,
+        .alias        = "DPP",
+        .ssid         = ssid,
+        .bssid        = "", // will be set in process_ep_event
+        .sec          = sec,
+        .mem_only_psk = false,
+        .pass         = key,
+        .hidden_ssid  = false,
+    };
+    profile.apply_sec = true; // DPP-only, see Profile::apply_sec
+    bool ok           = set_profile(profile);
+    // std::string::clear() does not wipe heap bytes: zero them first (best effort,
+    // the bus variant still held a copy).
+    std::fill(key.begin(), key.end(), '\0');
+    key.clear();
+    std::fill(profile.pass.begin(), profile.pass.end(), '\0');
+    profile.pass.clear();
+    if (!ok) {
+        LOG(ERROR) << "DPP: set_profile() failed for SSID " << ssid;
+    }
+    return ok;
 }
 
 bool sta_wlan_hal_whm::clear_non_associated_devices()

@@ -29,6 +29,9 @@ constexpr char AMX_CL_MGMT_ACT_FRAME_EVT[]   = "MgmtActionFrameReceived";
 constexpr char AMX_CL_DISASSOC_EVT[]         = "Disassociation";
 constexpr char AMX_CL_AFC_UPDATE_EVT[]       = "AFC update event";
 
+// pWHM WiFi.EndPoint.{i}.DPP. event: network received by DPP (keys of WPS pairingDone)
+constexpr char AMX_CL_DPP_CREDENTIALS_RECEIVED[] = "CredentialsReceived";
+
 namespace beerocks {
 namespace wbapi {
 

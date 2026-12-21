@@ -7,6 +7,7 @@
  */
 
 #include "ap_autoconfiguration_task.h"
+#include "bsta_bssid_utils.h"
 #include "link_metrics_collection_task.h"
 #include "mld_unit_utils.h"
 #include "service_prioritization_task.h"
@@ -1053,6 +1054,9 @@ bool ApAutoConfigurationTask::send_ap_autoconfiguration_wsc_m1_message(
                 wfa_map::tlvProfile2ApCapability::eByteCounterUnits::KIBIBYTES;
             profile2_ap_capability_tlv->capabilities_bit_field().byte_counter_units =
                 db->device_conf.byte_counter_units;
+            // Advertise DPP Onboarding procedure support to the Controller.
+            profile2_ap_capability_tlv->capabilities_bit_field().dpp_onboarding =
+                db->device_conf.enable_dpp_onboarding ? 1 : 0;
 
             // Calculate max total number of VLANs which can be configured on the Agent, and
             // save it on on the AgentDB.
@@ -2658,9 +2662,18 @@ bool ApAutoConfigurationTask::send_bsta_configuration(const sMacAddr &radio_mac,
         return false;
     }
 
-    ss << "bSTA: " << info.payload_config.bssid << std::endl;
+    // The M8 Credential MAC Address is the Enrollee MAC (WSC), here our AL MAC, not the
+    // BSSID of an upstream AP. Forcing it on the bSTA profile blocks every connection.
+    auto db = AgentDB::get();
+    const auto bssid =
+        bsta_bssid_utils::bsta_forced_bssid(info.payload_config.bssid, db->bridge.mac, radio_mac);
+    if (bssid != info.payload_config.bssid) {
+        LOG(INFO) << "bSTA: ignoring M8 BSSID " << info.payload_config.bssid
+                  << " (own MAC), no BSSID is forced";
+    }
+    ss << "bSTA: " << bssid << std::endl;
 
-    bSta_credentials->bssid_attr().data = info.payload_config.bssid;
+    bSta_credentials->bssid_attr().data = bssid;
     bSta_credentials->bss_type()        = info.payload_config.bss_type;
 
     ss << "- SSID: " << info.payload_config.ssid << std::endl

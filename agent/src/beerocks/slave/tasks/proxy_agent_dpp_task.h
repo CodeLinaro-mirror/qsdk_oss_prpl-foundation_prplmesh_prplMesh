@@ -2,7 +2,6 @@
 #define _PROXY_AGENT_DPP_TASK_H_
 
 #include "task.h"
-#include <bcl/network/sockets_impl.h>
 #include <tlvf/CmduMessageTx.h>
 
 namespace beerocks {
@@ -22,32 +21,24 @@ public:
 private:
     slave_thread &m_btl_ctx;
     ieee1905_1::CmduMessageTx &m_cmdu_tx;
-    int active_onboarding_ap_manager_fd = beerocks::net::FileDescriptor::invalid_descriptor;
 
     /**
-     * @brief Parse DPP CCE Indication message.
+     * @brief Forward DPP CCE Indication to all local AP managers.
      *
-     * @param cmdu_rx Received CMDU.
-     * @return true on success, otherwise false.
+     * Controller decides CCE advertise/withdraw; the Agent applies it on
+     * fronthaul beacons via ap_manager / HAL.
+     *
+     * @param[in] cmdu_rx Received DPP CCE Indication CMDU.
      */
     void handle_dpp_cce_indication(ieee1905_1::CmduMessageRx &cmdu_rx);
 
     /**
-     * @brief Parse Chirp Notification Message.
+     * @brief Send an Error Response with a Profile-2 Error Code TLV, Reason Code 0x0D
+     * (EasyMesh 5.3.4), for a CCE ENABLE received while EnableDPPOnboarding=0.
      *
-     * @param cmdu_rx Received CMDU.
-     * @return true on success, otherwise false.
+     * @param[in] mid Message ID of the DPP CCE Indication, for logging.
      */
-    void handle_chirp_notification(ieee1905_1::CmduMessageRx &cmdu_rx);
-
-    /**
-     * @brief Parse Proxied Encap DPP Message.
-     *
-     * @param cmdu_rx Received CMDU.
-     * @return true on success, otherwise false.
-     */
-    void handle_proxied_encap_dpp(int fd, const sMacAddr &src_mac,
-                                  ieee1905_1::CmduMessageRx &cmdu_rx);
+    void send_dpp_onboarding_not_supported_error(uint16_t mid);
 };
 } // namespace beerocks
 
