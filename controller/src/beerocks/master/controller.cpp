@@ -18,6 +18,8 @@
 #include "tasks/client_association_task.h"
 #include "tasks/client_steering_task.h"
 #include "tasks/dhcp_task.h"
+#include "tasks/dpp_onboarding_task.h"
+#include "tasks/dpp_protocol_task.h"
 #include "tasks/ieee1905_query_sender_impl.h"
 #include "tasks/ieee1905_task.h"
 #include "tasks/load_balancer_task.h"
@@ -94,6 +96,7 @@
 #include <tlvf/wfa_map/tlvProfile2CacCapabilities.h>
 #include <tlvf/wfa_map/tlvProfile2CacStatusReport.h>
 #include <tlvf/wfa_map/tlvProfile2ChannelScanResult.h>
+#include <tlvf/wfa_map/tlvProfile2ErrorCode.h>
 #include <tlvf/wfa_map/tlvProfile2MultiApProfile.h>
 #include <tlvf/wfa_map/tlvProfile2RadioMetrics.h>
 #include <tlvf/wfa_map/tlvProfile2ReasonCode.h>
@@ -122,7 +125,6 @@
 #include "../../../vbss/vbss_actions.h"
 #include "../../../vbss/vbss_task.h"
 #endif
-
 namespace son {
 
 namespace {
@@ -166,6 +168,11 @@ const std::set<ieee1905_1::eMessageType> easymesh_message_types = {
     ieee1905_1::eMessageType::TRIGGER_CHANNEL_SWITCH_ANNOUNCEMENT_RESPONSE_MESSAGE,
     ieee1905_1::eMessageType::EARLY_AP_CAPABILITY_REPORT_MESSAGE,
     ieee1905_1::eMessageType::AVAILABLE_SPECTRUM_INQUIRY_MESSAGE,
+    ieee1905_1::eMessageType::ERROR_RESPONSE_MESSAGE,
+    // DPP: Agent → Controller chirp and Proxied/Direct Encap frames
+    ieee1905_1::eMessageType::CHIRP_NOTIFICATION_MESSAGE,
+    ieee1905_1::eMessageType::PROXIED_ENCAP_DPP_MESSAGE,
+    ieee1905_1::eMessageType::DIRECT_ENCAP_DPP_MESSAGE,
 };
 
 } // namespace
@@ -414,6 +421,15 @@ void Controller::start_mandatory_tasks()
                                               database, m_timer_manager);
     m_task_pool.add_task_check_mode<service_prioritization_task>(
         "service_prioritization_task", database.config.management_mode, database, cmdu_tx);
+
+    m_dpp_protocol_task = std::make_shared<dpp_protocol_task>(database, cmdu_tx);
+    LOG_IF(!m_task_pool.add_task(m_dpp_protocol_task), FATAL) << "Failed adding dpp_protocol_task!";
+
+    auto dpp_onboarding = std::make_shared<dpp_onboarding_task>(database, m_dpp_protocol_task);
+    LOG_IF(!m_task_pool.add_task(dpp_onboarding), FATAL) << "Failed adding dpp_onboarding_task!";
+    m_dpp_onboarding_task_id = dpp_onboarding->id;
+    m_dpp_onboarding_task    = std::move(dpp_onboarding);
+    m_dpp_protocol_task->configure_onboarding_notifier(m_task_pool, m_dpp_onboarding_task_id);
 }
 
 void Controller::start_optional_tasks()
@@ -623,6 +639,8 @@ bool Controller::handle_cmdu_1905_1_message(uint32_t iface_index, const sMacAddr
     switch (cmdu_rx.getMessageType()) {
     case ieee1905_1::eMessageType::ACK_MESSAGE:
         return handle_cmdu_1905_ack_message(src_mac, cmdu_rx);
+    case ieee1905_1::eMessageType::ERROR_RESPONSE_MESSAGE:
+        return handle_cmdu_1905_error_response_message(src_mac, cmdu_rx);
     case ieee1905_1::eMessageType::AP_AUTOCONFIGURATION_SEARCH_MESSAGE:
         return handle_cmdu_1905_autoconfiguration_search(iface_index, src_mac, cmdu_rx);
     case ieee1905_1::eMessageType::AP_AUTOCONFIGURATION_WSC_MESSAGE:
@@ -674,6 +692,8 @@ bool Controller::handle_cmdu_1905_1_message(uint32_t iface_index, const sMacAddr
     case ieee1905_1::eMessageType::UNASSOCIATED_STA_LINK_METRICS_RESPONSE_MESSAGE:
     case ieee1905_1::eMessageType::CLIENT_CAPABILITY_REPORT_MESSAGE:
     case ieee1905_1::eMessageType::CHANNEL_SELECTION_RESPONSE_MESSAGE:
+    case ieee1905_1::eMessageType::CHIRP_NOTIFICATION_MESSAGE:
+    case ieee1905_1::eMessageType::PROXIED_ENCAP_DPP_MESSAGE:
 
         return true;
     default:
@@ -1975,6 +1995,35 @@ bool Controller::handle_cmdu_1905_ack_message(const sMacAddr &src_mac,
     // TODO: Send ACK message/event to dynamic_channel_selection_r2_task.
 
     //TODO: the ACK should be sent to the correct task and will be done as part of agent certification
+    return true;
+}
+
+bool Controller::handle_cmdu_1905_error_response_message(const sMacAddr &src_mac,
+                                                         ieee1905_1::CmduMessageRx &cmdu_rx)
+{
+    const auto mid        = cmdu_rx.getMessageId();
+    const auto error_tlvs = cmdu_rx.getClassList<wfa_map::tlvProfile2ErrorCode>();
+    if (error_tlvs.empty()) {
+        LOG(WARNING) << "ERROR_RESPONSE_MESSAGE from " << src_mac << " mid=0x" << std::hex << mid
+                     << std::dec << " has no Profile-2 Error Code TLV";
+        return true;
+    }
+
+    for (const auto &error_tlv : error_tlvs) {
+        const auto reason = error_tlv->reason_code();
+
+        if (reason == wfa_map::tlvProfile2ErrorCode::eReasonCode::DPP_ONBOARDING_NOT_SUPPORTED) {
+            // EasyMesh 5.3.4: the Agent does not support DPP Onboarding (or could not advertise
+            // the CCE). Only logged; the Controller does not retry or change its CCE state.
+            LOG(WARNING) << "Agent " << src_mac
+                         << " rejected DPP CCE Indication: Error Response mid=0x" << std::hex << mid
+                         << std::dec << ", Reason Code 0x0D (DPP onboarding not supported)";
+            continue;
+        }
+        LOG(INFO) << "ERROR_RESPONSE_MESSAGE from " << src_mac << " mid=0x" << std::hex << mid
+                  << ", Reason Code 0x" << int(reason) << std::dec << " ("
+                  << wfa_map::tlvProfile2ErrorCode::eReasonCode_str(reason) << ")";
+    }
     return true;
 }
 
@@ -5416,6 +5465,41 @@ bool Controller::send_btm_request(const bool &disassoc_imminent,
     return true;
 }
 
+void Controller::send_dpp_cce_indication(bool advertise_cce)
+{
+    LOG(DEBUG) << "Queue DPP CCE Indication task, advertise_cce=" << advertise_cce;
+    son_actions::start_dpp_cce_indication_task(database, cmdu_tx, m_task_pool, advertise_cce);
+}
+
+void Controller::send_dpp_cce_indication_to_agent(const sMacAddr &al_mac, bool advertise_cce)
+{
+    LOG(DEBUG) << "Queue DPP CCE Indication task, advertise_cce=" << advertise_cce
+               << " agent=" << al_mac;
+    son_actions::start_dpp_cce_indication_task(database, cmdu_tx, m_task_pool, advertise_cce,
+                                               al_mac);
+}
+
+void Controller::notify_dpp_wifi_backhaul_observed()
+{
+    if (m_dpp_onboarding_task_id >= 0) {
+        m_task_pool.push_event(m_dpp_onboarding_task_id,
+                               dpp_onboarding_task::WIFI_BACKHAUL_OBSERVED);
+    }
+}
+
+void Controller::notify_dpp_bootstrapping_trigger(const std::string &reason)
+{
+    if (m_dpp_onboarding_task_id < 0) {
+        return;
+    }
+    if (reason.empty()) {
+        m_task_pool.push_event(m_dpp_onboarding_task_id, dpp_onboarding_task::BOOTSTRAP_TRIGGERED);
+        return;
+    }
+    m_task_pool.push_event(m_dpp_onboarding_task_id, dpp_onboarding_task::BOOTSTRAP_TRIGGERED,
+                           new std::string(reason));
+}
+
 bool Controller::trigger_scan(
     const sMacAddr &radio_mac,
     std::array<uint8_t, beerocks::message::SUPPORTED_CHANNELS_LENGTH> channel_pool,
@@ -6179,6 +6263,12 @@ bool Controller::handle_ap_capability_report(const sMacAddr &src_mac,
     if (!handle_tlv_profile2_ap_capability(agent, cmdu_rx)) {
         LOG(ERROR) << "Profile2 AP Capability is not supplied for Agent " << src_mac
                    << " with profile enum " << agent->profile;
+    }
+
+    // Reconcile requirements before targeted resend. Wired proxies are eligible too;
+    // an AP Capability Report must not reset an active onboarding session.
+    if (agent->dpp_onboarding_support && m_dpp_onboarding_task) {
+        m_dpp_onboarding_task->send_cce_to_agent(agent->al_mac);
     }
 
     if (!handle_tlv_profile2_ap_radio_advanced_capabilities(*agent, cmdu_rx)) {

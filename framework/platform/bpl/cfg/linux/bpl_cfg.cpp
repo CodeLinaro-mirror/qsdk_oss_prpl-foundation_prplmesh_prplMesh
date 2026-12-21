@@ -309,6 +309,19 @@ bool cfg_get_daisy_chaining_disabled(bool &daisy_chaining_disabled)
 
 bool cfg_set_daisy_chaining_disabled(bool daisy_chaining_disabled) { return true; }
 
+bool cfg_get_enable_dpp_cce(bool &enable_dpp_cce)
+{
+    int retVal = -1;
+    if (cfg_get_param_int("enable_dpp_cce", retVal) == RETURN_ERR) {
+        return false;
+    }
+
+    enable_dpp_cce = (retVal == 1);
+    return true;
+}
+
+bool cfg_set_enable_dpp_cce(bool enable_dpp_cce) { return true; }
+
 bool cfg_get_client_11k_roaming(bool &eleven_k_roaming)
 {
     int retVal = -1;
@@ -649,6 +662,18 @@ bool cfg_get_persistent_db_aging_interval(int &persistent_db_aging_interval_sec)
     }
 
     persistent_db_aging_interval_sec = val;
+    return true;
+}
+
+bool cfg_get_dpp_keystore_path(std::string &path)
+{
+    // Next to the platform DB; no fallback to non-persistent /tmp.
+    const auto install_path = mapf::utils::get_install_path();
+    if (install_path.empty()) {
+        MAPF_ERR("Install path unknown, no DPP keystore path");
+        return false;
+    }
+    path = install_path + "share/prplmesh_dpp_keystore";
     return true;
 }
 

@@ -15,7 +15,57 @@
 #include <tlvf/wfa_map/tlvProfile2Default802dotQSettings.h>
 #include <tlvf/wfa_map/tlvProfile2TrafficSeparationPolicy.h>
 
+#include <algorithm>
+
 using namespace beerocks;
+
+namespace {
+// std::string so the params map lookup does not build a temporary key on every call.
+const std::string k_ucc_param_alias = "alias";
+
+/**
+ * @brief Choose the alias under which a DPP URI received over UCC is stored.
+ *
+ * The alias is the key of the bootstrapping entry in the database (and in the
+ * NBAPI DPP URI list), so it must be stable for the same Enrollee. In order:
+ * - the "alias" parameter, if present and not empty;
+ * - otherwise "cpe-" + the URI M: MAC address without colons;
+ * - otherwise "cpe-" + the first 12 hex digits of the public key hash.
+ *
+ * Example UCC command (DPPBootstrappingData is hex encoded, shown decoded here):
+ * @code
+ * dev_exec_action,program,map,DPPActionType,SetPeerBootstrap,
+ *     DPPBootstrappingData,DPP:M:aabbccddeeff;K:...;;,alias,dpp-1
+ * @endcode
+ * Resulting alias:
+ * - with "alias,dpp-1"                  -> "dpp-1"
+ * - without alias, URI with M:          -> "cpe-aabbccddeeff"
+ * - without alias, URI DPP:K:...;; only -> "cpe-" + 12 hex digits of the key hash,
+ *                                          e.g. "cpe-3f1a09c2b7d4"
+ *
+ * @param[in] params UCC command parameters (keys in lower case).
+ * @param[in] info Parsed bootstrapping information of the URI.
+ * @return Alias for the bootstrapping entry.
+ */
+std::string make_ucc_dpp_alias(const std::unordered_map<std::string, std::string> &params,
+                               const son::db::sDppBootstrappingInfo &info)
+{
+    const auto alias_it = params.find(k_ucc_param_alias);
+    if (alias_it != params.end() && !alias_it->second.empty()) {
+        return alias_it->second;
+    }
+
+    if (info.mac != beerocks::net::network_utils::ZERO_MAC) {
+        std::string mac_str = tlvf::mac_to_string(info.mac);
+        mac_str.erase(std::remove(mac_str.begin(), mac_str.end(), ':'), mac_str.end());
+        return "cpe-" + mac_str;
+    }
+
+    const std::string hash_hex =
+        beerocks::string_utils::bytes_to_hex_string(info.pkhash.data(), info.pkhash.size());
+    return "cpe-" + hash_hex.substr(0, std::min<size_t>(12, hash_hex.size()));
+}
+} // namespace
 
 controller_ucc_listener::controller_ucc_listener(db &database, ieee1905_1::CmduMessageTx &cmdu,
                                                  std::unique_ptr<beerocks::UccServer> ucc_server)
@@ -97,10 +147,13 @@ bool controller_ucc_listener::handle_dev_get_param(
         value = tlvf::mac_to_string(m_database.get_local_bridge_mac());
         return true;
     } else if (parameter == "macaddr" || parameter == "bssid") {
+        //check for presence of ruid
         if (params.find("ruid") == params.end()) {
             value = "missing ruid";
             return false;
         }
+
+        //check for presence of ssid
         if (params.find("ssid") == params.end()) {
             value = "missing ssid";
             return false;
@@ -193,103 +246,32 @@ bool controller_ucc_listener::handle_dev_exec_action(
         //    <any sequence of printable character except ';', no length limit>;]     # Reserve
         //  K:<any sequence of (ALPHA / DIGIT / '+' / '/' / '=') , no length limit>;; # Public key
 
-        constexpr char dpp_str[]    = "DPP:";
-        constexpr auto dpp_str_size = sizeof(dpp_str) - 1;
+        son::db::sDppBootstrappingInfo enrollee_bootstrapping_info;
 
-        auto found = dpp_bootstrapping_data_str.find(dpp_str, 0, dpp_str_size);
-        if (found == std::string::npos) {
-            err_string = "missing 'DPP:' prefix on bootstrapping data";
+        if (!m_database.parse_dpp_bootstrap_info(dpp_bootstrapping_data_str,
+                                                 enrollee_bootstrapping_info, err_string)) {
+            err_string = "Failed to parse DPP bootstrapping data: " + err_string;
             return false;
         }
-        dpp_bootstrapping_data_str.erase(0, dpp_str_size);
 
-        constexpr char data_suffix_str[]    = ";;";
-        constexpr auto data_suffix_str_size = sizeof(data_suffix_str) - 1;
-        found = dpp_bootstrapping_data_str.rfind(data_suffix_str, std::string::npos,
-                                                 data_suffix_str_size);
-        if (found == std::string::npos) {
-            err_string = "missing ';;' suffix on bootstrapping data";
+        enrollee_bootstrapping_info.alias = make_ucc_dpp_alias(params, enrollee_bootstrapping_info);
+
+        LOG(DEBUG) << "UCC DPP URI alias=" << enrollee_bootstrapping_info.alias
+                   << " mac=" << tlvf::mac_to_string(enrollee_bootstrapping_info.mac);
+
+        if (!m_database.add_dpp_bootstrap_info(std::move(enrollee_bootstrapping_info),
+                                               err_string)) {
             return false;
         }
-        dpp_bootstrapping_data_str.erase(dpp_bootstrapping_data_str.size() - data_suffix_str_size,
-                                         data_suffix_str_size);
 
-        auto bootstrapping_data_elements = string_utils::str_split(dpp_bootstrapping_data_str, ';');
-
-        enum eDppInfoType { CHANNEL, MAC, INFORMATION, VERSION, HOST, PUBLIC_KEY, RESERVE };
-        static std::unordered_map<std::string, eDppInfoType> const dpp_info_conversion = {
-            {"C", eDppInfoType::CHANNEL},     {"M", eDppInfoType::MAC},
-            {"I", eDppInfoType::INFORMATION}, {"V", eDppInfoType::VERSION},
-            {"H", eDppInfoType::HOST},        {"K", eDppInfoType::PUBLIC_KEY}};
-        constexpr char general_parsing_error[] = "Failed to parse bootstrapping info";
-        for (const auto &element : bootstrapping_data_elements) {
-            // element = <X>:<"X info">
-            auto bootstrapping_data_info = string_utils::str_split(element, ':');
-            if (bootstrapping_data_info.size() != 2) {
-                err_string.assign(general_parsing_error);
-                return false;
-            }
-
-            // Get the Enum from the conversion table.
-            auto info_letter_it = dpp_info_conversion.find(bootstrapping_data_info[0]);
-            if (info_letter_it == dpp_info_conversion.end()) {
-                LOG(WARNING) << "Failed to detect bootstrapping info key: "
-                             << bootstrapping_data_info[0];
-                continue;
-            }
-            auto &data                        = bootstrapping_data_info[1];
-            auto &enrollee_bootstrapping_info = m_database.dpp_bootstrapping_info;
-            switch (info_letter_it->second) {
-            case eDppInfoType::CHANNEL: {
-                auto operating_class_channel_pairs = string_utils::str_split(data, ',');
-                for (const auto &pair : operating_class_channel_pairs) {
-                    auto operating_class_channel_pair_vec = string_utils::str_split(pair, '/');
-                    if (operating_class_channel_pair_vec.size() != 2) {
-                        err_string.assign(general_parsing_error);
-                        return false;
-                    }
-                    enrollee_bootstrapping_info.operating_class_channel.emplace(
-                        string_utils::stoi(operating_class_channel_pair_vec[0]),
-                        string_utils::stoi(operating_class_channel_pair_vec[1]));
-                }
-                break;
-            }
-            case eDppInfoType::MAC: {
-                enrollee_bootstrapping_info.mac = tlvf::mac_from_string(data);
-                break;
-            }
-            case eDppInfoType::INFORMATION: {
-                enrollee_bootstrapping_info.info = data;
-                break;
-            }
-            case eDppInfoType::VERSION: {
-                enrollee_bootstrapping_info.version = string_utils::stoi(data);
-                break;
-            }
-            case eDppInfoType::HOST: {
-                enrollee_bootstrapping_info.host = data;
-                break;
-            }
-            case eDppInfoType::PUBLIC_KEY: {
-                enrollee_bootstrapping_info.public_key = data;
-                break;
-            }
-            default: {
-                // Unhandled bootstrapping info
-                break;
-            }
-            }
+        // Diagram 5.3.1 steps 6-7: enable CCE advertisement on agents when DPP URI is received.
+        auto controller_ctx = m_database.get_controller_ctx();
+        if (!controller_ctx) {
+            LOG(ERROR) << "Failed to get controller context for DPP CCE Indication";
+            return false;
         }
-        std::string channels_str;
-        for (auto &ch : m_database.dpp_bootstrapping_info.operating_class_channel) {
-            channels_str += std::to_string(ch.first) + "\\" + std::to_string(ch.second) + ",";
-        }
-        LOG(DEBUG) << "channel:" << channels_str;
-        LOG(DEBUG) << "mac:" << m_database.dpp_bootstrapping_info.mac;
-        LOG(DEBUG) << "info:" << m_database.dpp_bootstrapping_info.info;
-        LOG(DEBUG) << "version:" << m_database.dpp_bootstrapping_info.version;
-        LOG(DEBUG) << "host:" << m_database.dpp_bootstrapping_info.host;
-        LOG(DEBUG) << "public_key:" << m_database.dpp_bootstrapping_info.public_key;
+        LOG(DEBUG) << "DPP URI stored via UCC; reconciling onboarding and CCE policy";
+        controller_ctx->notify_dpp_bootstrapping_trigger("DPP URI stored via UCC");
 
         return true;
     }

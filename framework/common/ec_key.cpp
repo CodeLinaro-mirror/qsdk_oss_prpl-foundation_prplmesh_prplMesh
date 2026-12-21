@@ -441,34 +441,38 @@ bool EcKey::from_public_xy(EcCurve curve, const uint8_t *xy, size_t len, EcKey &
     return true;
 }
 
-bool EcKey::has_private_key() const
+namespace {
+
+/** true if key is set and holds a private part. */
+bool key_has_private(EVP_PKEY *key)
 {
-    if (!m_key) {
+    if (!key) {
         return false;
     }
 #if OPENSSL_VERSION_NUMBER < 0x30000000L
-    const EC_KEY *ec_key = EVP_PKEY_get0_EC_KEY(m_key.get());
+    const EC_KEY *ec_key = EVP_PKEY_get0_EC_KEY(key);
     return ec_key && EC_KEY_get0_private_key(ec_key) != nullptr;
 #else
     BIGNUM *priv = nullptr;
     const bool has =
-        EVP_PKEY_get_bn_param(m_key.get(), OSSL_PKEY_PARAM_PRIV_KEY, &priv) == 1 && priv != nullptr;
+        EVP_PKEY_get_bn_param(key, OSSL_PKEY_PARAM_PRIV_KEY, &priv) == 1 && priv != nullptr;
     BN_clear_free(priv);
     return has;
 #endif
 }
 
-bool EcKey::private_hex(std::string &out) const
+/** Hex of the DER ECPrivateKey of key. Temporaries are wiped. out is empty on failure. */
+bool key_private_hex(EVP_PKEY *key, std::string &out)
 {
     secure_clear(out);
-    if (!has_private_key()) {
+    if (!key_has_private(key)) {
         return false;
     }
 #if OPENSSL_VERSION_NUMBER < 0x30000000L
-    EC_KEY *ec_key    = EVP_PKEY_get0_EC_KEY(m_key.get());
+    EC_KEY *ec_key    = EVP_PKEY_get0_EC_KEY(key);
     const int der_len = ec_key ? i2d_ECPrivateKey(ec_key, nullptr) : 0;
 #else
-    const int der_len = i2d_PrivateKey(m_key.get(), nullptr);
+    const int der_len = i2d_PrivateKey(key, nullptr);
 #endif
     if (der_len <= 0) {
         return false;
@@ -479,7 +483,7 @@ bool EcKey::private_hex(std::string &out) const
 #if OPENSSL_VERSION_NUMBER < 0x30000000L
     const int written = i2d_ECPrivateKey(ec_key, &ptr);
 #else
-    const int written = i2d_PrivateKey(m_key.get(), &ptr);
+    const int written = i2d_PrivateKey(key, &ptr);
 #endif
     if (written != der_len) {
         return false;
@@ -488,32 +492,26 @@ bool EcKey::private_hex(std::string &out) const
     return true;
 }
 
-bool EcKey::public_xy(std::vector<uint8_t> &out) const
+/** X || Y of key on curve, each zero-padded to coord_len. out is empty on failure. */
+bool key_public_xy(EVP_PKEY *key, EcCurve curve, std::vector<uint8_t> &out)
 {
     out.clear();
     EcCurveInfo info{};
-    return m_key && curve_info(m_curve, info) && read_xy(m_key.get(), info.coord_len, out);
+    return key && curve_info(curve, info) && read_xy(key, info.coord_len, out);
 }
 
-bool EcKey::public_x(std::vector<uint8_t> &out) const
-{
-    if (!public_xy(out)) {
-        return false;
-    }
-    out.resize(out.size() / 2);
-    return true;
-}
-
-bool EcKey::public_der(PointFormat format, std::vector<uint8_t> &out) const
+/** DER SubjectPublicKeyInfo of key on curve with the requested point format. */
+bool key_public_der(EVP_PKEY *key, EcCurve curve, EcKey::PointFormat format,
+                    std::vector<uint8_t> &out)
 {
     out.clear();
     std::vector<uint8_t> xy;
-    if (!public_xy(xy)) {
+    if (!key_public_xy(key, curve, xy)) {
         return false;
     }
     const size_t coord_len = xy.size() / 2;
     std::vector<uint8_t> point;
-    if (format == PointFormat::Compressed) {
+    if (format == EcKey::PointFormat::Compressed) {
         point.push_back((xy.back() & 0x01) ? 0x03 : 0x02); // parity of Y
         point.insert(point.end(), xy.begin(), xy.begin() + coord_len);
     } else {
@@ -529,13 +527,61 @@ bool EcKey::public_der(PointFormat format, std::vector<uint8_t> &out) const
 
     const uint8_t *alg = nullptr;
     size_t alg_len     = 0;
-    algorithm_id(m_curve, alg, alg_len);
+    algorithm_id(curve, alg, alg_len);
 
     out.push_back(0x30); // SEQUENCE
     append_der_length(out, alg_len + bit_string.size());
     out.insert(out.end(), alg, alg + alg_len);
     out.insert(out.end(), bit_string.begin(), bit_string.end());
     return true;
+}
+
+} // namespace
+
+bool EcKey::has_private_key() const { return key_has_private(m_key.get()); }
+
+bool EcKey::private_hex(std::string &out) const { return key_private_hex(m_key.get(), out); }
+
+bool EcKey::public_xy(std::vector<uint8_t> &out) const
+{
+    return key_public_xy(m_key.get(), m_curve, out);
+}
+
+bool EcKey::public_x(std::vector<uint8_t> &out) const
+{
+    if (!public_xy(out)) {
+        return false;
+    }
+    out.resize(out.size() / 2);
+    return true;
+}
+
+bool EcKey::public_der(PointFormat format, std::vector<uint8_t> &out) const
+{
+    return key_public_der(m_key.get(), m_curve, format, out);
+}
+
+bool EcKey::curve_of(EVP_PKEY *key, EcCurve &curve) { return key_curve(key, curve); }
+
+bool EcKey::public_xy_of(EVP_PKEY *key, std::vector<uint8_t> &out)
+{
+    out.clear();
+    EcCurve curve = EcCurve::P256;
+    return key_curve(key, curve) && key_public_xy(key, curve, out);
+}
+
+bool EcKey::public_der_of(EVP_PKEY *key, PointFormat format, std::vector<uint8_t> &out)
+{
+    out.clear();
+    EcCurve curve = EcCurve::P256;
+    return key_curve(key, curve) && key_public_der(key, curve, format, out);
+}
+
+bool EcKey::private_hex_of(EVP_PKEY *key, std::string &out)
+{
+    secure_clear(out);
+    EcCurve curve = EcCurve::P256;
+    return key_curve(key, curve) && key_private_hex(key, out);
 }
 
 bool EcKey::public_key_hash(std::vector<uint8_t> &out) const

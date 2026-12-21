@@ -69,6 +69,9 @@ public:
      */
     bool get(const std::string &section, const std::string &key, std::string &value) const;
 
+    /** @return true if the document has a '[section]' header for section. */
+    bool has_section(const std::string &section) const;
+
     /**
      * @brief Set key in section.
      *

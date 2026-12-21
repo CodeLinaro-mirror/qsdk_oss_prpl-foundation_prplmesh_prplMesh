@@ -19,13 +19,13 @@ constexpr char k_url_alphabet[] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 /**
- * @brief Encode bytes with a base64 alphabet.
+ * @brief Encode bytes with the given base64 alphabet.
  *
- * @param[in] data Bytes to encode. May be null when len is 0.
- * @param[in] len Number of bytes.
- * @param[in] alphabet 64-character alphabet to use.
- * @param[in] pad true to append '=' padding to a multiple of 4 characters.
- * @return The encoded text. Empty when there is no data.
+ * @param[in] data Bytes to encode; may be null when len is 0.
+ * @param[in] len Number of bytes in data.
+ * @param[in] alphabet 64-character alphabet (standard or URL-safe).
+ * @param[in] pad Append '=' padding to a multiple of 4 characters.
+ * @return The encoded text; empty for empty input.
  */
 std::string encode(const uint8_t *data, size_t len, const char *alphabet, bool pad)
 {
@@ -66,8 +66,8 @@ std::string encode(const uint8_t *data, size_t len, const char *alphabet, bool p
  * @brief Map a base64 character to its 6-bit value.
  *
  * @param[in] ch Character to map.
- * @param[in] accept_std true to accept '+' and '/' (standard alphabet).
- * @param[in] accept_url true to accept '-' and '_' (URL-safe alphabet).
+ * @param[in] accept_std Accept the standard '+' and '/' characters.
+ * @param[in] accept_url Accept the URL-safe '-' and '_' characters.
  * @return The value, or -1 when the character is not in an accepted alphabet.
  */
 int sextet(char ch, bool accept_std, bool accept_url)
@@ -96,13 +96,12 @@ int sextet(char ch, bool accept_std, bool accept_url)
  * Rejects characters outside the accepted alphabets, a length of 1 modulo 4
  * and non-zero bits left over after the last full byte.
  *
- * @param[in] text Text to decode. Only the first data_len characters are read
- * and they must not contain padding.
- * @param[in] data_len Number of characters of text to decode.
- * @param[in] accept_std true to accept '+' and '/' (standard alphabet).
- * @param[in] accept_url true to accept '-' and '_' (URL-safe alphabet).
- * @param[out] out Decoded bytes. Empty on failure.
- * @return true on success, false otherwise.
+ * @param[in] text Encoded text; only the first data_len characters are used.
+ * @param[in] data_len Number of characters of text to decode (padding excluded).
+ * @param[in] accept_std Accept the standard '+' and '/' characters.
+ * @param[in] accept_url Accept the URL-safe '-' and '_' characters.
+ * @param[out] out Decoded bytes; cleared on failure.
+ * @return true on success, false on invalid input.
  */
 bool decode(const std::string &text, size_t data_len, bool accept_std, bool accept_url,
             std::vector<uint8_t> &out)
@@ -137,21 +136,51 @@ bool decode(const std::string &text, size_t data_len, bool accept_std, bool acce
 
 } // namespace
 
+/**
+ * @brief Encode bytes as standard base64 with '=' padding.
+ *
+ * @param[in] data Bytes to encode. May be null when len is 0.
+ * @param[in] len Number of bytes.
+ * @return Encoded text, or an empty string when len is 0.
+ */
 std::string base64_encode(const uint8_t *data, size_t len)
 {
     return encode(data, len, k_std_alphabet, true);
 }
 
+/**
+ * @brief Encode bytes as base64url without padding.
+ *
+ * @param[in] data Bytes to encode. May be null when len is 0.
+ * @param[in] len Number of bytes.
+ * @return Encoded text, or an empty string when len is 0.
+ */
 std::string base64url_encode(const uint8_t *data, size_t len)
 {
     return encode(data, len, k_url_alphabet, false);
 }
 
+/**
+ * @brief Decode strict base64url text without padding.
+ *
+ * @param[in] text Encoded text.
+ * @param[out] out Decoded bytes. Empty on failure.
+ * @return true on success, false on invalid input.
+ */
 bool base64url_decode(const std::string &text, std::vector<uint8_t> &out)
 {
     return decode(text, text.size(), false, true, out);
 }
 
+/**
+ * @brief Decode base64 text in either alphabet, with or without padding.
+ *
+ * Padding, when present, must make the length a multiple of 4.
+ *
+ * @param[in] text Encoded text.
+ * @param[out] out Decoded bytes. Empty on failure.
+ * @return true on success, false on invalid input.
+ */
 bool base64_decode_lenient(const std::string &text, std::vector<uint8_t> &out)
 {
     size_t pad = 0;

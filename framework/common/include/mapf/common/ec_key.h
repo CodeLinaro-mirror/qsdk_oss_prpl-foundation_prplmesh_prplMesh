@@ -30,7 +30,6 @@ struct EvpPkeyDeleter {
      */
     void operator()(EVP_PKEY *key) const noexcept;
 };
-
 /** @brief Owning pointer to an EVP_PKEY. */
 using EvpPkeyPtr = std::unique_ptr<EVP_PKEY, EvpPkeyDeleter>;
 
@@ -53,7 +52,7 @@ inline std::ostream &operator<<(std::ostream &out, EcCurve value) { return out <
 
 /** Per-curve constants. */
 struct EcCurveInfo {
-    EcCurve curve;       ///< Curve these constants describe
+    EcCurve curve;
     int nid;             ///< OpenSSL NID
     size_t coord_len;    ///< Length in bytes of one affine coordinate
     const char *jws_alg; ///< JWS "alg" value (ES256, ES384, ES512)
@@ -63,7 +62,7 @@ struct EcCurveInfo {
  * @brief Get the constants of a curve.
  *
  * @param[in] curve Curve to look up.
- * @param[out] info Constants of the curve. Unchanged on failure.
+ * @param[out] info Curve constants; unchanged on failure.
  * @return true on success, false if the curve value is not known.
  */
 bool curve_info(EcCurve curve, EcCurveInfo &info);
@@ -71,8 +70,8 @@ bool curve_info(EcCurve curve, EcCurveInfo &info);
 /**
  * @brief Map an OpenSSL NID to a supported curve.
  *
- * @param[in] nid OpenSSL NID of the curve.
- * @param[out] curve Matching curve. Unchanged on failure.
+ * @param[in] nid OpenSSL curve NID.
+ * @param[out] curve Matching curve; unchanged on failure.
  * @return true on success, false if the NID is not P-256, P-384 or P-521.
  */
 bool curve_from_nid(int nid, EcCurve &curve);
@@ -105,7 +104,6 @@ public:
     // clang-format on
     // Enum AutoPrint generated code snippet end
 
-    /** @brief Create an empty key. */
     EcKey() = default;
 
     /**
@@ -266,6 +264,23 @@ public:
      */
     bool same_public_key(const EcKey &other) const;
 
+    /**
+     * @name Readers for a key owned elsewhere
+     *
+     * Same results as the member functions, for an EVP_PKEY held by another
+     * owner such as an EvpPkeyPtr. They never take or share ownership of key.
+     * All return false if key is null, not EC or on an unsupported curve.
+     * @{
+     */
+    /** Same as curve(). */
+    static bool curve_of(EVP_PKEY *key, EcCurve &curve);
+    /** Same as public_xy(). */
+    static bool public_xy_of(EVP_PKEY *key, std::vector<uint8_t> &out);
+    /** Same as public_der(). */
+    static bool public_der_of(EVP_PKEY *key, PointFormat format, std::vector<uint8_t> &out);
+    /** The caller must wipe out. */
+    static bool private_hex_of(EVP_PKEY *key, std::string &out);
+    /** @} */
 private:
     EvpPkeyPtr m_key;                ///< Owned key. Null when the EcKey is empty
     EcCurve m_curve = EcCurve::P256; ///< Curve of m_key

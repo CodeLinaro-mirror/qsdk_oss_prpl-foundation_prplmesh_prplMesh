@@ -14,6 +14,7 @@
 #include "unassociatedStation.h"
 
 #include <bcl/beerocks_defines.h>
+#include <bcl/beerocks_ini_document.h>
 #include <bcl/beerocks_logging.h>
 #include <bcl/beerocks_qos_utils.h>
 #include <bcl/beerocks_wifi_channel.h>
@@ -49,6 +50,7 @@
 #include <tlvf/wfa_map/tlvWifi7AgentCapabilities.h>
 
 #include <bitset>
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <queue>
@@ -189,6 +191,7 @@ public:
         bool load_channel_select_task;
         bool load_dynamic_channel_select_task;
         bool daisy_chaining_disabled;
+        bool enable_dpp_cce;
         bool use_dataelements_vap_configs;
 
         bool certification_mode;
@@ -280,6 +283,9 @@ public:
 
         bool daisy_chaining_disabled = false;
 
+        // Advertise the DPP CCE from start (true) or only after the first DPP URI is stored (false)
+        bool enable_dpp_cce = true;
+
         // Params
         bool client_optimal_path_roaming_prefer_signal_strength = false;
     } sDbMasterSettings;
@@ -302,6 +308,7 @@ public:
         bool enable_dfs_reentry;
         bool diagnostics_measurements;
         bool daisy_chaining_disabled;
+        bool enable_dpp_cce;
         int diagnostics_measurements_polling_rate_sec;
 
         int roaming_hysteresis_percent_bonus;
@@ -353,13 +360,175 @@ public:
     } sStaSteeringEvent;
 
     struct sDppBootstrappingInfo {
+        std::string alias;
         std::multimap<uint8_t, uint8_t> operating_class_channel;
-        sMacAddr mac;
+        sMacAddr mac{};
         std::string info;
         uint8_t version = 0;
         std::string host;
         std::string public_key;
-    } dpp_bootstrapping_info;
+        std::array<uint8_t, 32> pkhash = {};
+        std::string pkhash_hex;
+        bool pkhash_valid = false;
+        // Presence / EasyMesh Chirp TLV: SHA-256("chirp" || bootstrap DER), not SHA-256(DER).
+        std::array<uint8_t, 32> chirp_hash = {};
+        std::string chirp_hash_hex;
+        bool chirp_hash_valid = false;
+        bool chirp_matched    = false;
+        // Set on DPP Configuration Result STATUS_OK; later chirps for this URI are ignored.
+        bool onboarded = false;
+        // Enrollee (backhaul STA) MAC of the onboarding session that set `onboarded`.
+        sMacAddr onboarded_enrollee{};
+        // Time `onboarded` was set; default-constructed (epoch) when unknown. Bounds how long a
+        // chirp is ignored when no Enrollee MAC is known to check presence.
+        std::chrono::steady_clock::time_point onboarded_time{};
+        sMacAddr ruid{};
+        sMacAddr bssid{};
+    };
+
+    /**
+     * @brief Parse a DPP bootstrapping URI ("DPP:...;;") into a bootstrap entry.
+     *
+     * Surrounding whitespace is trimmed. Supported fields are C (operating class/channel
+     * list), M (MAC), I (information), V (version), H (host) and K (public key). K is
+     * mandatory and unknown fields are ignored. For K, pkhash = SHA-256(DER) and
+     * chirp_hash = SHA-256("chirp" || DER) are computed.
+     *
+     * Uses no database state, so the NBAPI DPPURI validator can call it before the database
+     * exists (saved ODL is loaded before g_database is set).
+     *
+     * @param[in] dpp_uri Bootstrapping URI string.
+     * @param[out] info Parsed entry; reset first, so the caller must set alias.
+     * @param[out] error Reason for the failure; cleared on success.
+     * @return true if the URI is valid, false otherwise.
+     */
+    static bool parse_dpp_bootstrap_info(const std::string &dpp_uri, sDppBootstrappingInfo &info,
+                                         std::string &error);
+
+    /**
+     * @brief Store a bootstrap entry under its alias, replacing any entry with that alias.
+     *
+     * @param[in] info Entry to store (moved from); alias must be non-empty and contain only
+     *         alphanumerics, '-', '_' or '.'.
+     * @param[out] error Reason for the failure; cleared on success.
+     * @return true if the entry was stored, false if the alias is empty or invalid.
+     */
+    bool add_dpp_bootstrap_info(sDppBootstrappingInfo &&info, std::string &error);
+
+    /**
+     * @brief Remove the bootstrap entry stored under @a alias.
+     *
+     * @param[in] alias Alias of the entry to remove.
+     * @return true if an entry was removed, false if no entry has that alias.
+     */
+    bool remove_dpp_bootstrap_info(const std::string &alias);
+
+    /**
+     * @brief Move the entry stored under @a old_alias to @a new_alias, keeping its state.
+     *
+     * If @a new_alias is empty or invalid the entry is removed, so no entry stays under
+     * an alias that no longer exists.
+     *
+     * @param[in] old_alias Alias the entry is stored under.
+     * @param[in] new_alias Alias to store the entry under.
+     * @param[out] error Reason for the failure; cleared on success.
+     * @return true if the entry is stored under @a new_alias, false otherwise.
+     */
+    bool rename_dpp_bootstrap_info(const std::string &old_alias, const std::string &new_alias,
+                                   std::string &error);
+
+    /** @brief Remove all stored bootstrap entries. */
+    void clear_dpp_bootstrap_info_db();
+
+    /**
+     * @brief Find the bootstrap entry stored under @a alias.
+     *
+     * @param[in] alias Alias of the entry.
+     * @return Pointer to the stored entry (valid until the store changes), or nullptr if
+     *         not found.
+     */
+    sDppBootstrappingInfo *get_dpp_bootstrap_info(const std::string &alias);
+
+    /**
+     * @brief Find a bootstrap entry whose pkhash (SHA-256 of the public key DER) equals
+     *        @a pkhash.
+     *
+     * @param[in] pkhash SHA-256 digest of the bootstrap public key.
+     * @return Pointer to the matching entry, or nullptr if none matches.
+     */
+    const sDppBootstrappingInfo *
+    get_dpp_bootstrap_info_by_pkhash(const std::array<uint8_t, 32> &pkhash) const;
+
+    /**
+     * @brief Find a bootstrap entry whose URI MAC (M field) equals @a mac.
+     *
+     * Entries without an M field have a zero MAC.
+     *
+     * @param[in] mac MAC address to look up.
+     * @return Pointer to the matching entry, or nullptr if none matches.
+     */
+    const sDppBootstrappingInfo *get_dpp_bootstrap_info_by_mac(const sMacAddr &mac) const;
+
+    /**
+     * @brief Check whether at least one ProvisionedDPP / bootstrap URI entry is stored.
+     *
+     * @return true if the store is not empty.
+     */
+    bool has_dpp_bootstrap_info() const;
+
+    /**
+     * @brief Get the number of ProvisionedDPP / bootstrap URI entries currently stored.
+     *
+     * @return Number of stored entries.
+     */
+    size_t get_dpp_bootstrap_info_count() const;
+
+    /**
+     * @brief Check whether at least one stored bootstrap URI is not onboarded yet.
+     *
+     * @return true if any stored entry has onboarded == false.
+     */
+    bool has_pending_dpp_bootstrap_info() const;
+
+    /**
+     * @brief Return the only bootstrap entry when the store has exactly one URI.
+     *
+     * Used for Direct Encap onboarding when Enrollee MAC is not available from chirp.
+     *
+     * @return Pointer to the only stored entry, or nullptr when the store is empty or has
+     *         more than one entry.
+     */
+    const sDppBootstrappingInfo *get_sole_dpp_bootstrap_info() const;
+
+    /**
+     * @brief Build a stable fingerprint of the alias|public_key entries, used for URI sync
+     *        in dpp_onboarding_task.
+     *
+     * Aliases are sorted so the value does not depend on unordered_map iteration order.
+     *
+     * @return Concatenated "alias|public_key;" entries in ascending alias order, or an empty
+     *         string when the store is empty.
+     */
+    std::string calculate_dpp_bootstrap_map_fingerprint() const;
+
+    /**
+     * @brief Standard PROXIED_ENCAP_DPP transport payload from controller to agent.
+     */
+    struct sProxiedEncapDppMessage {
+        std::vector<uint8_t> frame;
+        uint8_t frame_type       = 0;
+        bool dpp_frame_indicator = false;
+        sMacAddr dest_sta_mac    = beerocks::net::network_utils::ZERO_MAC;
+        std::vector<uint8_t> chirp_hash;
+        bool chirp_hash_valid = false;
+    };
+
+    /**
+     * @brief Standard DIRECT_ENCAP_DPP transport payload (tlvDppMessage only; no Chirp TLV).
+     */
+    struct sDirectEncapDppMessage {
+        std::vector<uint8_t> frame;
+    };
 
     typedef struct {
         int channel;
@@ -715,6 +884,7 @@ public:
         settings.health_check &= config_.load_health_check;
         settings.service_fairness &= config_.load_service_fairness;
         settings.daisy_chaining_disabled &= config_.daisy_chaining_disabled;
+        settings.enable_dpp_cce &= config_.enable_dpp_cce;
     }
     ~db(){};
 
@@ -2881,7 +3051,93 @@ public:
      * 
      * @return Calculated string if dpp_bootstrapping_info is filled, empty string otherwise
      */
-    std::string calculate_dpp_bootstrapping_str();
+    std::string calculate_dpp_bootstrapping_str(const sDppBootstrappingInfo &info);
+
+    /**
+     * @brief Read the Controller DPP keystore file into an INI document.
+     *
+     * The path is set once at startup by set_dpp_store_path().
+     *
+     * The writer (generate_dpp_configurator_csign_key()) uses the same IniDocument, so
+     * both sides agree on comments, section names and duplicate keys (first one wins).
+     *
+     * @param[out] doc Parsed keystore; cleared on failure.
+     * @return true if the file was read, false if no path is set or the file is missing or
+     *         unsafe.
+     */
+    static bool read_dpp_store(beerocks::IniDocument &doc);
+
+    /**
+     * @brief Set the path of the DPP keystore file.
+     *
+     * Called once at startup with the path from bpl::cfg_get_dpp_keystore_path(). There is no
+     * default: with an empty path the Controller has no keystore and no C-sign key.
+     *
+     * @param[in] path Absolute keystore file path, or empty to disable the keystore.
+     */
+    static void set_dpp_store_path(const std::string &path);
+
+    /**
+     * @brief Get the path of the DPP keystore file read by read_dpp_store().
+     *
+     * @return Path set by set_dpp_store_path(), or empty if none was set.
+     */
+    static const std::string &get_dpp_store_path();
+
+    /**
+     * @brief Read the DPP keystore file with the same safety rules as the Agent keystore.
+     *
+     * The file is opened with O_NOFOLLOW (symlinks are rejected) and must be a regular file
+     * of at most 64 KiB. If group or other permission bits are set, the mode is tightened
+     * to 0600; the read fails if that is not possible.
+     *
+     * @param[in] path Keystore file path.
+     * @param[out] content File contents on success; cleansed and cleared on failure.
+     * @return true if the file was read in full, false if it is missing, unsafe, too large
+     *         or unreadable.
+     */
+    static bool read_dpp_store_file(const std::string &path, std::string &content);
+
+    /**
+     * @brief Load DPP Configurator C-sign private key hex from the DPP keystore file.
+     *
+     * Expects section [dpp_controller_keys] with field:
+     *   csign_key=<EC private key DER encoded as hex>
+     *
+     * On success the hex is cached for get_dpp_configurator_csign_key_hex().
+     *
+     * @return true if csign_key was found and accepted as non-empty hex
+     */
+    bool load_dpp_configurator_csign_key_from_store();
+
+    /**
+     * @brief Check whether a DPP Configurator C-sign private key hex is cached.
+     *
+     * @return true if load_dpp_configurator_csign_key_from_store() cached a non-empty key.
+     */
+    bool has_dpp_configurator_csign_key() const;
+
+    /**
+     * @brief Copy cached DPP Configurator C-sign private key hex (DER as hex).
+     *
+     * @param[out] out Hex string on success
+     * @return true if a key was previously loaded
+     */
+    bool get_dpp_configurator_csign_key_hex(std::string &out) const;
+
+    /**
+     * @brief Compare a received Presence/Chirp hash against stored chirp hashes
+     *        (SHA-256("chirp" || K DER); falls back to SHA-256(K) pkhash).
+     *
+     * @param[in] hash Pointer to hash bytes (raw 32-byte or hex-encoded ASCII).
+     * @param[in] hash_len Length of the provided hash buffer.
+     * @param[out] received_hex Decoded digest hex on match; otherwise hex of the
+     * supplied buffer for mismatch logging (including ASCII or terminator bytes).
+     * Cleared for null or zero-length input.
+     * @return Pointer to the matching bootstrap entry, or nullptr.
+     */
+    const sDppBootstrappingInfo *dpp_chirp_hash_matches(const uint8_t *hash, size_t hash_len,
+                                                        std::string &received_hex) const;
 
     /**
      * @brief Gets or Allocates ApMld from Agent Database.
@@ -3554,6 +3810,10 @@ public:
         settings.daisy_chaining_disabled = en && config.daisy_chaining_disabled;
     }
     bool settings_daisy_chaining_disabled() { return settings.daisy_chaining_disabled; }
+    /** @brief Enable DPP CCE advertisement. It stays off if the config disables it. */
+    void settings_enable_dpp_cce(bool en) { settings.enable_dpp_cce = en && config.enable_dpp_cce; }
+    /** @return true if DPP CCE advertisement is enabled. */
+    bool settings_enable_dpp_cce() { return settings.enable_dpp_cce; }
     void settings_client_band_steering(bool en)
     {
         settings.client_band_steering = en && config.load_client_band_steering;
@@ -4120,6 +4380,19 @@ private:
     * value = Latest dialog token from sta beacon measurement.
     */
     std::unordered_map<sMacAddr, uint8_t> m_dialog_tokens;
+
+    /**
+     * @brief This map holds DPP URI for each DPP Enrollees keyed by Alias.
+     * Key: Enrollee alias.
+     * Value: DPP bootstrapping information.
+     */
+    std::unordered_map<std::string, sDppBootstrappingInfo> dpp_bootstrap_info_map;
+
+    /**
+     * Cached DPP Configurator C-sign private key (EC private key DER as hex) loaded from the
+     * DPP keystore file via load_dpp_configurator_csign_key_from_store().
+     */
+    std::string m_dpp_configurator_csign_key_hex;
 };
 
 } // namespace son

@@ -11,9 +11,28 @@ class slave_thread;
 
 class ProxyAgentDppTask : public Task {
 public:
+    /**
+     * @brief Create the Proxy Agent DPP task.
+     *
+     * @param[in] btl_ctx Slave thread used to reach the ap_manager and the Controller.
+     * @param[in] cmdu_tx CMDU transmit buffer shared with the slave thread.
+     */
     ProxyAgentDppTask(slave_thread &btl_ctx, ieee1905_1::CmduMessageTx &cmdu_tx);
+
+    /** @brief Destroy the task. */
     ~ProxyAgentDppTask() {}
 
+    /**
+     * @brief Handle DPP related CMDUs (DPP CCE Indication, Chirp Notification, Proxied Encap DPP).
+     *
+     * @param[in] cmdu_rx Received CMDU.
+     * @param[in] iface_index Index of the interface the CMDU arrived on.
+     * @param[in] dst_mac Destination MAC address of the CMDU.
+     * @param[in] src_mac Source MAC address of the CMDU.
+     * @param[in] fd File descriptor of the socket the CMDU arrived on.
+     * @param[in] beerocks_header Beerocks header of the CMDU, if any.
+     * @return true if the message was handled by this task, false otherwise.
+     */
     bool handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx, uint32_t iface_index,
                      const sMacAddr &dst_mac, const sMacAddr &src_mac, int fd,
                      std::shared_ptr<beerocks_header> beerocks_header) override;

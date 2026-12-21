@@ -72,6 +72,22 @@ public:
                                       const std::string &sta_mac, const std::string &target_bssid,
                                       const std::string &event_source);
 
+    /**
+     * @brief Add a dpp_cce_indication_task to the task pool.
+     *
+     * @param[in] database Controller database used by the task.
+     * @param[in] cmdu_tx Shared CMDU buffer the task builds the message in.
+     * @param[in] tasks Task pool the task is added to.
+     * @param[in] advertise_cce_enable true to enable CCE in beacons/probe responses, false to
+     * disable it.
+     * @param[in] target_al_mac AL MAC of the single agent to send to; ZERO_MAC (default) sends
+     * to every connected agent with DPP onboarding support.
+     */
+    static void start_dpp_cce_indication_task(
+        db &database, ieee1905_1::CmduMessageTx &cmdu_tx, task_pool &tasks,
+        bool advertise_cce_enable,
+        const sMacAddr &target_al_mac = beerocks::net::network_utils::ZERO_MAC);
+
     static bool send_client_association_control(
         db &database, ieee1905_1::CmduMessageTx &cmdu_tx, const sMacAddr &agent_mac,
         const sMacAddr &agent_bssid, const std::unordered_set<sMacAddr> &station_list,

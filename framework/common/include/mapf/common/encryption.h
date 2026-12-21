@@ -16,6 +16,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 #if OPENSSL_VERSION_NUMBER >= 0x30000000L
 #include <memory>
@@ -32,15 +33,24 @@ namespace encryption {
 
 class sha256 {
 public:
+    /** @brief Initialize a SHA-256 context. */
     sha256();
+    /** @brief Release the SHA-256 context. */
     ~sha256();
 
+    /**
+     * @brief Add data to the digest.
+     *
+     * @param[in] message Data to hash.
+     * @param[in] message_length Length of @a message in bytes.
+     * @return true on success, false on failure.
+     */
     bool update(const uint8_t *message, size_t message_length);
 
     /**
      * @brief Calculate and return the sha256 digest
      * @param[out] digest Output buffer, must be 32 bytes
-     * @return
+     * @return true on success, false on failure.
      */
     bool digest(uint8_t *digest);
 
@@ -62,6 +72,7 @@ public:
      */
     diffie_hellman();
 
+    /** @brief Free the key material of the key pair. */
     ~diffie_hellman();
 
     diffie_hellman &operator=(const diffie_hellman &) = delete;
@@ -96,21 +107,29 @@ public:
 
     /**
      * @brief Get the public key
+     *
+     * @return Pointer to the public key; nullptr if key pair generation failed.
      */
     const uint8_t *pubkey() const { return m_pubkey; }
 
     /**
      * @brief Get the length of pubkey().
+     *
+     * @return Length of the public key in bytes.
      */
     size_t pubkey_length() const { return m_pubkey_length; }
 
     /**
      * @brief Get the nonce
+     *
+     * @return Pointer to the 16-byte nonce.
      */
     const uint8_t *nonce() const { return m_nonce; }
 
     /**
      * @brief Get the length of nonce().
+     *
+     * @return Length of the nonce in bytes.
      */
     size_t nonce_length() const { return sizeof(m_nonce); }
 
@@ -158,7 +177,7 @@ bool create_iv(uint8_t *iv, unsigned iv_length);
  *        KWA = 1st 64 Bits of HMAC(authkey, DataToEncrypt)
  *        See section 7.5 in WiFi Simple configuration technical specification v2.0.6
  * 
- * @param[in] authkey 32 bytes authkey, calculated using wps_calculate_keys()
+ * @param[in] key 32 bytes authkey, calculated using wps_calculate_keys()
  * @param[in] data ConfigData before encryption
  * @param[in] data_len ConfigData length in bytes
  * @param[out] kwa 8 bytes calculated Key Wrap attribute (64 bits of HMAC(ConfigData))
@@ -218,10 +237,53 @@ bool aes_decrypt(const uint8_t *key, const uint8_t *iv, uint8_t *ciphertext, int
                  uint8_t *plaintext, int &plen);
 
 /**
+ * @brief AES-SIV authenticated encryption (RFC 5297).
+ *
+ * The output is the 16-byte synthetic IV followed by the ciphertext.
+ *
+ * @param[in] key AES-SIV key; the first half keys S2V, the second half keys AES-CTR.
+ * @param[in] key_len Length of @a key in bytes; must be 32, 48 or 64.
+ * @param[in] plain Plaintext; may be nullptr when @a plain_len is 0.
+ * @param[in] plain_len Length of @a plain in bytes.
+ * @param[in] ad Associated-data components, in order; may be nullptr when @a ad_count is 0.
+ * @param[in] ad_len Length of each component of @a ad in bytes.
+ * @param[in] ad_count Number of associated-data components.
+ * @param[out] out Synthetic IV followed by the ciphertext; undefined on failure.
+ * @return true on success, false on an invalid key or input, or if a crypto step fails.
+ */
+bool aes_siv_encrypt(const uint8_t *key, size_t key_len, const uint8_t *plain, size_t plain_len,
+                     const uint8_t **ad, const size_t *ad_len, size_t ad_count,
+                     std::vector<uint8_t> &out);
+
+/**
+ * @brief AES-SIV authenticated decryption (RFC 5297).
+ *
+ * The input is the 16-byte synthetic IV followed by the ciphertext. The tag is checked
+ * after decryption; a valid tag-only input yields an empty plaintext.
+ *
+ * @param[in] key AES-SIV key; the first half keys S2V, the second half keys AES-CTR.
+ * @param[in] key_len Length of @a key in bytes; must be 32, 48 or 64.
+ * @param[in] wrapped Synthetic IV followed by the ciphertext.
+ * @param[in] wrapped_len Length of @a wrapped in bytes; must be at least 16.
+ * @param[in] ad Associated-data components, in the order used for encryption; may be nullptr
+ * when @a ad_count is 0.
+ * @param[in] ad_len Length of each component of @a ad in bytes.
+ * @param[in] ad_count Number of associated-data components.
+ * @param[out] plain Decrypted plaintext; cleared on failure.
+ * @return true only if the tag is valid, false on an invalid key or input or a tag mismatch.
+ */
+bool aes_siv_decrypt(const uint8_t *key, size_t key_len, const uint8_t *wrapped, size_t wrapped_len,
+                     const uint8_t **ad, const size_t *ad_len, size_t ad_count,
+                     std::vector<uint8_t> &plain);
+
+/**
  * @brief Copy the public key of @a dh to @a dest
  *
  * Copy the public key of @a dh to @a dest, padding with zeroes on the left. Size of @a dest must be
  * pubkey_max_length.
+ *
+ * @param[in] dh Diffie-Hellman instance holding the public key.
+ * @param[out] dest Destination buffer of pubkey_max_length bytes.
  */
 void copy_pubkey(const diffie_hellman &dh, uint8_t *dest);
 
@@ -240,7 +302,6 @@ void copy_pubkey(const diffie_hellman &dh, uint8_t *dest);
  * @param[in] m2_nonce WSC M2 TLV registrar nonce attribute
  * @param[out] authkey calculated 256 bit authentication key
  * @param[out] keywrapkey calculated 128 bit keywrapkey
- * @return true on success, false on error
  */
 void wps_calculate_keys(const diffie_hellman &dh, const uint8_t *remote_pubkey,
                         size_t remote_pubkey_length, const uint8_t *m1_nonce, const uint8_t *mac,

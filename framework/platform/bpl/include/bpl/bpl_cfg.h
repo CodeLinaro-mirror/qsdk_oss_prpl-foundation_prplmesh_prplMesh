@@ -138,6 +138,7 @@ constexpr int DEFAULT_LOAD_BALANCING                      = 0;
 constexpr int DEFAULT_OPTIMAL_PATH_PREFER_SIGNAL_STRENGTH = 0;
 constexpr int DEFAULT_ROAMING_HYSTERESIS_PERCENT_BONUS    = 10;
 constexpr int DEFAULT_DAISY_CHAINING_DISABLED             = 0;
+constexpr int DEFAULT_ENABLE_DPP_CCE                      = 1;
 constexpr std::chrono::milliseconds DEFAULT_STEERING_DISASSOC_TIMER_MSEC{200};
 
 // by-default the persistent DB is disabled to allow backwards compatability
@@ -163,6 +164,10 @@ constexpr int DEFAULT_UNFRIENDLY_DEVICE_MAX_TIMELIFE_DELAY_MINUTES = 1 * 24 * 60
 // the persistent DB's aging mechanism needs to be checked periodically.
 // by default, the interval in which the aging mechanism needs to be checked is once per hour.
 constexpr int DEFAULT_PERSISTENT_DB_AGING_INTERVAL_SEC = 3600;
+// Controller DPP keystore (C-sign key). Directly in /etc because the key generator does not
+// create missing directories. It survives sysupgrade only if the platform lists it in
+// /lib/upgrade/keep.d; a factory reset removes it.
+constexpr char DEFAULT_DPP_KEYSTORE_PATH[] = "/etc/prplmesh_dpp_keystore";
 // by default zwdfs functionality is disabled
 constexpr int DEFAULT_ZWDFS_DISABLE = 0;
 // Channel ranking used to determine best channel candidate.
@@ -498,6 +503,23 @@ bool cfg_get_daisy_chaining_disabled(bool &daisy_chaining_disabled);
  * @return true on success, otherwise false
  */
 bool cfg_set_daisy_chaining_disabled(bool daisy_chaining_disabled);
+
+/**
+ * @brief Returns whether the DPP CCE is advertised from start (EnableDPPCCE).
+ *
+ * @param [out] enable_dpp_cce true if advertised from start, false if only after the
+ * first DPP URI is stored.
+ * @return true on success, otherwise false.
+ */
+bool cfg_get_enable_dpp_cce(bool &enable_dpp_cce);
+
+/**
+ * @brief Sets EnableDPPCCE in configuration.
+ *
+ * @param[in] enable_dpp_cce true to advertise the DPP CCE from start.
+ * @return true on success, otherwise false.
+ */
+bool cfg_set_enable_dpp_cce(bool enable_dpp_cce);
 
 /**
  * @brief Returns whether 11k Roaming feature is enabled or not.
@@ -927,6 +949,18 @@ bool cfg_get_unfriendly_device_max_timelife_delay_minutes(
  * @return true on success, otherwise false
  */
 bool cfg_get_persistent_db_aging_interval(int &persistent_db_aging_interval_sec);
+
+/**
+ * @brief Returns the path of the Controller DPP keystore file.
+ *
+ * The keystore holds the DPP Configurator C-sign key. It must be on persistent storage that
+ * sysupgrade keeps; losing it makes the Controller generate a new key, and every Agent
+ * onboarded with the old one must be onboarded again.
+ *
+ * @param [out] path Absolute keystore file path.
+ * @return true on success, false if no persistent path is available.
+ */
+bool cfg_get_dpp_keystore_path(std::string &path);
 
 /**
  * @brief Returns configured WPA Control Path for the given interface.

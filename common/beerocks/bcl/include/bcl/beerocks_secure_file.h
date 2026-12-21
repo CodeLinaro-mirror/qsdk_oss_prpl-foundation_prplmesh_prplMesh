@@ -11,20 +11,9 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <ostream>
 #include <string>
 
 namespace beerocks {
-
-/**
- * @brief Overwrite a string that holds a secret with zeros, then clear it.
- *
- * The whole capacity is overwritten through a volatile pointer so the compiler
- * cannot drop the writes.
- *
- * @param[in,out] secret String to wipe; empty on return.
- */
-void secure_wipe(std::string &secret);
 
 /**
  * @brief Owner-only file that holds secrets, such as a DPP key store.
@@ -61,7 +50,7 @@ public:
      * @brief Get the file path.
      *
      * @return The file path.
-     */
+    */
     const std::string &path() const { return m_path; }
 
     /**

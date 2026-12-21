@@ -1681,6 +1681,8 @@ static void event_configuration_changed(const char *const sig_name, const amxc_v
     nbapi_config.daisy_chaining_disabled =
         amxd_object_get_bool(configuration, "DaisyChainingDisabled", nullptr);
 
+    nbapi_config.enable_dpp_cce = amxd_object_get_bool(configuration, "EnableDPPCCE", nullptr);
+
     // Send config renew if setting is changed
     if (nbapi_config.daisy_chaining_disabled != g_database->settings_daisy_chaining_disabled()) {
         send_ap_config_renew();
@@ -1899,12 +1901,341 @@ static void event_ieee1905_network_enable_changed(const char *const sig_name,
     }
 }
 
+/**
+ * @brief Remove the stored DPP URI of a ProvisionedDPP alias and notify the Controller.
+ *
+ * Used when DPPURI is cleared and when a replacement DPPURI is rejected, so the key the
+ * data model no longer shows is not kept as a trusted bootstrapping key.
+ *
+ * @param[in] alias ProvisionedDPP Alias (non-empty).
+ * @param[in] reason Short reason used in logs and in the bootstrapping trigger.
+ */
+static void withdraw_provisioned_dpp(const char *alias, const std::string &reason)
+{
+    if (!g_database->remove_dpp_bootstrap_info(std::string(alias))) {
+        LOG(DEBUG) << "DPPURI " << reason << " for alias=" << alias << "; no stored URI";
+        return;
+    }
+    LOG(INFO) << "DPPURI " << reason << " for alias=" << alias << "; stored URI removed";
+    auto controller_ctx = g_database->get_controller_ctx();
+    if (!controller_ctx) {
+        LOG(ERROR) << "Failed to get controller context after DPPURI " << reason;
+        return;
+    }
+    // Reset onboarding; dpp_onboarding_task retains CCE if Wi-Fi backhaul needs it.
+    controller_ctx->notify_dpp_bootstrapping_trigger("ProvisionedDPP DPPURI " + reason +
+                                                     " alias=" + alias);
+}
+
+/**
+ * @brief Import or replace the DPP URI stored for a ProvisionedDPP alias; an empty URI
+ *        withdraws it.
+ *
+ * On a change the Controller is notified to reconcile onboarding and CCE policy. If the
+ * new URI cannot be parsed or stored, the previously stored URI is withdrawn.
+ *
+ * @param[in] alias ProvisionedDPP Alias; null or empty is rejected.
+ * @param[in] dpp_uri DPPURI value; empty removes the stored URI.
+ * @param[in] event_name Data model event ("added" or "changed") used in the trigger reason.
+ */
+static void sync_provisioned_dpp(const char *alias, const std::string &dpp_uri,
+                                 const std::string &event_name)
+{
+    if (!g_database) {
+        LOG(WARNING) << "Database is not initialized yet";
+        return;
+    }
+
+    if (!alias || alias[0] == '\0') {
+        LOG(ERROR) << "ProvisionedDPP Alias is empty. Need to set DPP Alias first.";
+        return;
+    }
+
+    if (dpp_uri.empty()) {
+        // Clearing DPPURI withdraws the URI, same as removing the ProvisionedDPP instance.
+        withdraw_provisioned_dpp(alias, "cleared");
+        return;
+    }
+
+    son::db::sDppBootstrappingInfo info;
+    std::string error;
+
+    if (!g_database->parse_dpp_bootstrap_info(dpp_uri, info, error)) {
+        LOG(ERROR) << "Failed parsing DPPURI alias=" << alias << " error=" << error;
+        withdraw_provisioned_dpp(alias, "rejected");
+        return;
+    }
+
+    info.alias = alias;
+
+    if (!g_database->add_dpp_bootstrap_info(std::move(info), error)) {
+        LOG(ERROR) << "Failed storing DPPURI alias=" << alias << " error=" << error;
+        withdraw_provisioned_dpp(alias, "rejected");
+        return;
+    }
+    // Diagram 5.3.1 steps 6-7: enable CCE advertisement on agents when DPP URI is received.
+    auto controller_ctx = g_database->get_controller_ctx();
+    if (!controller_ctx) {
+        LOG(ERROR) << "Failed to get controller context for DPP CCE Indication";
+        return;
+    }
+    LOG(DEBUG) << "DPPURI stored for alias=" << alias << "; reconciling onboarding and CCE policy";
+    controller_ctx->notify_dpp_bootstrapping_trigger("ProvisionedDPP " + event_name +
+                                                     " alias=" + alias);
+}
+
+/**
+ * @brief Move the stored DPP URI of a renamed ProvisionedDPP instance to its new Alias.
+ *
+ * Alias is a writable %key; without this the entry would stay under the old alias and
+ * could no longer be withdrawn. Onboarding state is kept. The Controller is still notified:
+ * its DPP session tracks the URI by alias, so a session for the old alias must be reset now,
+ * not on the next poll after a new chirp may have started another one. If the new alias
+ * cannot be stored, the URI is withdrawn.
+ *
+ * @param[in] old_alias Alias before the change.
+ * @param[in] new_alias Alias after the change.
+ * @param[in] notify_on_success Notify after a successful move; false when a DPPURI change in
+ * the same event notifies anyway.
+ */
+static void rename_provisioned_dpp(const std::string &old_alias, const std::string &new_alias,
+                                   bool notify_on_success)
+{
+    if (!g_database->get_dpp_bootstrap_info(old_alias)) {
+        return; // No URI stored under the old alias.
+    }
+
+    std::string error;
+    std::string trigger;
+    if (g_database->rename_dpp_bootstrap_info(old_alias, new_alias, error)) {
+        LOG(INFO) << "Stored DPPURI moved from alias=" << old_alias << " to alias=" << new_alias;
+        if (!notify_on_success) {
+            return;
+        }
+        trigger = "ProvisionedDPP Alias changed alias=" + old_alias + " to alias=" + new_alias;
+    } else {
+        LOG(ERROR) << "Failed moving DPPURI from alias=" << old_alias << " to alias=" << new_alias
+                   << " error=" << error << "; stored URI removed";
+        trigger = "ProvisionedDPP Alias rejected alias=" + old_alias;
+    }
+    auto controller_ctx = g_database->get_controller_ctx();
+    if (!controller_ctx) {
+        LOG(ERROR) << "Failed to get controller context after Alias change";
+        return;
+    }
+    controller_ctx->notify_dpp_bootstrapping_trigger(trigger);
+}
+
+/**
+ * @brief Handle dm:object-changed on a ProvisionedDPP instance.
+ *
+ * An Alias change first moves the stored entry to the new alias. A DPPURI change then
+ * calls sync_provisioned_dpp() with the current Alias and DPPURI. An Alias-only change
+ * keeps the stored URI and its onboarding state, and notifies the Controller once.
+ *
+ * @param[in] sig_name Signal name (unused).
+ * @param[in] data Signal data from the data model.
+ * @param[in] priv Private data (unused).
+ */
+static void event_provisioned_dpp_changed(const char *const sig_name, const amxc_var_t *const data,
+                                          void *const priv)
+{
+    if (!g_database) {
+        LOG(WARNING) << "Database is not initialized yet";
+        return;
+    }
+
+    const char *old_alias  = GETP_CHAR(data, "parameters.Alias.from");
+    const char *new_alias  = GETP_CHAR(data, "parameters.Alias.to");
+    const bool uri_changed = GETP_ARG(data, "parameters.DPPURI") != nullptr;
+    if (old_alias && new_alias) {
+        rename_provisioned_dpp(old_alias, new_alias, !uri_changed);
+    }
+
+    if (!uri_changed) {
+        return;
+    }
+
+    amxd_object_t *dpp_obj =
+        amxd_dm_signal_get_object(beerocks::nbapi::Amxrt::getDatamodel(), data);
+
+    if (!dpp_obj) {
+        LOG(WARNING) << "Failed to get ProvisionedDPP object";
+        return;
+    }
+
+    char *alias        = amxd_object_get_cstring_t(dpp_obj, "Alias", nullptr);
+    char *dpp_uri_cstr = amxd_object_get_cstring_t(dpp_obj, "DPPURI", nullptr);
+    const std::string dpp_uri(dpp_uri_cstr ? dpp_uri_cstr : "");
+    free(dpp_uri_cstr);
+
+    sync_provisioned_dpp(alias, dpp_uri, "changed");
+    free(alias);
+}
+
+/**
+ * @brief Handle dm:instance-added on ProvisionedDPP.
+ *
+ * Values given at creation raise only dm:instance-added, never dm:object-changed, so a
+ * DPPURI set at creation is imported here. An instance without DPPURI is ignored.
+ *
+ * @param[in] sig_name Signal name (unused).
+ * @param[in] data Signal data from the data model.
+ * @param[in] priv Private data (unused).
+ */
+static void event_provisioned_dpp_added(const char *const sig_name, const amxc_var_t *const data,
+                                        void *const priv)
+{
+    const char *dpp_uri = GETP_CHAR(data, "parameters.DPPURI");
+    if (!dpp_uri || dpp_uri[0] == '\0') {
+        // Nothing to import yet; a later DPPURI set is handled by event_provisioned_dpp_changed.
+        return;
+    }
+
+    sync_provisioned_dpp(GETP_CHAR(data, "parameters.Alias"), dpp_uri, "added");
+}
+
+/**
+ * @brief Handle dm:instance-removed on ProvisionedDPP.
+ *
+ * Removes the stored URI for the instance Alias and notifies the Controller.
+ *
+ * @param[in] sig_name Signal name (unused).
+ * @param[in] data Signal data from the data model.
+ * @param[in] priv Private data (unused).
+ */
+static void event_provisioned_dpp_removed(const char *const sig_name, const amxc_var_t *const data,
+                                          void *const priv)
+{
+    const char *alias = GETP_CHAR(data, "parameters.Alias");
+
+    if (!alias || alias[0] == '\0') {
+        LOG(WARNING) << "ProvisionedDPP Alias not found in removal event data, skipping";
+        return;
+    }
+
+    g_database->remove_dpp_bootstrap_info(std::string(alias));
+
+    auto controller_ctx = g_database->get_controller_ctx();
+    if (!controller_ctx) {
+        LOG(ERROR) << "Failed to get controller context after ProvisionedDPP remove";
+        return;
+    }
+    // URI CLEARED does not withdraw the CCE; dpp_onboarding_task keeps it enabled.
+    controller_ctx->notify_dpp_bootstrapping_trigger(std::string("ProvisionedDPP removed alias=") +
+                                                     alias);
+}
+
+void import_provisioned_dpp()
+{
+    beerocks::AmxGuard guard;
+    if (!g_database) {
+        LOG(ERROR) << "Database is not initialized yet; ProvisionedDPP not imported";
+        return;
+    }
+
+    amxd_object_t *dpp_list = amxd_dm_findf(beerocks::nbapi::Amxrt::getDatamodel(),
+                                            DATAELEMENTS_ROOT_DM ".Network.ProvisionedDPP.");
+    if (!dpp_list) {
+        LOG(DEBUG) << "No ProvisionedDPP object; nothing to import";
+        return;
+    }
+
+    std::vector<amxd_object_t *> invalid;
+    amxd_object_for_each(instance, it, dpp_list)
+    {
+        amxd_object_t *dpp_obj = amxc_llist_it_get_data(it, amxd_object_t, it);
+        char *alias            = amxd_object_get_cstring_t(dpp_obj, "Alias", nullptr);
+        char *dpp_uri_cstr     = amxd_object_get_cstring_t(dpp_obj, "DPPURI", nullptr);
+        // Build the string once; it is used for both the check and the import.
+        const std::string dpp_uri(dpp_uri_cstr ? dpp_uri_cstr : "");
+        free(dpp_uri_cstr);
+        if (!dpp_uri.empty()) {
+            son::db::sDppBootstrappingInfo info;
+            std::string error;
+            if (son::db::parse_dpp_bootstrap_info(dpp_uri, info, error)) {
+                sync_provisioned_dpp(alias, dpp_uri, "restored");
+            } else {
+                LOG(ERROR) << "Saved DPPURI cleared for alias=" << (alias ? alias : "")
+                           << " error=" << error;
+                invalid.push_back(dpp_obj);
+            }
+        }
+        free(alias);
+    }
+
+    // Clear after the walk. The change is saved, so the invalid URI is not written back.
+    for (auto *dpp_obj : invalid) {
+        amxd_trans_t trans;
+        amxd_trans_init(&trans);
+        amxd_trans_select_object(&trans, dpp_obj);
+        amxd_trans_set_value(cstring_t, &trans, "DPPURI", "");
+        if (amxd_trans_apply(&trans, beerocks::nbapi::Amxrt::getDatamodel()) != amxd_status_ok) {
+            LOG(ERROR) << "Failed to clear saved DPPURI";
+        }
+        amxd_trans_clean(&trans);
+    }
+}
+
+/**
+ * @brief Validate a new ProvisionedDPP.DPPURI value before it is set.
+ *
+ * Runs the parser used for the import, so a URI the Controller cannot use fails the set
+ * with amxd_status_invalid_value instead of being stored and rejected later. An empty value
+ * is accepted: clearing DPPURI withdraws the stored URI. The reason is only logged.
+ *
+ * Saved ODL is loaded before g_database is set. A rejected value there would make the whole
+ * saved file fail to load, so while g_database is null a URI the parser rejects is only
+ * logged and accepted. import_provisioned_dpp() parses it again at startup and clears it.
+ *
+ * @return amxd_status_ok if the value is empty or a valid DPP URI, or while g_database is
+ *         null; an error status otherwise.
+ */
+static amxd_status_t action_validate_dpp_uri(amxd_object_t *object, amxd_param_t *param,
+                                             amxd_action_t reason, const amxc_var_t *const args,
+                                             amxc_var_t *const retval, void *priv)
+{
+    if (reason != action_param_validate) {
+        return amxd_status_function_not_implemented;
+    }
+    if (!args) {
+        return amxd_status_invalid_value;
+    }
+
+    auto status = amxd_action_param_validate(object, param, reason, args, retval, priv);
+    if (status != amxd_status_ok) {
+        return status;
+    }
+
+    const char *dpp_uri = amxc_var_constcast(cstring_t, args);
+    if (!dpp_uri) {
+        return amxd_status_invalid_value;
+    }
+    if (dpp_uri[0] == '\0') {
+        return amxd_status_ok;
+    }
+
+    son::db::sDppBootstrappingInfo info;
+    std::string error;
+    if (!son::db::parse_dpp_bootstrap_info(dpp_uri, info, error)) {
+        if (!g_database) {
+            LOG(WARNING) << "ProvisionedDPP DPPURI kept at load, not imported: " << error;
+            return amxd_status_ok;
+        }
+        LOG(ERROR) << "ProvisionedDPP DPPURI rejected at set: " << error;
+        return amxd_status_invalid_value;
+    }
+
+    return amxd_status_ok;
+}
+
 std::vector<beerocks::nbapi::sActionsCallback> get_actions_callback_list(void)
 {
     const std::vector<beerocks::nbapi::sActionsCallback> actions_list = {
         {"action_read_assoc_time", action_read_assoc_time},
         {"action_read_last_change", action_read_last_change},
         {"action_last_steer_time", action_last_steer_time},
+        {"action_validate_dpp_uri", action_validate_dpp_uri},
     };
     return actions_list;
 }
@@ -1918,7 +2249,10 @@ std::vector<beerocks::nbapi::sEvents> get_events_list(void)
         {"event_ieee1905_network_enable_changed", event_ieee1905_network_enable_changed},
         {"event_traffic_separation_override_changed", event_traffic_separation_override_changed},
         {"event_network_group_changed", event_network_group_changed},
-        {"event_network_enable_changed", event_network_enable_changed}};
+        {"event_network_enable_changed", event_network_enable_changed},
+        {"event_provisioned_dpp_added", event_provisioned_dpp_added},
+        {"event_provisioned_dpp_changed", event_provisioned_dpp_changed},
+        {"event_provisioned_dpp_removed", event_provisioned_dpp_removed}};
     return events_list;
 }
 

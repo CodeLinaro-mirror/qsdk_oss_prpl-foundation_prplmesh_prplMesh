@@ -44,7 +44,12 @@
 #include <stdint.h>
 
 namespace son {
+class dpp_protocol_task;
+class dpp_onboarding_task;
+class ControllerDppTestPeer;
 class Controller {
+    // Unit-test access to the 1905 dispatch and DPP task wiring (controller_dpp_test).
+    friend class ControllerDppTestPeer;
 
 public:
     Controller(db &database_,
@@ -121,6 +126,38 @@ public:
                           const uint32_t &bss_termination_duration,
                           const uint32_t &validity_interval, const uint32_t &steering_timer,
                           const std::string &sta_mac, const std::string &target_bssid);
+
+    /**
+     * @brief Queue a task that sends a DPP CCE Indication to every connected agent with DPP
+     * onboarding support (Profile-2 AP Capability).
+     *
+     * @param[in] advertise_cce true to enable CCE advertisement in beacons and probe responses,
+     * false to disable it.
+     */
+    void send_dpp_cce_indication(bool advertise_cce);
+
+    /**
+     * @brief Queue a task that sends a DPP CCE Indication to a single agent ((re)join, restart,
+     * capability change).
+     *
+     * @param[in] al_mac AL MAC of the target agent.
+     * @param[in] advertise_cce true for ENABLE, false for DISABLE.
+     */
+    void send_dpp_cce_indication_to_agent(const sMacAddr &al_mac, bool advertise_cce);
+
+    /**
+     * @brief Notify dpp_onboarding_task that the bootstrap URI store changed (add/update/remove).
+     * Used for mid-session URI replace reset and CLEARED cleanup. Does nothing when the task
+     * does not exist.
+     *
+     * @param[in] reason Text the task logs with the event; empty for its default message.
+     */
+    void notify_dpp_bootstrapping_trigger(const std::string &reason = {});
+
+    /**
+     * @brief Retain a validated Wi-Fi-backhaul CCE requirement without resetting onboarding.
+     */
+    void notify_dpp_wifi_backhaul_observed();
 
     /**
      * @brief Trigger channel scan initiated by NBAPI.
@@ -420,6 +457,17 @@ private:
     bool handle_cmdu_1905_operating_channel_report(const sMacAddr &src_mac,
                                                    ieee1905_1::CmduMessageRx &cmdu_rx);
     bool handle_cmdu_1905_ack_message(const sMacAddr &src_mac, ieee1905_1::CmduMessageRx &cmdu_rx);
+    /**
+     * @brief Log the Profile-2 Error Code TLVs of an Error Response from an Agent.
+     * Reason Code 0x0D (EasyMesh 5.3.4) is logged as a rejected DPP CCE Indication; the
+     * Controller does not retry or change its CCE state.
+     *
+     * @param[in] src_mac AL MAC of the agent that sent the Error Response.
+     * @param[in] cmdu_rx Received ERROR_RESPONSE_MESSAGE.
+     * @return Always true (also when the message has no Profile-2 Error Code TLV).
+     */
+    bool handle_cmdu_1905_error_response_message(const sMacAddr &src_mac,
+                                                 ieee1905_1::CmduMessageRx &cmdu_rx);
     bool handle_cmdu_1905_higher_layer_data_message(const sMacAddr &src_mac,
                                                     ieee1905_1::CmduMessageRx &cmdu_rx);
     bool handle_cmdu_1905_steering_completed_message(const sMacAddr &src_mac,
@@ -754,6 +802,9 @@ private:
     // It is used only in handle_cmdu_1905_ap_metric_response() to call construct_combined_infra_metric().
     // TODO It can be removed after cert_cmdu_tx usage is removed (PPM-1130).
     std::shared_ptr<LinkMetricsTask> m_link_metrics_task;
+    std::shared_ptr<dpp_protocol_task> m_dpp_protocol_task;
+    std::shared_ptr<dpp_onboarding_task> m_dpp_onboarding_task;
+    int m_dpp_onboarding_task_id = -1;
 
     std::shared_ptr<UnassociatedStaLinkMetricsTask> m_unassociated_sta_link_metrics_task;
 

@@ -156,6 +156,16 @@ bool cfg_set_daisy_chaining_disabled(bool daisy_chaining_disabled)
     return set_controller_config_param("DaisyChainingDisabled", daisy_chaining_disabled);
 }
 
+bool cfg_get_enable_dpp_cce(bool &enable_dpp_cce)
+{
+    return read_controller_config_param("EnableDPPCCE", enable_dpp_cce);
+}
+
+bool cfg_set_enable_dpp_cce(bool enable_dpp_cce)
+{
+    return set_controller_config_param("EnableDPPCCE", enable_dpp_cce);
+}
+
 bool cfg_get_client_11k_roaming(bool &eleven_k_roaming)
 {
     return read_controller_config_param("Client11kRoamingEnabled", eleven_k_roaming);
@@ -222,6 +232,13 @@ bool cfg_get_persistent_db_aging_interval(int &persistent_db_aging_interval_sec)
 {
     return read_controller_config_param("PersistentDatabaseAgingIntervalSec",
                                         persistent_db_aging_interval_sec);
+}
+
+bool cfg_get_dpp_keystore_path(std::string &path)
+{
+    // Fixed path, not a DM parameter: a northbound write must not move the C-sign key.
+    path = DEFAULT_DPP_KEYSTORE_PATH;
+    return true;
 }
 
 bool cfg_set_link_metrics_request_interval(std::chrono::seconds &link_metrics_request_interval_sec)

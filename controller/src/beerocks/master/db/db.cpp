@@ -10,6 +10,7 @@
 
 #include "../tasks/agent_monitoring_task.h"
 #include <bcl/beerocks_qos_utils.h>
+#include <bcl/beerocks_secure_file.h>
 #include <bcl/beerocks_string_utils.h>
 #include <bcl/beerocks_utils.h>
 #include <bcl/beerocks_wifi_channel.h>
@@ -20,10 +21,22 @@
 #include <bpl/bpl_db.h>
 #include <cmath>
 #include <easylogging++.h>
+#include <mapf/common/ec_key.h>
+#include <mapf/common/encryption.h>
+#include <mapf/common/secure_clear.h>
 #include <tlvf/tlvftypes.h>
 
 #include <algorithm>
-#include <cstddef>
+#include <cctype>
+#include <cerrno>
+#include <cstdlib>
+#include <fcntl.h>
+#include <fstream>
+#include <openssl/crypto.h>
+#include <openssl/evp.h>
+#include <sstream>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <utility>
 
 using namespace beerocks;
@@ -39,6 +52,14 @@ const std::string db::SELECTED_BANDS_STR       = "selected_bands";
 const std::string db::IS_UNFRIENDLY_STR        = "is_unfriendly";
 
 constexpr std::chrono::minutes CHANNEL_PREFERENCE_EXPIRATION(5);
+
+namespace {
+// Set once at startup from BPL (db::set_dpp_store_path); empty = no keystore.
+std::string g_dpp_store_path;
+// std::string (not char[]) so map lookups do not build a temporary key on every call.
+const std::string k_dpp_section_controller = "dpp_controller_keys";
+const std::string k_dpp_csign_key          = "csign_key";
+} // namespace
 
 constexpr std::chrono::seconds RADIO_CHANNEL_DEFERRED_UPDATE_GUARD(60);
 
@@ -348,7 +369,7 @@ bool db::set_sta_association_frame(const sMacAddr &sta_mac, std::vector<uint8_t>
         LOG(ERROR) << "Station " << sta_mac << " is not known";
         return false;
     }
-    sta->m_assoc_frame = assoc_frame;
+    sta->m_assoc_frame = std::move(assoc_frame);
     return true;
 }
 
@@ -8744,6 +8765,7 @@ bool db::update_master_configuration(const sDbNbapiConfig &nbapi_config)
     config.roaming_hysteresis_percent_bonus = nbapi_config.roaming_hysteresis_percent_bonus;
     config.steering_disassoc_timer_msec     = nbapi_config.steering_disassoc_timer_msec;
     config.daisy_chaining_disabled          = nbapi_config.daisy_chaining_disabled;
+    config.enable_dpp_cce                   = nbapi_config.enable_dpp_cce;
 
     // Update persistent configuration.
     ret_val &= beerocks::bpl::cfg_set_band_steering(config.load_client_band_steering);
@@ -8768,6 +8790,7 @@ bool db::update_master_configuration(const sDbNbapiConfig &nbapi_config)
     ret_val &=
         beerocks::bpl::cfg_set_steering_disassoc_timer_msec(config.steering_disassoc_timer_msec);
     ret_val &= beerocks::bpl::cfg_set_daisy_chaining_disabled(config.daisy_chaining_disabled);
+    ret_val &= beerocks::bpl::cfg_set_enable_dpp_cce(config.enable_dpp_cce);
 
     ret_val &= beerocks::bpl::cfg_commit_changes();
 
@@ -8791,6 +8814,7 @@ void db::update_master_settings_from_config()
     settings_ire_roaming(true);
     settings_load_balancing(true);
     settings_daisy_chaining_disabled(true);
+    settings_enable_dpp_cce(true);
 }
 
 uint64_t db::recalculate_attr_to_byte_units(
@@ -8806,7 +8830,7 @@ uint64_t db::recalculate_attr_to_byte_units(
     return bytes;
 }
 
-std::string db::calculate_dpp_bootstrapping_str()
+std::string db::calculate_dpp_bootstrapping_str(const sDppBootstrappingInfo &dpp_bootstrapping_info)
 {
     // e.g. DPP:V:2;K:MDkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDIgADezecPyVDIgJVgdGBHGBdxRxGpNU7x9cHFBE=;;
     //  DPP:
@@ -8820,7 +8844,12 @@ std::string db::calculate_dpp_bootstrapping_str()
     //    <any sequence of printable character except ';', no length limit>;]     # Reserve
     //  K:<any sequence of (ALPHA / DIGIT / '+' / '/' / '=') , no length limit>;; # Public key
 
-    std::string dpp_conn_string = "";
+    if (dpp_bootstrapping_info.public_key.empty()) {
+        LOG(ERROR) << "Cannot generate DPP URI: Missing mandatory Public Key";
+        return "";
+    }
+
+    std::string dpp_conn_string = "DPP:";
     std::string opclass_channel_str;
     for (const auto &ch : dpp_bootstrapping_info.operating_class_channel) {
         opclass_channel_str += std::to_string(ch.first) + "/" + std::to_string(ch.second) + ",";
@@ -8834,31 +8863,111 @@ std::string db::calculate_dpp_bootstrapping_str()
     if (dpp_bootstrapping_info.mac != net::network_utils::ZERO_MAC) {
         // Since semicolons are not in DPP str, remove them
         std::string mac_string = tlvf::mac_to_string(dpp_bootstrapping_info.mac);
-        mac_string.erase(std::remove_if(mac_string.begin(), mac_string.end(),
-                                        [&mac_string](const char &c) {
-                                            return mac_string.find(c) != std::string::npos;
-                                        }),
-                         mac_string.end());
+        mac_string.erase(std::remove(mac_string.begin(), mac_string.end(), ':'), mac_string.end());
         dpp_conn_string += "M:" + mac_string + ";";
     }
-    if (!dpp_bootstrapping_info.info.empty())
+    if (!dpp_bootstrapping_info.info.empty()) {
         dpp_conn_string += "I:" + dpp_bootstrapping_info.info + ";";
-
-    if (dpp_bootstrapping_info.version != 0)
-        dpp_conn_string += "V:" + std::to_string(dpp_bootstrapping_info.version) + ";";
-
-    if (!dpp_bootstrapping_info.host.empty())
-        dpp_conn_string += "H:" + dpp_bootstrapping_info.host + ";";
-
-    if (!dpp_bootstrapping_info.public_key.empty())
-        dpp_conn_string += "K:" + dpp_bootstrapping_info.public_key + ";";
-
-    if (dpp_conn_string.empty()) {
-        // No data elements were added, bootstrapping data is not initialized, return ""
-        return "";
     }
 
-    return "DPP:" + dpp_conn_string + ";";
+    if (dpp_bootstrapping_info.version != 0) {
+        dpp_conn_string += "V:" + std::to_string(dpp_bootstrapping_info.version) + ";";
+    }
+
+    if (!dpp_bootstrapping_info.host.empty()) {
+        dpp_conn_string += "H:" + dpp_bootstrapping_info.host + ";";
+    }
+
+    dpp_conn_string += "K:" + dpp_bootstrapping_info.public_key + ";;";
+    return dpp_conn_string;
+}
+
+bool db::read_dpp_store(beerocks::IniDocument &doc)
+{
+    doc.clear();
+    if (g_dpp_store_path.empty()) {
+        LOG(DEBUG) << "DPP keystore path not set";
+        return false;
+    }
+    std::string content;
+    if (!read_dpp_store_file(g_dpp_store_path, content)) {
+        return false;
+    }
+    doc.parse(content);
+    mapf::crypto::secure_clear(content);
+    return true;
+}
+
+void db::set_dpp_store_path(const std::string &path) { g_dpp_store_path = path; }
+
+const std::string &db::get_dpp_store_path() { return g_dpp_store_path; }
+
+bool db::read_dpp_store_file(const std::string &path, std::string &content)
+{
+    std::string error;
+    std::string warning;
+    const auto result = beerocks::SecureFile(path).read(content, error, warning);
+    if (!warning.empty()) {
+        LOG(WARNING) << "DPP keystore: " << warning;
+    }
+    if (result == beerocks::SecureFile::eReadResult::FAILED) {
+        LOG(ERROR) << "DPP keystore: " << error;
+    } else if (result == beerocks::SecureFile::eReadResult::TOO_LARGE) {
+        LOG(ERROR) << "DPP keystore " << path << " is larger than "
+                   << beerocks::SecureFile::k_default_max_size << " bytes";
+    }
+    return result == beerocks::SecureFile::eReadResult::OK;
+}
+
+bool db::load_dpp_configurator_csign_key_from_store()
+{
+    mapf::crypto::secure_clear(m_dpp_configurator_csign_key_hex);
+
+    beerocks::IniDocument doc;
+    const auto &store_path = g_dpp_store_path;
+    if (!read_dpp_store(doc)) {
+        LOG(DEBUG) << "DPP keystore not available at " << store_path;
+        return false;
+    }
+
+    if (!doc.has_section(k_dpp_section_controller)) {
+        LOG(DEBUG) << "DPP keystore missing [" << k_dpp_section_controller << "] at " << store_path;
+        return false;
+    }
+
+    std::string csign_key_hex;
+    if (!doc.get(k_dpp_section_controller, k_dpp_csign_key, csign_key_hex) ||
+        csign_key_hex.empty()) {
+        LOG(DEBUG) << "DPP keystore missing csign_key at " << store_path;
+        return false;
+    }
+
+    if ((csign_key_hex.size() % 2) != 0 ||
+        !beerocks::string_utils::has_only_hex_digits(csign_key_hex)) {
+        LOG(ERROR) << "DPP keystore csign_key is not valid hex at " << store_path;
+        mapf::crypto::secure_clear(csign_key_hex);
+        return false;
+    }
+
+    m_dpp_configurator_csign_key_hex = std::move(csign_key_hex);
+    LOG(INFO) << "Loaded DPP Configurator C-sign key material from " << store_path << " (["
+              << k_dpp_section_controller << "]/csign_key)";
+    return true;
+}
+
+bool db::has_dpp_configurator_csign_key() const
+{
+    return !m_dpp_configurator_csign_key_hex.empty();
+}
+
+bool db::get_dpp_configurator_csign_key_hex(std::string &out) const
+{
+    out.clear();
+    if (m_dpp_configurator_csign_key_hex.empty()) {
+        return false;
+    }
+    out = m_dpp_configurator_csign_key_hex;
+    return true;
 }
 
 bool db::dm_clear_cac_status_reports(std::shared_ptr<Agent> agent)
@@ -10714,4 +10823,561 @@ std::shared_ptr<Agent::sEthSwitch> db::get_eth_switch(const sMacAddr &mac)
     }
 
     return eth_switch;
+}
+
+bool db::parse_dpp_bootstrap_info(const std::string &dpp_uri, sDppBootstrappingInfo &info,
+                                  std::string &error)
+{
+    error.clear();
+    info = sDppBootstrappingInfo{};
+
+    std::string uri_normalized = dpp_uri;
+    beerocks::string_utils::trim(uri_normalized);
+
+    static const std::string prefix = "DPP:";
+    static const std::string suffix = ";;";
+
+    if (uri_normalized.compare(0, prefix.size(), prefix) != 0) {
+        error = "missing DPP prefix";
+        return false;
+    }
+
+    if ((uri_normalized.size() < suffix.size()) ||
+        (uri_normalized.compare(uri_normalized.size() - suffix.size(), suffix.size(), suffix) !=
+         0)) {
+        error = "missing DPP suffix";
+        return false;
+    }
+
+    std::string body =
+        uri_normalized.substr(prefix.size(), uri_normalized.size() - prefix.size() - suffix.size());
+
+    if (body.empty()) {
+        error = "empty DPP payload";
+        return false;
+    }
+
+    bool seen_c = false, seen_m = false, seen_i = false, seen_v = false, seen_h = false,
+         seen_k                     = false;
+    std::vector<std::string> fields = beerocks::string_utils::str_split(body, ';');
+
+    for (const auto &field : fields) {
+        if (field.empty())
+            continue;
+
+        size_t sep = field.find(':');
+        if (sep != 1) {
+            error = "invalid DPP field format";
+            return false;
+        }
+
+        char key          = field[0];
+        std::string value = field.substr(sep + 1);
+
+        if (value.empty()) {
+            error = std::string("empty value for DPP field '") + key + "'";
+            return false;
+        }
+
+        switch (key) {
+        case 'C': {
+            if (seen_c) {
+                error = "duplicate C field";
+                return false;
+            }
+            seen_c = true;
+
+            // Easy Connect URI channel list: a token with '/' starts a new
+            // operating class and a bare token is another channel of the
+            // current class, e.g. "115/36,40,44,48,124/149,153". This
+            // matches hostapd dpp_parse_uri_chan_list().
+            auto parse_uri_number = [](const std::string &str, long &out) {
+                if (str.empty() || (str.size() > 3) ||
+                    !std::all_of(str.begin(), str.end(),
+                                 [](unsigned char c) { return std::isdigit(c); })) {
+                    return false;
+                }
+                out = std::stol(str);
+                return (out >= 1) && (out <= 255);
+            };
+
+            long op_class = -1;
+            size_t pos    = 0;
+            while (pos <= value.size()) {
+                size_t comma = value.find(',', pos);
+                if (comma == std::string::npos) {
+                    comma = value.size();
+                }
+                const std::string token = value.substr(pos, comma - pos);
+                pos                     = comma + 1;
+                if (token.empty()) {
+                    error = "invalid channel list";
+                    return false;
+                }
+
+                std::string channel_str = token;
+                const size_t slash      = token.find('/');
+                if (slash != std::string::npos) {
+                    if (token.find('/', slash + 1) != std::string::npos) {
+                        error = "invalid channel list";
+                        return false;
+                    }
+                    if (!parse_uri_number(token.substr(0, slash), op_class)) {
+                        error = "invalid operating class";
+                        return false;
+                    }
+                    channel_str = token.substr(slash + 1);
+                } else if (op_class < 0) {
+                    // A bare channel needs a preceding operating class.
+                    error = "invalid channel list";
+                    return false;
+                }
+
+                long channel = 0;
+                if (!parse_uri_number(channel_str, channel)) {
+                    error = "invalid channel";
+                    return false;
+                }
+
+                for (const auto &existing : info.operating_class_channel) {
+                    if (existing.first == op_class && existing.second == channel) {
+                        error = "duplicate operating class/channel pair";
+                        return false;
+                    }
+                }
+                info.operating_class_channel.emplace(static_cast<uint8_t>(op_class),
+                                                     static_cast<uint8_t>(channel));
+            }
+
+            if (info.operating_class_channel.empty()) {
+                error = "empty channel list";
+                return false;
+            }
+            break;
+        }
+        case 'M': {
+            if (seen_m) {
+                error = "duplicate M field";
+                return false;
+            }
+            seen_m = true;
+
+            if (value.length() != 12) {
+                error = "invalid DPP MAC length";
+                return false;
+            }
+
+            if (!beerocks::string_utils::has_only_hex_digits(value)) {
+                error = "invalid DPP MAC";
+                return false;
+            }
+
+            std::string mac_colon;
+            mac_colon.reserve(17);
+            for (size_t i = 0; i < value.size(); i += 2) {
+                if (i)
+                    mac_colon += ":";
+                mac_colon += value.substr(i, 2);
+            }
+
+            uint8_t mac_bin[ETH_ALEN];
+            if (!tlvf::mac_from_string(mac_bin, mac_colon)) {
+                error = "failed to parse MAC";
+                return false;
+            }
+            info.mac = tlvf::mac_from_array(mac_bin);
+            break;
+        }
+        case 'I': {
+            if (seen_i) {
+                error = "duplicate I field";
+                return false;
+            }
+            seen_i    = true;
+            info.info = std::move(value);
+            break;
+        }
+        case 'V': {
+            if (seen_v) {
+                error = "duplicate V field";
+                return false;
+            }
+            seen_v = true;
+
+            char *end    = nullptr;
+            errno        = 0;
+            long version = strtol(value.c_str(), &end, 10);
+
+            if ((errno != 0) || (end == value.c_str()) || (*end != '\0') || (version < 0) ||
+                (version > 255)) {
+                error = "invalid version";
+                return false;
+            }
+            info.version = static_cast<uint8_t>(version);
+            break;
+        }
+        case 'H': {
+            if (seen_h) {
+                error = "duplicate H field";
+                return false;
+            }
+            seen_h = true;
+
+            if (value.size() > 255) {
+                error = "Host field too long";
+                return false;
+            }
+            info.host = std::move(value);
+            break;
+        }
+        case 'K': {
+            if (seen_k) {
+                error = "duplicate K field";
+                return false;
+            }
+            seen_k = true;
+
+            info.public_key      = value;
+            size_t first_padding = value.find('=');
+            if (first_padding != std::string::npos) {
+                for (size_t i = first_padding; i < value.size(); i++) {
+                    if (value[i] != '=') {
+                        error = "invalid base64 padding position";
+                        return false;
+                    }
+                }
+                if (value.size() - first_padding > 2) {
+                    error = "too much base64 padding";
+                    return false;
+                }
+            }
+            if (!std::all_of(value.begin(), value.end(), [](unsigned char c) {
+                    return std::isalnum(c) || c == '+' || c == '/' || c == '=' || c == '-' ||
+                           c == '_';
+                })) {
+                error = "invalid character in public key";
+                return false;
+            }
+            std::string b64_std = std::move(value);
+            std::replace(b64_std.begin(), b64_std.end(), '-', '+');
+            std::replace(b64_std.begin(), b64_std.end(), '_', '/');
+            while (!b64_std.empty() && b64_std.back() == '=') {
+                b64_std.pop_back();
+            }
+            int padding_added = 0;
+            switch (b64_std.length() % 4) {
+            case 2:
+                b64_std += "==";
+                padding_added = 2;
+                break;
+            case 3:
+                b64_std += "=";
+                padding_added = 1;
+                break;
+            case 1:
+                error = "invalid base64 length in public key";
+                return false;
+            case 0:
+                break;
+            }
+
+            std::vector<uint8_t> decoded(b64_std.length());
+
+            int out_len = EVP_DecodeBlock(decoded.data(),
+                                          reinterpret_cast<const unsigned char *>(b64_std.data()),
+                                          b64_std.length());
+
+            if (out_len < 0) {
+                error = "OpenSSL base64 decode failed";
+                return false;
+            }
+
+            out_len -= padding_added;
+
+            if (out_len < 32) {
+                error = "decoded public key too short";
+                return false;
+            }
+
+            size_t decoded_len = static_cast<size_t>(out_len);
+
+            // K: must be a DER SubjectPublicKeyInfo of a valid point on P-256, P-384 or P-521.
+            mapf::crypto::EcKey bootstrap_key;
+            if (!mapf::crypto::EcKey::from_public_der(decoded.data(), decoded_len, bootstrap_key)) {
+                error = "public key is not a valid EC key on a supported curve";
+                return false;
+            }
+
+            mapf::encryption::sha256 sha;
+
+            if (!sha.update(decoded.data(), decoded_len) || !sha.digest(info.pkhash.data())) {
+                error = "failed to hash public key";
+                return false;
+            }
+            info.pkhash_valid = true;
+            info.pkhash_hex =
+                beerocks::string_utils::bytes_to_hex_string(info.pkhash.data(), info.pkhash.size());
+
+            // wpa_supplicant Presence Announcement uses SHA-256("chirp" || SubjectPublicKeyInfo).
+            static constexpr uint8_t k_dpp_chirp_prefix[] = {'c', 'h', 'i', 'r', 'p'};
+            mapf::encryption::sha256 chirp_sha;
+            if (!chirp_sha.update(k_dpp_chirp_prefix, sizeof(k_dpp_chirp_prefix)) ||
+                !chirp_sha.update(decoded.data(), decoded_len) ||
+                !chirp_sha.digest(info.chirp_hash.data())) {
+                error = "failed to hash chirp public key";
+                return false;
+            }
+            info.chirp_hash_valid = true;
+            info.chirp_hash_hex   = beerocks::string_utils::bytes_to_hex_string(
+                info.chirp_hash.data(), info.chirp_hash.size());
+            info.chirp_matched = false;
+            break;
+        }
+        default:
+            LOG(DEBUG) << "Ignoring unknown DPP key: " << key;
+            break;
+        }
+    }
+
+    if (!seen_k) {
+        error = "missing mandatory K field";
+        return false;
+    }
+
+    return true;
+}
+
+bool db::add_dpp_bootstrap_info(sDppBootstrappingInfo &&info, std::string &error)
+{
+    error.clear();
+    if (info.alias.empty()) {
+        error = "empty alias";
+        return false;
+    }
+
+    if (!std::all_of(info.alias.begin(), info.alias.end(), [](unsigned char c) {
+            return std::isalnum(c) || c == '-' || c == '_' || c == '.';
+        })) {
+        error = "invalid alias format";
+        return false;
+    }
+
+    std::string safe_alias = info.alias;
+
+    auto it = dpp_bootstrap_info_map.find(safe_alias);
+    if (it != dpp_bootstrap_info_map.end()) {
+        LOG(WARNING) << "Replacing existing DPP bootstrap info alias=" << safe_alias;
+        it->second = std::move(info);
+    } else {
+        dpp_bootstrap_info_map.emplace(safe_alias, std::move(info));
+    }
+
+    LOG(INFO) << "Stored DPP bootstrap info alias=" << safe_alias
+              << " entries=" << dpp_bootstrap_info_map.size();
+    return true;
+}
+
+bool db::remove_dpp_bootstrap_info(const std::string &alias)
+{
+    auto it = dpp_bootstrap_info_map.find(alias);
+
+    if (it == dpp_bootstrap_info_map.end()) {
+        return false;
+    }
+
+    dpp_bootstrap_info_map.erase(it);
+    return true;
+}
+
+bool db::rename_dpp_bootstrap_info(const std::string &old_alias, const std::string &new_alias,
+                                   std::string &error)
+{
+    error.clear();
+    auto it = dpp_bootstrap_info_map.find(old_alias);
+    if (it == dpp_bootstrap_info_map.end()) {
+        error = "no entry for alias";
+        return false;
+    }
+    if (old_alias == new_alias) {
+        return true;
+    }
+
+    // Move rather than re-import so onboarded/onboarded_enrollee are kept.
+    sDppBootstrappingInfo info = std::move(it->second);
+    dpp_bootstrap_info_map.erase(it);
+    info.alias = new_alias;
+    // On an invalid new alias the entry stays removed (fail closed).
+    return add_dpp_bootstrap_info(std::move(info), error);
+}
+
+db::sDppBootstrappingInfo *db::get_dpp_bootstrap_info(const std::string &alias)
+{
+    auto it = dpp_bootstrap_info_map.find(alias);
+
+    if (it == dpp_bootstrap_info_map.end()) {
+        return nullptr;
+    }
+    return &it->second;
+}
+
+const db::sDppBootstrappingInfo *
+db::get_dpp_bootstrap_info_by_pkhash(const std::array<uint8_t, 32> &pkhash) const
+{
+    for (const auto &entry : dpp_bootstrap_info_map) {
+        if (entry.second.pkhash == pkhash) {
+            return &entry.second;
+        }
+    }
+    return nullptr;
+}
+
+const db::sDppBootstrappingInfo *db::get_dpp_bootstrap_info_by_mac(const sMacAddr &mac) const
+{
+    for (const auto &entry : dpp_bootstrap_info_map) {
+        if (entry.second.mac == mac) {
+            return &entry.second;
+        }
+    }
+    LOG(DEBUG) << "No DPP bootstrapping info found for MAC: " << mac;
+    return nullptr;
+}
+
+void db::clear_dpp_bootstrap_info_db()
+{
+    dpp_bootstrap_info_map.clear();
+    LOG(DEBUG) << "Cleared all DPP bootstrapping entries";
+}
+
+namespace {
+/**
+ * @brief Compare a received bootstrapping key hash with a stored SHA-256 pkhash.
+ *
+ * The received hash may be 32 raw bytes or 64 hex characters, either optionally followed
+ * by a NUL terminator.
+ *
+ * @param[in] hash Received hash buffer; may be null.
+ * @param[in] hash_len Length of @a hash in bytes.
+ * @param[in] pkhash Stored bootstrapping key hash.
+ * @param[out] received_hex Received hash as hex when its format is valid; cleared first.
+ * @return true if the received hash equals @a pkhash, false otherwise.
+ */
+bool dpp_hash_buffer_matches_pkhash(const uint8_t *hash, size_t hash_len,
+                                    const std::array<uint8_t, 32> &pkhash,
+                                    std::string &received_hex)
+{
+    received_hex.clear();
+    if (!hash || hash_len == 0) {
+        return false;
+    }
+
+    // Hash octets must remain unsigned, including SHA-256 bytes above 0x7f.
+    std::vector<uint8_t> raw;
+    std::string hex_candidate(reinterpret_cast<const char *>(hash), hash_len);
+    if (!hex_candidate.empty() && hex_candidate.back() == '\0') {
+        hex_candidate.pop_back();
+    }
+
+    if (!hex_candidate.empty() && hex_candidate.size() == pkhash.size() * 2 &&
+        beerocks::string_utils::has_only_hex_digits(hex_candidate)) {
+        raw = beerocks::string_utils::hex_to_bytes<std::vector<uint8_t>>(hex_candidate);
+    } else if (hash_len == pkhash.size() ||
+               (hash_len == pkhash.size() + 1 && hash[hash_len - 1] == 0)) {
+        size_t raw_len = hash_len;
+        if (raw_len == pkhash.size() + 1 && hash[hash_len - 1] == 0) {
+            raw_len -= 1;
+        }
+        raw.assign(hash, hash + raw_len);
+    } else {
+        return false;
+    }
+
+    if (raw.size() != pkhash.size()) {
+        return false;
+    }
+
+    received_hex = beerocks::string_utils::bytes_to_hex_string(raw.data(), raw.size());
+
+    return std::equal(raw.begin(), raw.end(), pkhash.begin());
+}
+} // namespace
+
+const db::sDppBootstrappingInfo *db::dpp_chirp_hash_matches(const uint8_t *hash, size_t hash_len,
+                                                            std::string &received_hex) const
+{
+    // Always surface the chirp hash for mismatch logs (do not only fill on match).
+    received_hex.clear();
+    if (hash && hash_len > 0) {
+        received_hex = beerocks::string_utils::bytes_to_hex_string(hash, hash_len);
+    }
+
+    for (const auto &entry : dpp_bootstrap_info_map) {
+        std::string candidate_hex;
+        if (entry.second.chirp_hash_valid &&
+            dpp_hash_buffer_matches_pkhash(hash, hash_len, entry.second.chirp_hash,
+                                           candidate_hex)) {
+            received_hex = std::move(candidate_hex);
+            return &entry.second;
+        }
+        if (entry.second.pkhash_valid &&
+            dpp_hash_buffer_matches_pkhash(hash, hash_len, entry.second.pkhash, candidate_hex)) {
+            // Interop: accepted on purpose for Enrollees that send the raw bootstrap key hash.
+            LOG(DEBUG) << "DPP: chirp hash matched the raw bootstrap key hash, not the chirp form";
+            received_hex = std::move(candidate_hex);
+            return &entry.second;
+        }
+    }
+
+    return nullptr;
+}
+
+bool db::has_dpp_bootstrap_info() const { return !dpp_bootstrap_info_map.empty(); }
+
+size_t db::get_dpp_bootstrap_info_count() const { return dpp_bootstrap_info_map.size(); }
+
+bool db::has_pending_dpp_bootstrap_info() const
+{
+    for (const auto &entry : dpp_bootstrap_info_map) {
+        if (!entry.second.onboarded) {
+            return true;
+        }
+    }
+    return false;
+}
+
+const db::sDppBootstrappingInfo *db::get_sole_dpp_bootstrap_info() const
+{
+    if (dpp_bootstrap_info_map.size() != 1) {
+        return nullptr;
+    }
+    return &dpp_bootstrap_info_map.begin()->second;
+}
+
+std::string db::calculate_dpp_bootstrap_map_fingerprint() const
+{
+    // Append alias|key entries in ascending alias order so the fingerprint is
+    // stable regardless of unordered_map iteration order (no extra includes).
+    std::string fingerprint;
+    std::string last_alias;
+    for (;;) {
+        const std::string *best_alias          = nullptr;
+        const sDppBootstrappingInfo *best_info = nullptr;
+        for (const auto &entry : dpp_bootstrap_info_map) {
+            if (!last_alias.empty() && !(last_alias < entry.first)) {
+                continue;
+            }
+            if (!best_alias || entry.first < *best_alias) {
+                best_alias = &entry.first;
+                best_info  = &entry.second;
+            }
+        }
+        if (!best_alias || !best_info) {
+            break;
+        }
+        fingerprint += *best_alias;
+        fingerprint += '|';
+        fingerprint += best_info->public_key;
+        fingerprint += ';';
+        last_alias = *best_alias;
+    }
+    return fingerprint;
 }
