@@ -10004,25 +10004,27 @@ bool db::dm_set_device_ap_capabilities(const Agent &agent)
     return ret_val;
 }
 
+static void append_csv_token(std::string &s, const char *token)
+{
+    if (!s.empty()) {
+        s += ",";
+    }
+    s += token;
+}
+
 /** Build comma-separated BSS exchange types from the Sensing Capabilities BSS flags. */
 static std::string
 bss_exchange_types_from_tlv(const wfa_map::cSensingCaps::sBssSensingExchange &bss)
 {
     std::string s;
     if (bss.bss_qos_null) {
-        s += "qosnull";
+        append_csv_token(s, "qosnull");
     }
     if (bss.bss_trigger_based) {
-        if (!s.empty()) {
-            s += ",";
-        }
-        s += "tb";
+        append_csv_token(s, "tb");
     }
     if (bss.bss_non_trigger_based) {
-        if (!s.empty()) {
-            s += ",";
-        }
-        s += "nontb";
+        append_csv_token(s, "nontb");
     }
     return s;
 }
@@ -10033,19 +10035,13 @@ sta_exchange_types_from_tlv(const wfa_map::cSensingCaps::sStaSensingExchange &st
 {
     std::string s;
     if (sta.sta_qos_null) {
-        s += "qosnull";
+        append_csv_token(s, "qosnull");
     }
     if (sta.sta_trigger_based) {
-        if (!s.empty()) {
-            s += ",";
-        }
-        s += "tb";
+        append_csv_token(s, "tb");
     }
     if (sta.sta_non_trigger_based) {
-        if (!s.empty()) {
-            s += ",";
-        }
-        s += "nontb";
+        append_csv_token(s, "nontb");
     }
     return s;
 }

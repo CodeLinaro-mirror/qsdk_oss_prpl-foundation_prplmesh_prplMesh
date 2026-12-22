@@ -72,4 +72,65 @@ if (BUILD_TESTS AND ENABLE_NBAPI)
     install(TARGETS traffic_separation_event_test DESTINATION tests)
     add_test(NAME traffic_separation_event_test
         COMMAND $<TARGET_FILE:traffic_separation_event_test>)
+
+    set(controller_task_unit_test_sources
+        ${CMAKE_CURRENT_LIST_DIR}/controller_task_son_actions_stub.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/../../db/db.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/../../db/station.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/../task.cpp
+    )
+
+    add_executable(layer3_path_setup_task_test
+        ${controller_task_unit_test_sources}
+        ${CMAKE_CURRENT_LIST_DIR}/layer3_path_setup_task_test.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/../layer3_path_setup_task.cpp
+    )
+    target_compile_definitions(layer3_path_setup_task_test PRIVATE ENABLE_NBAPI)
+    target_link_libraries(layer3_path_setup_task_test
+        mapfcommon bpl bcl btl btlvf nbapi amxc amxd amxp libamxrt gtest_main gmock)
+    target_link_options(layer3_path_setup_task_test
+        PRIVATE
+            -Wl,--unresolved-symbols=ignore-all
+    )
+    target_include_directories(layer3_path_setup_task_test
+        PRIVATE
+            ${PLATFORM_INCLUDE_DIR}
+            ${CMAKE_SOURCE_DIR}/common/beerocks/btl/include
+            ${CMAKE_SOURCE_DIR}/common/beerocks/bwl/include
+            ${CMAKE_SOURCE_DIR}/controller/nbapi
+            ${CMAKE_SOURCE_DIR}/controller/src/beerocks/master
+            ${CMAKE_SOURCE_DIR}/controller/src/beerocks/master/db
+            ${CMAKE_SOURCE_DIR}/controller/src/beerocks/master/tasks
+            ${CMAKE_CURRENT_LIST_DIR}
+    )
+    install(TARGETS layer3_path_setup_task_test DESTINATION tests)
+    add_test(NAME layer3_path_setup_task_test
+        COMMAND $<TARGET_FILE:layer3_path_setup_task_test>)
+
+    add_executable(sensing_exchange_task_test
+        ${controller_task_unit_test_sources}
+        ${CMAKE_CURRENT_LIST_DIR}/sensing_exchange_task_test.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/../sensing_exchange_task.cpp
+    )
+    target_compile_definitions(sensing_exchange_task_test PRIVATE ENABLE_NBAPI)
+    target_link_libraries(sensing_exchange_task_test
+        mapfcommon bpl bcl btl btlvf nbapi amxc amxd amxp libamxrt gtest_main gmock)
+    target_link_options(sensing_exchange_task_test
+        PRIVATE
+            -Wl,--unresolved-symbols=ignore-all
+    )
+    target_include_directories(sensing_exchange_task_test
+        PRIVATE
+            ${PLATFORM_INCLUDE_DIR}
+            ${CMAKE_SOURCE_DIR}/common/beerocks/btl/include
+            ${CMAKE_SOURCE_DIR}/common/beerocks/bwl/include
+            ${CMAKE_SOURCE_DIR}/controller/nbapi
+            ${CMAKE_SOURCE_DIR}/controller/src/beerocks/master
+            ${CMAKE_SOURCE_DIR}/controller/src/beerocks/master/db
+            ${CMAKE_SOURCE_DIR}/controller/src/beerocks/master/tasks
+            ${CMAKE_CURRENT_LIST_DIR}
+    )
+    install(TARGETS sensing_exchange_task_test DESTINATION tests)
+    add_test(NAME sensing_exchange_task_test
+        COMMAND $<TARGET_FILE:sensing_exchange_task_test>)
 endif()
