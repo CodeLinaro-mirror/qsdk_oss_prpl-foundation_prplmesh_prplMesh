@@ -18,6 +18,7 @@ static std::shared_ptr<beerocks::nbapi::Amxrt> guarantee = nullptr;
 #endif
 
 #include "agent_db.h"
+#include "agent_dm.h"
 #include "backhaul_manager/backhaul_manager.h"
 #include "platform_manager/platform_manager.h"
 #include "son_slave_thread.h"
@@ -53,6 +54,7 @@ static std::shared_ptr<beerocks::nbapi::Amxrt> guarantee = nullptr;
 #endif
 
 #include "ambiorix_dummy.h"
+#include <mapf/common/amx_mutex.h>
 
 // Do not use this macro anywhere else in ire process
 // It should only be there in one place in each executable module
@@ -93,11 +95,13 @@ static void handle_signal()
     }
 #ifdef ENABLE_NBAPI
     // Handle SIGALRM signal indicating that one of amxp's timers is expired.
-    case SIGALRM:
+    case SIGALRM: {
+        beerocks::AmxGuard guard;
         LOG(INFO) << "LOG amxp Tik tak!";
         amxp_timers_calculate();
         amxp_timers_check();
         break;
+    }
 #endif //ENABLE_NBAPI
     default:
         LOG(WARNING) << "Unhandled Signal: '" << strsignal(s_signal) << "' Ignoring...";
@@ -238,14 +242,17 @@ static void fill_son_slave_config(const beerocks::config_file::sConfigSlave &bee
                 : 0;
     }
 
-    auto db = beerocks::AgentDB::get();
+    // DeviceInfo getters enter WBAPI; collect their results before taking AgentDB.
+    std::string software_version, serial_number;
+    beerocks::bpl::get_software_version(software_version);
+    beerocks::bpl::get_serial_number(serial_number);
+    auto operating_system = beerocks::os_utils::get_os_name();
 
-    db->device_conf.operating_system = beerocks::os_utils::get_os_name();
-    db->em_handle_third_party        = beerocks_slave_conf.em_handle_third_party;
-    //Get the Serial number of the device and current running software version
-    //using Ambiorix dm.
-    beerocks::bpl::get_software_version(db->device_conf.software_version);
-    beerocks::bpl::get_serial_number(db->device_conf.device_serial_number);
+    auto db                              = beerocks::AgentDB::get();
+    db->device_conf.operating_system     = std::move(operating_system);
+    db->em_handle_third_party            = beerocks_slave_conf.em_handle_third_party;
+    db->device_conf.software_version     = std::move(software_version);
+    db->device_conf.device_serial_number = std::move(serial_number);
 }
 
 static std::shared_ptr<beerocks::logging>
@@ -422,6 +429,27 @@ static int run_beerocks_slave(beerocks::config_file::sConfigSlave &beerocks_slav
 #endif //ENABLE_NBAPI
 
     beerocks::bpl::set_ambiorix_impl_ptr(amb_dm_obj);
+    if (!beerocks::AgentDM::get()->init_data_model(amb_dm_obj)) {
+        LOG(ERROR) << "Failed initializing the Agent datamodel";
+        return 1;
+    }
+
+    // Resolve WBAPI-backed configuration before taking the application DB lock.
+    const auto management_mode = beerocks::bpl::cfg_get_management_mode();
+    if (management_mode < 0) {
+        LOG(ERROR) << "Failed reading 'management_mode'";
+        return false;
+    }
+    uint32_t m_ap_profile;
+    if (!beerocks::bpl::bpl_cfg_get_agent_multi_ap_profile(m_ap_profile)) {
+        LOG(ERROR) << "Failed reading 'multi_ap_profile'";
+        m_ap_profile = beerocks::bpl::DEFAULT_MULTI_AP_PROFILE;
+    }
+    std::string backhaul_wire_iface;
+    if (!beerocks::bpl::bpl_cfg_get_backhaul_wire_iface(backhaul_wire_iface)) {
+        LOG(ERROR) << "Failed reading 'backhaul_wire_iface'";
+        return false;
+    }
 
     {
         auto db = beerocks::AgentDB::get();
@@ -460,22 +488,8 @@ static int run_beerocks_slave(beerocks::config_file::sConfigSlave &beerocks_slav
 
         db->device_conf.enable_auto_chansel_handling =
             beerocks_slave_conf.enable_auto_chansel_handling == "1";
-        db->init_data_model(amb_dm_obj);
 
-        auto management_mode = beerocks::bpl::cfg_get_management_mode();
-
-        if (management_mode >= 0) {
-            db->device_conf.management_mode = management_mode;
-        } else {
-            LOG(ERROR) << "Failed reading 'management_mode'";
-            return false;
-        }
-
-        uint32_t m_ap_profile;
-        if (!beerocks::bpl::bpl_cfg_get_agent_multi_ap_profile(m_ap_profile)) {
-            LOG(ERROR) << "Failed reading 'multi_ap_profile'";
-            m_ap_profile = beerocks::bpl::DEFAULT_MULTI_AP_PROFILE;
-        }
+        db->device_conf.management_mode = management_mode;
 
         // MULTIAP_PROFILE_1_AS_OF_R4 enum value is not in standard, but it is acted as Profile1
         if (static_cast<wfa_map::tlvProfile2MultiApProfile::eMultiApProfile>(m_ap_profile) ==
@@ -488,10 +502,7 @@ static int run_beerocks_slave(beerocks::config_file::sConfigSlave &beerocks_slav
                 static_cast<wfa_map::tlvProfile2MultiApProfile::eMultiApProfile>(m_ap_profile);
         }
 
-        if (!beerocks::bpl::bpl_cfg_get_backhaul_wire_iface(db->ethernet.wan.iface_name)) {
-            LOG(ERROR) << "Failed reading 'backhaul_wire_iface'";
-            return false;
-        }
+        db->ethernet.wan.iface_name = backhaul_wire_iface;
         // Destroy `db` to unlock it.
     }
 

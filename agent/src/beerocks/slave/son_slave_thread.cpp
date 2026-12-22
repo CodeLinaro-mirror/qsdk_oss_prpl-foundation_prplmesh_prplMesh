@@ -8,6 +8,7 @@
 #include "son_slave_thread.h"
 
 #include "agent_db.h"
+#include "agent_dm.h"
 #include "tlvf_utils.h"
 
 #include "cac_status_database.h"
@@ -104,89 +105,57 @@ using namespace beerocks;
 using namespace net;
 using namespace son;
 
-#define EACH_SLAVESTATE(DO)                                                                        \
-    DO(STATE_WAIT_BEFORE_INIT)                                                                     \
-    DO(STATE_INIT)                                                                                 \
-    DO(STATE_LOAD_PLATFORM_CONFIGURATION)                                                          \
-    DO(STATE_CONNECT_TO_PLATFORM_MANAGER)                                                          \
-    DO(STATE_WAIT_FOR_PLATFORM_MANAGER_REGISTER_RESPONSE)                                          \
-    DO(STATE_CONNECT_TO_BACKHAUL_MANAGER)                                                          \
-    DO(STATE_WAIT_RETRY_CONNECT_TO_BACKHAUL_MANAGER)                                               \
-    DO(STATE_WAIT_FOR_BACKHAUL_MANAGER_REGISTER_RESPONSE)                                          \
-    DO(STATE_JOIN_INIT)                                                                            \
-    DO(STATE_WAIT_FOR_FRONTHAUL_THREADS_JOINED)                                                    \
-    DO(STATE_BACKHAUL_ENABLE)                                                                      \
-    DO(STATE_SEND_BACKHAUL_MANAGER_ENABLE)                                                         \
-    DO(STATE_WAIT_FOR_BACKHAUL_MANAGER_CONNECTED_NOTIFICATION)                                     \
-    DO(STATE_BACKHAUL_MANAGER_CONNECTED)                                                           \
-    DO(STATE_WAIT_FOR_AUTO_CONFIGURATION_COMPLETE)                                                 \
-    DO(STATE_OPERATIONAL)                                                                          \
-    DO(STATE_STOPPED)
-
-enum slave_thread::eSlaveState : int {
-#define DEFINE_eSlaveState(X) X,
-    EACH_SLAVESTATE(DEFINE_eSlaveState)
-#undef DEFINE_eSlaveState
-};
-
-auto slave_thread::sSlaveState::operator=(eSlaveState state) -> eSlaveState
+void slave_thread::publish_agent_info()
 {
-    cur = state;
-    max = std::min(STATE_OPERATIONAL, std::max(max, cur));
+    bool controller_connected;
+    {
+        auto db              = AgentDB::get();
+        controller_connected = db->statuses.controller_connected;
+    }
 
-    auto to_string = [](eSlaveState e) {
-        const char *arr[] = {
-#define eSlaveState_to_string(x) #x " (",
-            EACH_SLAVESTATE(eSlaveState_to_string)
-#undef eSlaveState_to_string
-        };
-
-        return arr[e] + (sizeof("STATE_") - 1) + std::to_string(e) + ')';
-    };
-
-    AgentDB::get()->dm_set_agent_state(to_string(cur), to_string(max));
-
-    return state;
+    m_agent_state.publish(controller_connected);
 }
-#undef EACH_SLAVESTATE
 
 slave_thread::slave_thread(sAgentConfig conf, beerocks::logging &logger_)
     : cmdu_tx(m_tx_buffer, sizeof(m_tx_buffer)), config(conf), logger(logger_)
 {
     thread_name = BEEROCKS_AGENT;
 
-    // Set configuration on Agent database.
-    auto db                                  = AgentDB::get();
-    db->bridge.iface_name                    = conf.bridge_iface;
-    db->backhaul.preferred_bssid             = tlvf::mac_from_string(conf.backhaul_preferred_bssid);
-    db->device_conf.stop_on_failure_attempts = conf.stop_on_failure_attempts;
-
     std::string interfaces;
-    for (const auto &radio_map_element : config.radios) {
+    {
+        // Set configuration on Agent database.
+        auto db                      = AgentDB::get();
+        db->bridge.iface_name        = conf.bridge_iface;
+        db->backhaul.preferred_bssid = tlvf::mac_from_string(conf.backhaul_preferred_bssid);
+        db->device_conf.stop_on_failure_attempts = conf.stop_on_failure_attempts;
 
-        const auto &fronthaul_iface = radio_map_element.first;
-        const auto &radio_conf      = radio_map_element.second;
+        for (const auto &radio_map_element : config.radios) {
 
-        auto &radio_manager                    = m_radio_managers[fronthaul_iface];
-        radio_manager.stop_on_failure_attempts = db->device_conf.stop_on_failure_attempts;
+            const auto &fronthaul_iface = radio_map_element.first;
+            const auto &radio_conf      = radio_map_element.second;
 
-        auto radio = db->add_radio(fronthaul_iface, radio_conf.backhaul_wireless_iface);
-        if (!radio) {
-            m_constructor_failed = true;
-            // No need to print here anything, 'add_radio()' does it internally
-            return;
+            auto &radio_manager                    = m_radio_managers[fronthaul_iface];
+            radio_manager.stop_on_failure_attempts = db->device_conf.stop_on_failure_attempts;
+
+            auto radio = db->add_radio(fronthaul_iface, radio_conf.backhaul_wireless_iface);
+            if (!radio) {
+                m_constructor_failed = true;
+                // No need to print here anything, 'add_radio()' does it internally
+                return;
+            }
+
+            radio->sta_iface_filter_low = radio_conf.backhaul_wireless_iface_filter_low;
+
+            interfaces += fronthaul_iface;
+            interfaces += ',';
         }
-
-        radio->sta_iface_filter_low = radio_conf.backhaul_wireless_iface_filter_low;
-
-        interfaces += fronthaul_iface;
-        interfaces += ',';
     }
     if (interfaces.length()) {
         interfaces.pop_back();
     }
 
-    db->dm_set_fronthaul_interfaces(interfaces);
+    // AgentDM takes AMX, so it is used only after AgentDB is released.
+    AgentDM::get()->dm_set_fronthaul_interfaces(interfaces);
 }
 
 slave_thread::~slave_thread()
@@ -355,6 +324,7 @@ bool slave_thread::thread_init()
     m_fsm_timer = m_timer_manager->add_timer("Agent FSM", fsm_timer_period, fsm_timer_period,
                                              [&](int fd, beerocks::EventLoop &loop) {
                                                  fsm_all();
+                                                 publish_agent_info();
                                                  return true;
                                              });
     LOG_IF(m_fsm_timer == beerocks::net::FileDescriptor::invalid_descriptor, FATAL)
@@ -464,11 +434,18 @@ void slave_thread::agent_reset()
 
 bool slave_thread::read_platform_configuration()
 {
-    auto db = AgentDB::get();
+    // BPL reads may use WBAPI. Read into owned values so AMX is never entered
+    // while AgentDB is locked, then publish only the fields loaded here.
+    AgentDB::sDeviceConf device_conf;
+    {
+        auto db     = AgentDB::get();
+        device_conf = db->device_conf;
+    }
+    decltype(AgentDB::ethernet.lan) lan_ports;
 
     char security_type[beerocks::message::WIFI_SECURITY_TYPE_MAX_LENGTH];
-    if (bpl::cfg_get_beerocks_credentials(BPL_RADIO_FRONT, db->device_conf.front_radio.ssid,
-                                          db->device_conf.front_radio.pass, security_type) < 0) {
+    if (bpl::cfg_get_beerocks_credentials(BPL_RADIO_FRONT, device_conf.front_radio.ssid,
+                                          device_conf.front_radio.pass, security_type) < 0) {
         LOG(ERROR) << "Failed reading front Wi-Fi credentials!";
         return false;
     }
@@ -491,11 +468,11 @@ bool slave_thread::read_platform_configuration()
         }
     };
 
-    db->device_conf.front_radio.security_type = platform_to_bwl_security(security_type);
+    device_conf.front_radio.security_type = platform_to_bwl_security(security_type);
 
     LOG(DEBUG) << "Front Credentials:"
-               << " ssid=" << db->device_conf.front_radio.ssid
-               << " sec=" << db->device_conf.front_radio.security_type << " pass=***";
+               << " ssid=" << device_conf.front_radio.ssid
+               << " sec=" << device_conf.front_radio.security_type << " pass=***";
 
     char ssid[beerocks::message::WIFI_SSID_MAX_LENGTH];
     char pass[beerocks::message::WIFI_PASS_MAX_LENGTH];
@@ -503,9 +480,9 @@ bool slave_thread::read_platform_configuration()
         LOG(ERROR) << "Failed reading Wi-Fi back credentials!";
         return false;
     }
-    db->device_conf.back_radio.ssid = std::string(ssid, beerocks::message::WIFI_SSID_MAX_LENGTH);
-    db->device_conf.back_radio.pass = std::string(pass, beerocks::message::WIFI_PASS_MAX_LENGTH);
-    db->device_conf.back_radio.security_type = platform_to_bwl_security(security_type);
+    device_conf.back_radio.ssid = std::string(ssid, beerocks::message::WIFI_SSID_MAX_LENGTH);
+    device_conf.back_radio.pass = std::string(pass, beerocks::message::WIFI_PASS_MAX_LENGTH);
+    device_conf.back_radio.security_type = platform_to_bwl_security(security_type);
 
     int mem_only_psk = bpl::cfg_get_security_policy();
     if (mem_only_psk < 0) {
@@ -513,12 +490,12 @@ bool slave_thread::read_platform_configuration()
         return false;
     }
 
-    db->device_conf.back_radio.mem_only_psk = bool(mem_only_psk);
+    device_conf.back_radio.mem_only_psk = bool(mem_only_psk);
 
     LOG(DEBUG) << "Back Credentials:"
-               << " ssid=" << db->device_conf.back_radio.ssid
-               << " sec=" << db->device_conf.back_radio.security_type
-               << " mem_only_psk=" << db->device_conf.back_radio.mem_only_psk << " pass=***";
+               << " ssid=" << device_conf.back_radio.ssid
+               << " sec=" << device_conf.back_radio.security_type
+               << " mem_only_psk=" << device_conf.back_radio.mem_only_psk << " pass=***";
 
     for (const auto &radio_manager : m_radio_managers.get()) {
         const auto &fronthaul_iface = radio_manager.first;
@@ -528,31 +505,31 @@ bool slave_thread::read_platform_configuration()
             return false;
         }
 
-        db->device_conf.front_radio.config[fronthaul_iface].band_enabled       = params.enabled;
-        db->device_conf.front_radio.config[fronthaul_iface].configured_channel = params.channel;
-        db->device_conf.front_radio.config[fronthaul_iface].sub_band_dfs = params.sub_band_dfs;
+        device_conf.front_radio.config[fronthaul_iface].band_enabled       = params.enabled;
+        device_conf.front_radio.config[fronthaul_iface].configured_channel = params.channel;
+        device_conf.front_radio.config[fronthaul_iface].sub_band_dfs       = params.sub_band_dfs;
 
         CountryCode current_country;
         current_country[0] = params.country_code[0];
         current_country[1] = params.country_code[1];
 
         bool db_country_code_empty =
-            (db->device_conf.country_code[0] == 0) && (db->device_conf.country_code[1] == 0);
+            (device_conf.country_code[0] == 0) && (device_conf.country_code[1] == 0);
 
-        if (current_country != db->device_conf.country_code && !db_country_code_empty) {
+        if (current_country != device_conf.country_code && !db_country_code_empty) {
             LOG(ERROR) << "strangely enough this agent exists in more than one country: "
                        << current_country[0] << current_country[1] << " and "
-                       << db->device_conf.country_code[0] << db->device_conf.country_code[1];
+                       << device_conf.country_code[0] << device_conf.country_code[1];
         }
         // take the latest
-        db->device_conf.country_code = current_country;
+        device_conf.country_code = current_country;
 
         LOG(DEBUG) << "wlan settings " << fronthaul_iface << ":";
         LOG(DEBUG) << "band_enabled=" << params.enabled;
         LOG(DEBUG) << "channel=" << params.channel;
         LOG(DEBUG) << "sub_band_dfs=" << params.sub_band_dfs;
         LOG(DEBUG) << "country-code="
-                   << (!db_country_code_empty ? std::string(&db->device_conf.country_code[0], 2)
+                   << (!db_country_code_empty ? std::string(&device_conf.country_code[0], 2)
                                               : "(not set)");
 
         LOG(DEBUG) << "iface=" << fronthaul_iface << " added to wlan params change check";
@@ -564,48 +541,47 @@ bool slave_thread::read_platform_configuration()
 
     int temp_int;
 
-    if (!bpl::cfg_get_band_steering(db->device_conf.client_band_steering_enabled)) {
+    if (!bpl::cfg_get_band_steering(device_conf.client_band_steering_enabled)) {
         LOG(DEBUG) << "Failed to read cfg_get_band_steering, setting to default value: "
                    << beerocks::bpl::DEFAULT_BAND_STEERING;
 
-        db->device_conf.client_band_steering_enabled = beerocks::bpl::DEFAULT_BAND_STEERING;
+        device_conf.client_band_steering_enabled = beerocks::bpl::DEFAULT_BAND_STEERING;
     }
 
-    if (!beerocks::bpl::cfg_get_client_roaming(
-            db->device_conf.client_optimal_path_roaming_enabled)) {
+    if (!beerocks::bpl::cfg_get_client_roaming(device_conf.client_optimal_path_roaming_enabled)) {
         LOG(DEBUG) << "Failed to read cfg_get_client_roaming, setting to default value: "
                    << beerocks::bpl::DEFAULT_CLIENT_ROAMING;
 
-        db->device_conf.client_optimal_path_roaming_enabled = beerocks::bpl::DEFAULT_CLIENT_ROAMING;
+        device_conf.client_optimal_path_roaming_enabled = beerocks::bpl::DEFAULT_CLIENT_ROAMING;
     }
 
     if ((temp_int = bpl::cfg_is_master()) < 0) {
         LOG(ERROR) << "Failed reading 'local_controller'";
         return false;
     }
-    db->device_conf.local_controller = temp_int;
+    device_conf.local_controller = temp_int;
 
     if ((temp_int = bpl::cfg_is_non_prplmesh_controller()) < 0) {
         LOG(ERROR) << "Failed reading 'local_non_prplmesh_controller'";
         return false;
     }
-    db->device_conf.local_non_prplmesh_controller = temp_int;
+    device_conf.local_non_prplmesh_controller = temp_int;
 
     std::string mgmt_mode;
     bpl::cfg_get_management_mode(mgmt_mode);
-    db->dm_set_management_mode(mgmt_mode);
+    AgentDM::get()->dm_set_management_mode(mgmt_mode);
 
     if ((temp_int = bpl::cfg_get_certification_mode()) < 0) {
         LOG(ERROR) << "Failed reading 'certification_mode'";
         return false;
     }
-    db->device_conf.certification_mode = temp_int;
+    device_conf.certification_mode = temp_int;
 
     if ((temp_int = bpl::cfg_get_stop_on_failure_attempts()) < 0) {
         LOG(ERROR) << "Failed reading 'stop_on_failure_attempts'";
         return false;
     }
-    db->device_conf.stop_on_failure_attempts = temp_int;
+    device_conf.stop_on_failure_attempts = temp_int;
 
     int backhaul_max_vaps;
     int backhaul_network_enabled;
@@ -615,9 +591,8 @@ bool slave_thread::read_platform_configuration()
         LOG(ERROR) << "Failed reading 'backhaul_max_vaps, backhaul_network_enabled, "
                       "backhaul_preferred_radio_band'!";
     }
-    db->device_conf.back_radio.backhaul_max_vaps = static_cast<uint8_t>(backhaul_max_vaps);
-    db->device_conf.back_radio.backhaul_network_enabled =
-        static_cast<bool>(backhaul_network_enabled);
+    device_conf.back_radio.backhaul_max_vaps        = static_cast<uint8_t>(backhaul_max_vaps);
+    device_conf.back_radio.backhaul_network_enabled = static_cast<bool>(backhaul_network_enabled);
 
     const auto bpl_band_to_freq_type = [](int bpl_band) -> beerocks::eFreqType {
         if (bpl_band == BPL_RADIO_BAND_2G) {
@@ -632,7 +607,7 @@ bool slave_thread::read_platform_configuration()
             return beerocks::eFreqType::FREQ_UNKNOWN;
         }
     };
-    db->device_conf.back_radio.backhaul_preferred_radio_band =
+    device_conf.back_radio.backhaul_preferred_radio_band =
         bpl_band_to_freq_type(backhaul_preferred_radio_band);
 
     if (bpl::cfg_get_backhaul_vaps(back_vaps, back_vaps_buff_len) < 0) {
@@ -640,96 +615,142 @@ bool slave_thread::read_platform_configuration()
         return false;
     }
 
-    if (!bpl::cfg_get_zwdfs_flag(db->device_conf.zwdfs_flag)) {
+    if (!bpl::cfg_get_zwdfs_flag(device_conf.zwdfs_flag)) {
         LOG(WARNING) << "cfg_get_zwdfs_flag() failed!, using default configuration: "
-                     << beerocks::utils::get_zwdfs_string(db->device_conf.zwdfs_flag);
+                     << beerocks::utils::get_zwdfs_string(device_conf.zwdfs_flag);
     }
 
-    if (!bpl::cfg_get_best_channel_rank_threshold(db->device_conf.best_channel_rank_threshold)) {
+    if (!bpl::cfg_get_best_channel_rank_threshold(device_conf.best_channel_rank_threshold)) {
         LOG(WARNING) << "cfg_get_best_channel_rank_threshold() failed!"
                      << " using default configuration ";
     }
 
-    if (!bpl::cfg_get_multi_chan_bcn_req_duration(db->device_conf.multi_chan_bcn_req_duration)) {
+    if (!bpl::cfg_get_multi_chan_bcn_req_duration(device_conf.multi_chan_bcn_req_duration)) {
         LOG(WARNING) << "cfg_get_multi_chan_bcn_req_duration() failed!"
                      << " using default configuration ";
     }
 
-    if (!bpl::get_max_prioritization_rules(db->device_conf.max_prioritization_rules)) {
+    if (!bpl::get_max_prioritization_rules(device_conf.max_prioritization_rules)) {
         LOG(WARNING) << "get_max_prioritization_rules() failed!"
                      << " using default configuration ";
     }
 
     // Check controller connectivity settings
     if (!bpl::get_check_connectivity_to_controller_enable(
-            db->device_conf.check_connectivity_to_controller_enable)) {
+            device_conf.check_connectivity_to_controller_enable)) {
         LOG(WARNING) << "get_check_connectivity_to_controller_enable() failed!"
                      << " using default configuration ";
     }
     if (!bpl::get_check_indirect_connectivity_to_controller_enable(
-            db->device_conf.check_indirect_connectivity_to_controller_enable)) {
+            device_conf.check_indirect_connectivity_to_controller_enable)) {
         LOG(WARNING) << "check_indirect_connectivity_to_controller_enable() failed!"
                      << " using default configuration ";
     }
     if (!bpl::get_controller_discovery_timeout_seconds(
-            db->device_conf.controller_discovery_timeout_seconds)) {
+            device_conf.controller_discovery_timeout_seconds)) {
         LOG(WARNING) << "controller_discovery_timeout_seconds() failed!"
                      << " using default configuration ";
     }
     if (!bpl::get_controller_message_timeout_seconds(
-            db->device_conf.controller_message_timeout_seconds)) {
+            device_conf.controller_message_timeout_seconds)) {
         LOG(WARNING) << "get_controller_message_timeout_seconds() failed!"
                      << " using default configuration ";
     }
     if (!bpl::get_controller_heartbeat_state_timeout_seconds(
-            db->device_conf.controller_heartbeat_state_timeout_seconds)) {
+            device_conf.controller_heartbeat_state_timeout_seconds)) {
         LOG(WARNING) << "get_controller_heartbeat_state_timeout_seconds() failed!"
                      << " using default configuration ";
     }
 
     // Set local_gw flag
-    db->device_conf.local_gw =
-        (db->device_conf.management_mode == BPL_MGMT_MODE_MULTIAP_CONTROLLER_AGENT ||
-         db->device_conf.management_mode == BPL_MGMT_MODE_NONPRPL_CONTROLLER_AGENT ||
-         db->device_conf.management_mode == BPL_MGMT_MODE_MULTIAP_CONTROLLER);
+    device_conf.local_gw = (device_conf.management_mode == BPL_MGMT_MODE_MULTIAP_CONTROLLER_AGENT ||
+                            device_conf.management_mode == BPL_MGMT_MODE_NONPRPL_CONTROLLER_AGENT ||
+                            device_conf.management_mode == BPL_MGMT_MODE_MULTIAP_CONTROLLER);
 
-    db->device_conf.client_optimal_path_roaming_prefer_signal_strength_enabled =
+    device_conf.client_optimal_path_roaming_prefer_signal_strength_enabled =
         0; // TODO add platform DB flag
-    db->device_conf.client_11k_roaming_enabled =
-        (db->device_conf.client_optimal_path_roaming_enabled ||
-         db->device_conf.client_band_steering_enabled);
+    device_conf.client_11k_roaming_enabled = (device_conf.client_optimal_path_roaming_enabled ||
+                                              device_conf.client_band_steering_enabled);
 
-    db->device_conf.load_balancing_enabled   = 0; // for v1.3 TODO read from CAL DB
-    db->device_conf.service_fairness_enabled = 0; // for v1.3 TODO read from CAL DB
+    device_conf.load_balancing_enabled   = 0; // for v1.3 TODO read from CAL DB
+    device_conf.service_fairness_enabled = 0; // for v1.3 TODO read from CAL DB
 
-    db->ethernet.lan.clear();
     auto lan_ifaces = beerocks::net::network_utils::linux_get_lan_interfaces();
     for (const auto &lan_iface : lan_ifaces) {
         std::string iface_mac;
 
         if (beerocks::net::network_utils::linux_iface_get_mac(lan_iface, iface_mac)) {
-            db->ethernet.lan.emplace_back(lan_iface, tlvf::mac_from_string(iface_mac));
+            lan_ports.emplace_back(lan_iface, tlvf::mac_from_string(iface_mac));
             LOG(DEBUG) << "LAN interface added: " << lan_iface << " - " << iface_mac;
         }
     }
 
-    LOG(DEBUG) << "client_band_steering_enabled: " << db->device_conf.client_band_steering_enabled;
+    LOG(DEBUG) << "client_band_steering_enabled: " << device_conf.client_band_steering_enabled;
     LOG(DEBUG) << "client_optimal_path_roaming_enabled: "
-               << db->device_conf.client_optimal_path_roaming_enabled;
+               << device_conf.client_optimal_path_roaming_enabled;
     LOG(DEBUG) << "client_optimal_path_roaming_prefer_signal_strength_enabled: "
-               << db->device_conf.client_optimal_path_roaming_prefer_signal_strength_enabled;
-    LOG(DEBUG) << "local_gw: " << db->device_conf.local_gw;
-    LOG(DEBUG) << "local_controller: " << db->device_conf.local_controller;
+               << device_conf.client_optimal_path_roaming_prefer_signal_strength_enabled;
+    LOG(DEBUG) << "local_gw: " << device_conf.local_gw;
+    LOG(DEBUG) << "local_controller: " << device_conf.local_controller;
     LOG(DEBUG) << "backhaul_preferred_radio_band: "
-               << db->device_conf.back_radio.backhaul_preferred_radio_band;
-    LOG(DEBUG) << beerocks::utils::get_zwdfs_string(db->device_conf.zwdfs_flag);
-    LOG(DEBUG) << "best_channel_rank_threshold: " << db->device_conf.best_channel_rank_threshold;
-    LOG(DEBUG) << "multi_chan_bcn_req_duration: " << db->device_conf.multi_chan_bcn_req_duration;
-    LOG(DEBUG) << "max_prioritization_rules: " << db->device_conf.max_prioritization_rules;
+               << device_conf.back_radio.backhaul_preferred_radio_band;
+    LOG(DEBUG) << beerocks::utils::get_zwdfs_string(device_conf.zwdfs_flag);
+    LOG(DEBUG) << "best_channel_rank_threshold: " << device_conf.best_channel_rank_threshold;
+    LOG(DEBUG) << "multi_chan_bcn_req_duration: " << device_conf.multi_chan_bcn_req_duration;
+    LOG(DEBUG) << "max_prioritization_rules: " << device_conf.max_prioritization_rules;
     LOG(DEBUG) << "check_connectivity_to_controller_enable: "
-               << db->device_conf.check_connectivity_to_controller_enable;
+               << device_conf.check_connectivity_to_controller_enable;
     LOG(DEBUG) << "check_indirect_connectivity_to_controller: "
-               << db->device_conf.check_indirect_connectivity_to_controller_enable;
+               << device_conf.check_indirect_connectivity_to_controller_enable;
+
+    {
+        auto db                                  = AgentDB::get();
+        db->device_conf.front_radio              = std::move(device_conf.front_radio);
+        db->device_conf.back_radio.ssid          = std::move(device_conf.back_radio.ssid);
+        db->device_conf.back_radio.pass          = std::move(device_conf.back_radio.pass);
+        db->device_conf.back_radio.security_type = std::move(device_conf.back_radio.security_type);
+        db->device_conf.back_radio.mem_only_psk  = std::move(device_conf.back_radio.mem_only_psk);
+        db->device_conf.back_radio.backhaul_max_vaps =
+            std::move(device_conf.back_radio.backhaul_max_vaps);
+        db->device_conf.back_radio.backhaul_network_enabled =
+            std::move(device_conf.back_radio.backhaul_network_enabled);
+        db->device_conf.back_radio.backhaul_preferred_radio_band =
+            std::move(device_conf.back_radio.backhaul_preferred_radio_band);
+        db->device_conf.country_code = std::move(device_conf.country_code);
+        db->device_conf.client_band_steering_enabled =
+            std::move(device_conf.client_band_steering_enabled);
+        db->device_conf.client_optimal_path_roaming_enabled =
+            std::move(device_conf.client_optimal_path_roaming_enabled);
+        db->device_conf.client_optimal_path_roaming_prefer_signal_strength_enabled =
+            std::move(device_conf.client_optimal_path_roaming_prefer_signal_strength_enabled);
+        db->device_conf.client_11k_roaming_enabled =
+            std::move(device_conf.client_11k_roaming_enabled);
+        db->device_conf.load_balancing_enabled   = std::move(device_conf.load_balancing_enabled);
+        db->device_conf.service_fairness_enabled = std::move(device_conf.service_fairness_enabled);
+        db->device_conf.local_controller         = std::move(device_conf.local_controller);
+        db->device_conf.local_non_prplmesh_controller =
+            std::move(device_conf.local_non_prplmesh_controller);
+        db->device_conf.certification_mode       = std::move(device_conf.certification_mode);
+        db->device_conf.stop_on_failure_attempts = std::move(device_conf.stop_on_failure_attempts);
+        db->device_conf.zwdfs_flag               = std::move(device_conf.zwdfs_flag);
+        db->device_conf.best_channel_rank_threshold =
+            std::move(device_conf.best_channel_rank_threshold);
+        db->device_conf.multi_chan_bcn_req_duration =
+            std::move(device_conf.multi_chan_bcn_req_duration);
+        db->device_conf.max_prioritization_rules = std::move(device_conf.max_prioritization_rules);
+        db->device_conf.check_connectivity_to_controller_enable =
+            std::move(device_conf.check_connectivity_to_controller_enable);
+        db->device_conf.check_indirect_connectivity_to_controller_enable =
+            std::move(device_conf.check_indirect_connectivity_to_controller_enable);
+        db->device_conf.controller_discovery_timeout_seconds =
+            std::move(device_conf.controller_discovery_timeout_seconds);
+        db->device_conf.controller_message_timeout_seconds =
+            std::move(device_conf.controller_message_timeout_seconds);
+        db->device_conf.controller_heartbeat_state_timeout_seconds =
+            std::move(device_conf.controller_heartbeat_state_timeout_seconds);
+        db->device_conf.local_gw = std::move(device_conf.local_gw);
+        db->ethernet.lan         = std::move(lan_ports);
+    }
 
     return true;
 }
@@ -784,7 +805,7 @@ void slave_thread::handle_client_disconnected(int fd)
         } else if (fd == radio_manager.monitor_fd) {
             LOG(DEBUG) << "Monitor " << fronthaul_iface << " disconnected";
             radio_manager.monitor_fd = net::FileDescriptor::invalid_descriptor;
-            AgentDB::get()->dm_fronthaul_disconnected(radio_manager.dm_instance);
+            AgentDM::get()->dm_fronthaul_disconnected(radio_manager.dm_instance);
             if (radio_manager.ap_manager_fd != net::FileDescriptor::invalid_descriptor) {
                 m_cmdu_server->disconnect(radio_manager.ap_manager_fd);
             }
@@ -2768,11 +2789,14 @@ bool slave_thread::handle_cmdu_ap_manager_message(const std::string &fronthaul_i
             return false;
         }
 
-        auto db               = AgentDB::get();
-        config_msg->channel() = db->device_conf.front_radio.config.at(iface).configured_channel;
-        config_msg->certification_mode() = db->device_conf.certification_mode;
-        config_msg->multi_ap_profile()   = static_cast<uint8_t>(db->device_conf.multi_ap_profile);
-        radio_manager.dm_instance        = db->dm_create_fronthaul_object(iface);
+        {
+            auto db               = AgentDB::get();
+            config_msg->channel() = db->device_conf.front_radio.config.at(iface).configured_channel;
+            config_msg->certification_mode() = db->device_conf.certification_mode;
+            config_msg->multi_ap_profile() = static_cast<uint8_t>(db->device_conf.multi_ap_profile);
+        }
+
+        radio_manager.dm_instance = AgentDM::get()->dm_create_fronthaul_object(iface);
 
         return send_cmdu(radio_manager.ap_manager_fd, cmdu_tx);
     }
@@ -2793,7 +2817,7 @@ bool slave_thread::handle_cmdu_ap_manager_message(const std::string &fronthaul_i
             return false;
         }
 
-        AgentDB::get()->dm_set_fronthaul_state(
+        AgentDM::get()->dm_set_fronthaul_state(
             radio_manager.dm_instance, notification->curstate_str(), notification->maxstate_str());
 
         return true;
@@ -2814,85 +2838,99 @@ bool slave_thread::handle_cmdu_ap_manager_message(const std::string &fronthaul_i
             LOG(ERROR) << "addClass cACTION_APMANAGER_JOINED_NOTIFICATION failed";
             return false;
         }
-        auto db    = AgentDB::get();
-        auto radio = db->radio(fronthaul_iface);
-        if (!radio) {
-            return false;
+        std::string chipset_vendor = notification->params().chipset_vendor;
+        if (chipset_vendor.empty()) {
+            bpl::get_ruid_chipset_vendor(notification->params().iface_mac, chipset_vendor);
+        }
+        bool send_capability_report = false;
+        {
+            auto db    = AgentDB::get();
+            auto radio = db->radio(fronthaul_iface);
+            if (!radio) {
+                return false;
+            }
+
+            const bool prev_ht_supported  = radio->ht_supported;
+            const bool prev_vht_supported = radio->vht_supported;
+            const bool prev_he_supported  = radio->he_supported;
+            const bool prev_eht_supported = radio->eht_supported;
+
+            radio->front.iface_mac    = notification->params().iface_mac;
+            radio->number_of_antennas = notification->params().ant_num;
+            radio->antenna_gain_dB    = notification->params().ant_gain;
+            radio->tx_power_dB        = notification->params().tx_power;
+            radio->max_supported_bw   = notification->params().max_bandwidth;
+
+            radio->ht_supported  = notification->params().ht_supported;
+            radio->ht_capability = notification->params().ht_capability;
+            std::copy_n(notification->params().ht_mcs_set, beerocks::message::HT_MCS_SET_SIZE,
+                        radio->ht_mcs_set.begin());
+
+            radio->vht_supported  = notification->params().vht_supported;
+            radio->vht_capability = notification->params().vht_capability;
+            std::copy_n(notification->params().vht_mcs_set, beerocks::message::VHT_MCS_SET_SIZE,
+                        radio->vht_mcs_set.begin());
+
+            radio->he_supported     = notification->params().he_supported;
+            radio->he_capability    = notification->params().he_capability;
+            radio->wifi6_capability = notification->params().wifi6_capability;
+            std::copy_n(notification->params().he_mcs_set, beerocks::message::HE_MCS_SET_SIZE,
+                        radio->he_mcs_set.begin());
+
+            radio->eht_supported = notification->params().eht_supported;
+
+            const bool radio_capabilities_changed = (prev_ht_supported != radio->ht_supported) ||
+                                                    (prev_vht_supported != radio->vht_supported) ||
+                                                    (prev_he_supported != radio->he_supported) ||
+                                                    (prev_eht_supported != radio->eht_supported);
+
+            save_channel_params_to_db(fronthaul_iface, notification->cs_params());
+            if (notification->params().frequency_band != radio->wifi_channel.get_freq_type()) {
+                LOG(ERROR)
+                    << "Radio wifi channel's frequncy types does not match the frequency type "
+                       "of ACTION_APMANAGER_JOINED_NOTIFICATION message";
+                return false;
+            }
+
+            radio->front.zwdfs                 = notification->params().zwdfs;
+            radio->front.hybrid_mode_supported = notification->params().hybrid_mode_supported;
+
+            radio->front.radio_max_bss =
+                std::min(notification->radio_max_bss(), uint8_t(radio->front.bssids.size()));
+
+            radio->mscs_supported = static_cast<bool>(notification->radio_mscs_support());
+            radio->scs_supported  = static_cast<bool>(notification->radio_scs_support());
+
+            LOG(DEBUG) << "ZWDFS AP: " << radio->front.zwdfs << " MSCS support "
+                       << radio->mscs_supported << " SCS support " << radio->scs_supported;
+
+            fill_channel_list_to_agent_db(fronthaul_iface, notification->channel_list());
+
+            update_vaps_info(fronthaul_iface, notification->vap_list().vaps);
+            update_vaps_type(fronthaul_iface, notification->vap_type_list().vap_types);
+
+            send_capability_report =
+                radio_capabilities_changed && db->statuses.ap_autoconfiguration_completed;
         }
 
-        const bool prev_ht_supported  = radio->ht_supported;
-        const bool prev_vht_supported = radio->vht_supported;
-        const bool prev_he_supported  = radio->he_supported;
-        const bool prev_eht_supported = radio->eht_supported;
-
-        radio->front.iface_mac    = notification->params().iface_mac;
-        radio->number_of_antennas = notification->params().ant_num;
-        radio->antenna_gain_dB    = notification->params().ant_gain;
-        radio->tx_power_dB        = notification->params().tx_power;
-        radio->max_supported_bw   = notification->params().max_bandwidth;
-
-        radio->ht_supported  = notification->params().ht_supported;
-        radio->ht_capability = notification->params().ht_capability;
-        std::copy_n(notification->params().ht_mcs_set, beerocks::message::HT_MCS_SET_SIZE,
-                    radio->ht_mcs_set.begin());
-
-        radio->vht_supported  = notification->params().vht_supported;
-        radio->vht_capability = notification->params().vht_capability;
-        std::copy_n(notification->params().vht_mcs_set, beerocks::message::VHT_MCS_SET_SIZE,
-                    radio->vht_mcs_set.begin());
-
-        radio->he_supported     = notification->params().he_supported;
-        radio->he_capability    = notification->params().he_capability;
-        radio->wifi6_capability = notification->params().wifi6_capability;
-        std::copy_n(notification->params().he_mcs_set, beerocks::message::HE_MCS_SET_SIZE,
-                    radio->he_mcs_set.begin());
-
-        radio->eht_supported = notification->params().eht_supported;
-
-        const bool radio_capabilities_changed = (prev_ht_supported != radio->ht_supported) ||
-                                                (prev_vht_supported != radio->vht_supported) ||
-                                                (prev_he_supported != radio->he_supported) ||
-                                                (prev_eht_supported != radio->eht_supported);
-
-        save_channel_params_to_db(fronthaul_iface, notification->cs_params());
-        if (notification->params().frequency_band != radio->wifi_channel.get_freq_type()) {
-            LOG(ERROR) << "Radio wifi channel's frequncy types does not match the frequency type "
-                          "of ACTION_APMANAGER_JOINED_NOTIFICATION message";
-            return false;
-        }
-
-        radio->front.zwdfs                 = notification->params().zwdfs;
-        radio->front.hybrid_mode_supported = notification->params().hybrid_mode_supported;
-
-        radio->front.radio_max_bss =
-            std::min(notification->radio_max_bss(), uint8_t(radio->front.bssids.size()));
-
-        radio->mscs_supported = static_cast<bool>(notification->radio_mscs_support());
-        radio->scs_supported  = static_cast<bool>(notification->radio_scs_support());
-
-        LOG(DEBUG) << "ZWDFS AP: " << radio->front.zwdfs << " MSCS support "
-                   << radio->mscs_supported << " SCS support " << radio->scs_supported;
-
-        fill_channel_list_to_agent_db(fronthaul_iface, notification->channel_list());
-
-        update_vaps_info(fronthaul_iface, notification->vap_list().vaps);
-        update_vaps_type(fronthaul_iface, notification->vap_type_list().vap_types);
-
-        if (radio_capabilities_changed && db->statuses.ap_autoconfiguration_completed) {
+        // The capability report runs vendor handlers that can enter WBAPI; release AgentDB first.
+        if (send_capability_report) {
             LOG(INFO) << "Radio capabilities changed on " << fronthaul_iface
                       << ", sending AP_CAPABILITY_REPORT_MESSAGE";
             m_task_pool.send_event(eTaskType::CAPABILITY_REPORTING,
                                    CapabilityReportingTask::eEvent::AP_CAPABILITY);
         }
 
-        radio->chipset_vendor = notification->params().chipset_vendor;
+        auto db    = AgentDB::get();
+        auto radio = db->radio(fronthaul_iface);
+        if (!radio) {
+            return false;
+        }
+
+        radio->chipset_vendor = std::move(chipset_vendor);
 
         // cac
         save_cac_capabilities_params_to_db(fronthaul_iface);
-
-        if (radio->chipset_vendor.empty()) {
-            beerocks::bpl::get_ruid_chipset_vendor(radio->front.iface_mac, radio->chipset_vendor);
-        }
 
         if (radio->front.zwdfs) {
             auto request = message_com::create_vs_message<
@@ -4997,16 +5035,23 @@ bool slave_thread::agent_fsm()
     case STATE_JOIN_INIT: {
 
         bool all_radios_disabled = true;
-        auto db                  = AgentDB::get();
+        uint8_t management_mode;
+        std::unordered_map<std::string, AgentDB::sDeviceConf::sFrontRadio::sWlanSettings>
+            radio_config;
+        {
+            auto db         = AgentDB::get();
+            management_mode = db->device_conf.management_mode;
+            radio_config    = db->device_conf.front_radio.config;
+        }
 
         // Controller only mode skips fronthaul management
-        if (db->device_conf.management_mode == BPL_MGMT_MODE_MULTIAP_CONTROLLER) {
+        if (management_mode == BPL_MGMT_MODE_MULTIAP_CONTROLLER) {
             LOG(TRACE) << "Controller Only Mode goto STATE_BACKHAUL_ENABLE";
             m_agent_state = STATE_BACKHAUL_ENABLE;
             break;
         }
 
-        for (const auto &radio_conf_element : db->device_conf.front_radio.config) {
+        for (const auto &radio_conf_element : radio_config) {
             auto &radio_iface = radio_conf_element.first;
             auto &radio_conf  = radio_conf_element.second;
             LOG_IF(!radio_conf.band_enabled, DEBUG) << "radio " << radio_iface << " is disabled";
@@ -5021,14 +5066,16 @@ bool slave_thread::agent_fsm()
 
         m_radio_managers.do_on_each_radio_manager(
             [&](const sManagedRadio &radio_manager, const std::string &fronthaul_iface) {
-                auto db = AgentDB::get();
-                if (!db->device_conf.front_radio.config.at(fronthaul_iface).band_enabled) {
+                if (!radio_config.at(fronthaul_iface).band_enabled) {
                     return true;
                 }
-                auto radio = db->radio(fronthaul_iface);
-                if (radio) {
-                    // Set zwdfs to initial value.
-                    radio->front.zwdfs = false;
+                {
+                    auto db    = AgentDB::get();
+                    auto radio = db->radio(fronthaul_iface);
+                    if (radio) {
+                        // Set zwdfs to initial value.
+                        radio->front.zwdfs = false;
+                    }
                 }
                 if (!radio_manager.fronthaul_started) {
                     // Start the fronthaul process. Before starting, kill the existing one.
@@ -5179,24 +5226,35 @@ bool slave_thread::agent_fsm()
         }
         m_platform_manager_client->send_cmdu(cmdu_tx);
 
-        auto db = AgentDB::get();
+        bool transport_configured = true;
+        {
+            auto db = AgentDB::get();
 
-        // Configure the transport process to bind the al_mac address
-        if (!m_broker_client->configure_al_mac(db->bridge.mac)) {
-            LOG(FATAL) << "Failed configuring transport process!";
-        }
+            // Configure the transport process to bind the al_mac address
+            if (!m_broker_client->configure_al_mac(db->bridge.mac)) {
+                LOG(ERROR) << "Failed configuring transport process!";
+                transport_configured = false;
+            }
 
-        // In certification mode, if prplMesh is configured with local controller, do not enable
-        // the transport process until agent has connected to controller. This way we prevent
-        // the agent from connecting to another controller in the testbed, which might still be
-        // running from a previous test.
-        if (!(db->device_conf.certification_mode && db->device_conf.local_controller)) {
-            if (db->device_conf.management_mode != BPL_MGMT_MODE_NOT_MULTIAP) {
-                // Configure the transport process to use the network bridge
-                if (!m_broker_client->configure_interfaces(db->bridge.iface_name, {}, true, true)) {
-                    LOG(FATAL) << "Failed configuring transport process!";
+            // In certification mode, if prplMesh is configured with local controller, do not enable
+            // the transport process until agent has connected to controller. This way we prevent
+            // the agent from connecting to another controller in the testbed, which might still be
+            // running from a previous test.
+            if (transport_configured &&
+                !(db->device_conf.certification_mode && db->device_conf.local_controller)) {
+                if (db->device_conf.management_mode != BPL_MGMT_MODE_NOT_MULTIAP) {
+                    // Configure the transport process to use the network bridge
+                    if (!m_broker_client->configure_interfaces(db->bridge.iface_name, {}, true,
+                                                               true)) {
+                        LOG(ERROR) << "Failed configuring transport process!";
+                        transport_configured = false;
+                    }
                 }
             }
+        } // Task dispatch can run work synchronously; release AgentDB first.
+        if (!transport_configured) {
+            agent_reset();
+            break;
         }
         LOG(TRACE) << "goto STATE_WAIT_FOR_AUTO_CONFIGURATION_COMPLETE";
         m_agent_state = STATE_WAIT_FOR_AUTO_CONFIGURATION_COMPLETE;
@@ -5402,7 +5460,16 @@ bool slave_thread::ap_manager_heartbeat_check(const std::string &fronthaul_iface
 bool slave_thread::link_to_controller()
 {
     auto db = AgentDB::get();
-    return db->statuses.ap_autoconfiguration_completed;
+
+    // ap_autoconfiguration_completed means the agent was configured at least once. When controller
+    // connectivity monitoring is active, use the live status so tasks stop sending controller-bound
+    // messages after the backhaul path is lost.
+    if (db->device_conf.certification_mode || db->device_conf.local_controller ||
+        !db->device_conf.check_connectivity_to_controller_enable) {
+        return db->statuses.ap_autoconfiguration_completed;
+    }
+
+    return db->statuses.controller_connected;
 }
 
 bool slave_thread::send_cmdu_to_mac(const sMacAddr &dst_mac, ieee1905_1::CmduMessageTx &cmdu_tx)
