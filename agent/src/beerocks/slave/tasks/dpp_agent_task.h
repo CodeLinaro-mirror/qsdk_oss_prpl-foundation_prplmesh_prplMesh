@@ -27,7 +27,7 @@ namespace beerocks {
  * @brief Agent services used by DppAgentTask.
  *
  * Implemented by slave_thread. Unit tests provide a fake, so the task can be tested
- * without the Agent, the relay HAL or the Agent database.
+ * without the Agent, the relay client or the Agent database.
  */
 class DppAgentTaskContext {
 public:
@@ -47,7 +47,7 @@ public:
      * @param[in] tcp_type  hostapd TCP frame type (802.11 Public Action field).
      * @param[in] frame     Frame body, without the TCP type byte.
      * @param[in] frame_len Length of the frame body in bytes.
-     * @return true on success, false if the relay HAL is not started or the send failed.
+     * @return true on success, false if the relay client is not started or the send failed.
      */
     virtual bool send_dpp_frame_to_hostapd(uint8_t tcp_type, const uint8_t *frame,
                                            size_t frame_len) = 0;
@@ -65,18 +65,17 @@ public:
  *
  * Implements the DPP Relay Proxy role for the prplMesh Agent.
  *
- * The relay is owned by slave_thread's bwl::slave_wlan_hal (WHM backend only,
- * common/beerocks/bwl/include/bwl/slave_wlan_hal.h), which talks to pWHM over
+ * The relay is owned by slave_thread's DppRelayClient, which talks to pWHM over
  * Ambiorix (WiFi.DPPRelay). pWHM terminates the hostapd TCP relay connection.
  * This task is notified of received frames via on_dpp_frame_received() and sends
  * frames back via DppAgentTaskContext::send_dpp_frame_to_hostapd(), which
- * slave_thread implements with slave_wlan_hal::dpp_send_frame() (SendDppFrame).
+ * slave_thread implements with DppRelayClient::send_frame() (SendDppFrame).
  *
- *   Uplink:   Receives DPP frame notifications from the relay HAL, encapsulates them
+ *   Uplink:   Receives DPP frame notifications from the relay client, encapsulates them
  *             into IEEE 1905.1 Proxied Encap DPP / Chirp Notification CMDUs, and
  *             forwards to the Controller.
  *   Downlink: Receives Proxied Encap DPP CMDUs from the Controller, extracts the
- *             raw DPP frame, and sends it to hostapd via the relay HAL.
+ *             raw DPP frame, and sends it to hostapd via the relay client.
  */
 class DppAgentTask : public Task {
 public:
@@ -97,7 +96,7 @@ public:
      * @brief Handle incoming CMDU messages (downlink from Controller).
      *
      * Handles PROXIED_ENCAP_DPP_MESSAGE from the Controller and forwards the
-     * encapsulated DPP frame to hostapd via the relay HAL. Messages that do not come from the
+     * encapsulated DPP frame to hostapd via the relay client. Messages that do not come from the
      * Controller, and frames that only travel Enrollee -> Controller, are dropped.
      *
      * @param[in] cmdu_rx        Received CMDU.
@@ -120,7 +119,7 @@ public:
     void work() override;
 
     /**
-     * @brief Notify the task that a DPP frame was received from hostapd via the relay HAL.
+     * @brief Notify the task that a DPP frame was received from hostapd via the relay client.
      *
      * @param[in] tcp_type  TCP type byte (first byte of payload after length header).
      * @param[in] frame     Pointer to the frame body (after TCP header strip).
@@ -150,11 +149,7 @@ public:
     void on_presence_rx(const sMacAddr &enrollee_mac, const std::string &ifname);
 
     /**
-     * @brief Notify the task that hostapd's connection state to the relay changed, as
-     * reported by slave_thread's bwl::slave_wlan_hal Dpp_Client_Connected/
-     * Dpp_Client_Disconnected events (routed through hal_event_handler()). The listener itself
-     * is always active once slave_thread has started the relay via init_dpp_relay(), so there
-     * is no separate "server active" signal.
+     * @brief Notify the task that hostapd's connection state to the relay changed.
      *
      * @param[in] client_connected true if hostapd is currently connected to the relay.
      */
@@ -166,7 +161,7 @@ public:
     void on_relay_stopped();
 
     /**
-     * @brief Check whether slave_thread has started the relay HAL's TCP listener.
+     * @brief Check whether slave_thread has started the relay client's TCP listener.
      *
      * Used by slave_thread to decide whether to suppress the ap_manager's
      * CHIRP_NOTIFICATION_MESSAGE (which would be a duplicate), and as the
@@ -178,7 +173,7 @@ public:
 
 private:
     /**
-     * @brief Send a raw DPP frame to hostapd via the relay HAL.
+     * @brief Send a raw DPP frame to hostapd via the relay client.
      *
      * @param[in] tcp_type  802.11 Public Action type byte (e.g. 0x09 or 0x0B).
      * @param[in] frame     Raw DPP frame body.
@@ -346,7 +341,7 @@ private:
     DppAgentTaskContext &m_ctx;           ///< Agent services (slave_thread).
     ieee1905_1::CmduMessageTx &m_cmdu_tx; ///< Buffer for CMDUs sent to the Controller.
 
-    /** True if slave_thread's slave_wlan_hal DPP relay listener is active. */
+    /** True if slave_thread's DPP relay listener is active. */
     bool m_relay_active = false;
 
     /** True if hostapd is currently connected to the relay. */

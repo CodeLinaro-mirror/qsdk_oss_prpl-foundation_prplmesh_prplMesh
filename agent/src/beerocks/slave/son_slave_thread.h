@@ -11,6 +11,7 @@
 
 #include "agent_db.h"
 #include "agent_info_publisher.h"
+#include "dpp/dpp_relay_client.h"
 #include "helpers/fronthaul_bss_teardown.h"
 #include "tasks/dpp_agent_task.h"
 #include "tasks/service_prioritization_task.h"
@@ -26,7 +27,6 @@
 #include <bcl/network/sockets_impl.h>
 #include <btl/broker_client.h>
 #include <btl/broker_client_factory.h>
-#include <bwl/slave_wlan_hal.h>
 
 #include <beerocks/tlvf/beerocks_header.h>
 #include <tlvf/wfa_map/tlvChannelPreference.h>
@@ -291,35 +291,17 @@ private:
     bool ap_manager_heartbeat_check(const std::string &fronthaul_iface);
 
     /**
-     * @brief Dispatch a relay HAL event to m_dpp_agent_task.
-     *
-     * Handles the DPP frame, chirp, presence and relay client connected/disconnected events.
-     *
-     * @param[in] event_ptr Event from m_slave_wlan_hal.
-     * @return false for a null event or an unhandled event type, true otherwise.
-     */
-    bool hal_event_handler(bwl::base_wlan_hal::hal_event_ptr_t event_ptr);
-
-    /**
-     * @brief Add the relay HAL event file descriptors to the event loop.
+     * @brief Add the DPP relay client bus file descriptors to the event loop.
      *
      * Read, disconnect and error on any of them schedule a relay recovery (see
      * schedule_dpp_relay_recovery()). There is no polling fallback.
      *
-     * @return false if no external event fd is valid or a registration failed.
+     * @return false if the client exposes no fd or a registration failed.
      */
-    bool register_event_handlers();
+    bool register_dpp_relay_handlers();
 
-    /**
-     * @brief Add one relay HAL external event file descriptor to the event loop.
-     *
-     * @param[in] fd External event file descriptor.
-     * @return false if the registration failed.
-     */
-    bool register_ext_events_handlers(int fd);
-
-    /** @brief Remove the relay HAL file descriptors from the event loop and reset them. */
-    void clear_event_handlers();
+    /** @brief Remove the DPP relay client file descriptors from the event loop. */
+    void clear_dpp_relay_handlers();
     /**
      * @brief Start the DPP-over-TCP relay. The caller guarantees STATE_OPERATIONAL.
      * @return true if the relay is active after the call, false if disabled or failed.
@@ -334,10 +316,10 @@ private:
     void maintain_dpp_tcp_relay();
 
     /**
-     * @brief Recover the DPP relay after a relay HAL file descriptor failed.
+     * @brief Recover the DPP relay after a relay bus file descriptor failed.
      *
-     * Called from the HAL callbacks: removes the fd watches now, notifies m_dpp_agent_task
-     * and retries in 2 s. The HAL object stays alive until the callback stack unwinds.
+     * Called from the bus fd handlers: removes the fd watches now, notifies m_dpp_agent_task
+     * and retries in 2 s. The relay client stays alive until the callback stack unwinds.
      */
     void schedule_dpp_relay_recovery();
 
@@ -647,12 +629,10 @@ public:
 
     std::shared_ptr<ServicePrioritizationTask> m_service_prioritization_task_configurator;
 
-    /** @brief DPP relay HAL, created by start_dpp_tcp_relay_server(). */
-    std::shared_ptr<bwl::slave_wlan_hal> m_slave_wlan_hal;
-    /** @brief External event file descriptors of m_slave_wlan_hal. */
-    std::vector<int> slave_hal_ext_events = {beerocks::net::FileDescriptor::invalid_descriptor};
-    /** @brief Internal event file descriptor of m_slave_wlan_hal. */
-    int slave_hal_int_events = beerocks::net::FileDescriptor::invalid_descriptor;
+    /** @brief DPP relay client (pWHM WiFi.DPPRelay), created by start_dpp_tcp_relay_server(). */
+    std::unique_ptr<DppRelayClient> m_dpp_relay;
+    /** @brief Bus file descriptors of m_dpp_relay registered in the event loop. */
+    std::vector<int> m_dpp_relay_fds;
 
     /**
      * @brief DppAgentTaskContext: send a DPP CMDU to the Controller.
@@ -664,12 +644,12 @@ public:
 
     /**
      * @brief DppAgentTaskContext: send a frame to hostapd via the DPP-over-TCP relay owned
-     * by m_slave_wlan_hal (see bwl::slave_wlan_hal::dpp_send_frame()).
+     * by m_dpp_relay (see DppRelayClient::send_frame()).
      *
      * @param[in] tcp_type  TCP type byte of the frame.
      * @param[in] frame     Frame body.
      * @param[in] frame_len Length of the frame body in bytes.
-     * @return false if the relay HAL is not started or the send failed, true otherwise.
+     * @return false if the relay client is not started or the send failed, true otherwise.
      */
     bool send_dpp_frame_to_hostapd(uint8_t tcp_type, const uint8_t *frame,
                                    size_t frame_len) override;
@@ -683,7 +663,7 @@ public:
 
     /**
      * @brief DPP Agent Task — relays DPP frames to/from hostapd via the DPP-over-TCP relay
-     * owned in-process by m_slave_wlan_hal.
+     * owned in-process by m_dpp_relay.
      */
     std::shared_ptr<DppAgentTask> m_dpp_agent_task;
 

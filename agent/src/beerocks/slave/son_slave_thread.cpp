@@ -12,6 +12,9 @@
 #include "tlvf_utils.h"
 
 #include "cac_status_database.h"
+#ifdef USE_PRPLMESH_WHM
+#include "dpp/dpp_relay_bus_whm.h"
+#endif
 #include "gate/1905_beacon_query_to_vs.h"
 #include "gate/vs_beacon_response_to_1905.h"
 #include "tasks/ap_autoconfiguration_task.h"
@@ -430,11 +433,8 @@ void slave_thread::stop_slave_thread()
     m_pending_fronthaul_bss_teardown_retries.clear();
     m_current_fronthaul_bss_teardown_retries.clear();
     m_reset_after_fronthaul_bss_teardown = false;
-    clear_event_handlers();
     stop_dpp_tcp_relay_server("Agent thread stop");
-    if (m_slave_wlan_hal) {
-        m_slave_wlan_hal.reset();
-    }
+    m_dpp_relay.reset();
     agent_reset();
     should_stop = true;
 }
@@ -1090,194 +1090,70 @@ bool slave_thread::fsm_all()
     return true;
 }
 
-bool slave_thread::hal_event_handler(bwl::base_wlan_hal::hal_event_ptr_t event_ptr)
+bool slave_thread::register_dpp_relay_handlers()
 {
-    if (!event_ptr) {
-        LOG(ERROR) << "Invalid event!";
-        return false;
-    }
-
-    typedef bwl::slave_wlan_hal::Event Event;
-    auto event = (Event)(event_ptr->first);
-    switch (event) {
-    case Event::Dpp_Frame_Received: {
-        auto dpp_event =
-            std::static_pointer_cast<bwl::slave_wlan_hal::sDppFrameEvent>(event_ptr->second);
-        if (m_dpp_agent_task && dpp_event) {
-            m_dpp_agent_task->on_dpp_frame_received(dpp_event->tcp_type, dpp_event->frame.data(),
-                                                    dpp_event->frame.size());
-        }
-        break;
-    }
-    case Event::Dpp_Chirp_Received: {
-        auto chirp =
-            std::static_pointer_cast<bwl::slave_wlan_hal::sDppChirpEvent>(event_ptr->second);
-        if (m_dpp_agent_task && chirp) {
-            m_dpp_agent_task->on_chirp_received(chirp->enrollee_mac, chirp->hash);
-        }
-        break;
-    }
-    case Event::Dpp_Presence_Rx: {
-        auto presence =
-            std::static_pointer_cast<bwl::slave_wlan_hal::sDppPresenceRxEvent>(event_ptr->second);
-        if (m_dpp_agent_task && presence) {
-            m_dpp_agent_task->on_presence_rx(presence->enrollee_mac, presence->ifname);
-        }
-        break;
-    }
-    case Event::Dpp_Client_Connected: {
-        if (m_dpp_agent_task) {
-            m_dpp_agent_task->on_relay_status(true);
-        }
-        break;
-    }
-    case Event::Dpp_Client_Disconnected: {
-        if (m_dpp_agent_task) {
-            m_dpp_agent_task->on_relay_status(false);
-        }
-        break;
-    }
-    default: {
-        LOG(ERROR) << "Unhandled event: " << int(event);
-        return false;
-    }
-    }
-
-    return true;
-}
-
-bool slave_thread::register_ext_events_handlers(int fd)
-{
-    beerocks::EventLoop::EventHandlers ext_event_handlers{
-        .name = "slave_hal_ext_events",
+    beerocks::EventLoop::EventHandlers relay_handlers{
+        .name = "dpp_relay_events",
         .on_read =
             [this](int fd, beerocks::EventLoop &loop) {
-                if (!m_slave_wlan_hal || !m_slave_wlan_hal->process_ext_events(fd)) {
+                if (!m_dpp_relay || !m_dpp_relay->process_fd(fd)) {
                     // Returning false would stop the Agent event loop; recover the relay instead.
-                    LOG(ERROR) << "on_read process_ext_events(" << fd << ") failed!";
+                    LOG(ERROR) << "DPP: relay bus read on fd " << fd << " failed!";
                     schedule_dpp_relay_recovery();
-                    return true;
                 }
                 return true;
             },
         .on_write = nullptr,
         .on_disconnect =
             [this](int fd, beerocks::EventLoop &loop) {
-                LOG(ERROR) << "slave_wlan_hal ext events disconnected! on fd " << fd;
+                LOG(ERROR) << "DPP: relay bus disconnected! on fd " << fd;
                 schedule_dpp_relay_recovery();
                 return true;
             },
         .on_error =
             [this](int fd, beerocks::EventLoop &loop) {
-                LOG(ERROR) << "slave_wlan_hal ext events error! on fd " << fd;
+                LOG(ERROR) << "DPP: relay bus error! on fd " << fd;
                 schedule_dpp_relay_recovery();
                 return true;
             },
     };
 
-    if (!m_event_loop->register_handlers(fd, ext_event_handlers)) {
-        LOG(ERROR) << "Unable to register handlers for slave_wlan_hal ext event fd " << fd;
+    for (int fd : m_dpp_relay->fds()) {
+        if (!m_event_loop->register_handlers(fd, relay_handlers)) {
+            LOG(ERROR) << "DPP: unable to register handlers for relay bus fd " << fd;
+            return false;
+        }
+        m_dpp_relay_fds.push_back(fd);
+        LOG(DEBUG) << "DPP: relay bus fd " << fd << " registered";
+    }
+    if (m_dpp_relay_fds.empty()) {
+        // The relay client has no polling fallback: without the bus fds no event is received.
+        LOG(ERROR) << "DPP: relay client exposes no bus fd";
         return false;
     }
-
     return true;
 }
 
-bool slave_thread::register_event_handlers()
+void slave_thread::clear_dpp_relay_handlers()
 {
-    // External events
-    int ext_event_fd_max = -1;
-    slave_hal_ext_events = m_slave_wlan_hal->get_ext_events_fds();
-    if (slave_hal_ext_events.empty()) {
-        ext_event_fd_max = 0;
-    } else {
-        for (auto &ext_event_fd : slave_hal_ext_events) {
-            if (ext_event_fd < 0) {
-                ext_event_fd = beerocks::net::FileDescriptor::invalid_descriptor;
-                continue;
-            }
-            if (!register_ext_events_handlers(ext_event_fd)) {
-                return false;
-            }
-            LOG(DEBUG) << "External events queue with fd = " << ext_event_fd;
-            ext_event_fd_max = std::max(ext_event_fd_max, ext_event_fd);
-        }
+    for (int fd : m_dpp_relay_fds) {
+        m_event_loop->remove_handlers(fd);
     }
-    if (ext_event_fd_max <= 0) {
-        // The relay HAL has no polling fallback: without the bus fds no event is received.
-        LOG(ERROR) << "No valid slave_wlan_hal external event fd: " << ext_event_fd_max;
-        return false;
-    }
-
-    slave_hal_int_events = m_slave_wlan_hal->get_int_events_fd();
-    if (slave_hal_int_events == beerocks::net::FileDescriptor::invalid_descriptor) {
-        LOG(ERROR) << "No slave_wlan_hal internal events fd to register";
-        return false;
-    }
-
-    beerocks::EventLoop::EventHandlers int_event_handlers{
-        .name = "slave_hal_int_events",
-        .on_read =
-            [this](int fd, beerocks::EventLoop &loop) {
-                if (!m_slave_wlan_hal || !m_slave_wlan_hal->process_int_events()) {
-                    LOG(ERROR) << "on_read process_int_events(" << fd << ") failed!";
-                    schedule_dpp_relay_recovery();
-                    return true;
-                }
-                return true;
-            },
-        .on_write = nullptr,
-        .on_disconnect =
-            [this](int fd, beerocks::EventLoop &loop) {
-                LOG(ERROR) << "slave_wlan_hal events disconnected! on fd " << fd;
-                schedule_dpp_relay_recovery();
-                return true;
-            },
-        .on_error =
-            [this](int fd, beerocks::EventLoop &loop) {
-                LOG(ERROR) << "slave_wlan_hal events error! on fd " << fd;
-                schedule_dpp_relay_recovery();
-                return true;
-            },
-    };
-
-    if (!m_event_loop->register_handlers(slave_hal_int_events, int_event_handlers)) {
-        LOG(ERROR) << "Unable to register handlers for slave_wlan_hal int event fd "
-                   << slave_hal_int_events;
-        return false;
-    }
-    LOG(DEBUG) << "Registered slave_wlan_hal int event with fd = " << slave_hal_int_events;
-
-    return true;
-}
-
-void slave_thread::clear_event_handlers()
-{
-    for (auto fd : slave_hal_ext_events) {
-        if (fd != beerocks::net::FileDescriptor::invalid_descriptor) {
-            m_event_loop->remove_handlers(fd);
-        }
-    }
-    slave_hal_ext_events.clear();
-
-    if (slave_hal_int_events != beerocks::net::FileDescriptor::invalid_descriptor) {
-        m_event_loop->remove_handlers(slave_hal_int_events);
-        slave_hal_int_events = beerocks::net::FileDescriptor::invalid_descriptor;
-    }
+    m_dpp_relay_fds.clear();
 }
 
 bool slave_thread::start_dpp_tcp_relay_server()
 {
 #ifndef USE_PRPLMESH_WHM
-    // Only the WHM backend has a DPP relay HAL; other backends have no DPP relay path.
+    // Only pWHM exposes the DPP relay (WiFi.DPPRelay); other backends have no DPP relay path.
     return false;
 #else
     if (!m_dpp_agent_task || m_agent_state != STATE_OPERATIONAL ||
         !AgentDB::get()->device_conf.enable_dpp_onboarding) {
         return false;
     }
-    if (!m_dpp_relay_recovery_pending && m_slave_wlan_hal && m_dpp_agent_task->is_relay_active() &&
-        m_slave_wlan_hal->refresh_dpp_relay()) {
+    if (!m_dpp_relay_recovery_pending && m_dpp_relay && m_dpp_agent_task->is_relay_active() &&
+        m_dpp_relay->refresh()) {
         return true;
     }
     const auto now = std::chrono::steady_clock::now();
@@ -1285,11 +1161,11 @@ bool slave_thread::start_dpp_tcp_relay_server()
         return false;
     }
     m_dpp_relay_check_at = now + std::chrono::seconds(2);
-    clear_event_handlers();
+    clear_dpp_relay_handlers();
     if (m_dpp_agent_task->is_relay_active()) {
         m_dpp_agent_task->on_relay_stopped();
     }
-    m_slave_wlan_hal.reset();
+    m_dpp_relay.reset();
     m_dpp_relay_recovery_pending = false;
 
     const std::string role = AgentDB::get()->device_conf.local_controller
@@ -1298,14 +1174,34 @@ bool slave_thread::start_dpp_tcp_relay_server()
     LOG(INFO) << "DPP: role=" << role
               << ", starting TCP relay listener for downstream enrollee proxying";
 
-    using namespace std::placeholders;
-    bwl::hal_conf_t hal_conf;
-    // TODO: PPM-4425 "slave" is not a real interface; use a standalone DPP relay client.
-    m_slave_wlan_hal = bwl::slave_wlan_hal_create(
-        "slave", std::bind(&slave_thread::hal_event_handler, this, _1), hal_conf);
-    if (!m_slave_wlan_hal || !m_slave_wlan_hal->init_dpp_relay() || !register_event_handlers()) {
-        clear_event_handlers();
-        m_slave_wlan_hal.reset();
+    // Relay events are queued by the client and delivered after the bus read returns,
+    // so the task may stop the relay from a callback without destroying the client.
+    DppRelayClient::Callbacks callbacks;
+    callbacks.on_client_status = [this](bool connected) {
+        if (m_dpp_agent_task) {
+            m_dpp_agent_task->on_relay_status(connected);
+        }
+    };
+    callbacks.on_frame = [this](uint8_t tcp_type, const uint8_t *frame, size_t frame_len) {
+        if (m_dpp_agent_task) {
+            m_dpp_agent_task->on_dpp_frame_received(tcp_type, frame, frame_len);
+        }
+    };
+    callbacks.on_chirp = [this](const sMacAddr &enrollee_mac, const uint8_t hash[32]) {
+        if (m_dpp_agent_task) {
+            m_dpp_agent_task->on_chirp_received(enrollee_mac, hash);
+        }
+    };
+    callbacks.on_presence_rx = [this](const sMacAddr &enrollee_mac, const std::string &ifname) {
+        if (m_dpp_agent_task) {
+            m_dpp_agent_task->on_presence_rx(enrollee_mac, ifname);
+        }
+    };
+    m_dpp_relay =
+        std::make_unique<DppRelayClient>(std::make_unique<DppRelayBusWhm>(), std::move(callbacks));
+    if (!m_dpp_relay->start() || !register_dpp_relay_handlers()) {
+        clear_dpp_relay_handlers();
+        m_dpp_relay.reset();
         LOG(ERROR) << "DPP: failed to start TCP relay listener (role=" << role
                    << "); retrying in 2s";
         return false;
@@ -1313,16 +1209,16 @@ bool slave_thread::start_dpp_tcp_relay_server()
 
     LOG(INFO) << "DPP: TCP relay listener started";
 
-    m_dpp_agent_task->on_relay_status(m_slave_wlan_hal->is_dpp_client_connected());
+    m_dpp_agent_task->on_relay_status(m_dpp_relay->is_client_connected());
     return true;
 #endif
 }
 
 void slave_thread::schedule_dpp_relay_recovery()
 {
-    // Called from HAL callbacks. Remove watches now, but keep the object alive
-    // until its read/callback stack has unwound and the periodic timer runs.
-    clear_event_handlers();
+    // Called from the relay bus fd handlers. Remove watches now, but keep the client
+    // alive until its read/callback stack has unwound and the periodic timer runs.
+    clear_dpp_relay_handlers();
     m_dpp_relay_recovery_pending = true;
     m_dpp_relay_check_at         = std::chrono::steady_clock::now() + std::chrono::seconds(2);
     if (m_dpp_agent_task && m_dpp_agent_task->is_relay_active()) {
@@ -1343,12 +1239,13 @@ void slave_thread::maintain_dpp_tcp_relay()
 void slave_thread::stop_dpp_tcp_relay_server(const std::string &reason)
 {
     const bool relay_active = m_dpp_agent_task && m_dpp_agent_task->is_relay_active();
-    clear_event_handlers();
+    clear_dpp_relay_handlers();
     m_dpp_relay_recovery_pending = false;
     m_dpp_relay_check_at         = {};
-    if (m_slave_wlan_hal) {
-        // No-op in the HAL when the relay was not armed by this process.
-        m_slave_wlan_hal->stop_dpp_relay();
+    if (m_dpp_relay) {
+        // Disarms WiFi.DPPRelay; no-op when the relay was not armed by this process.
+        // The client is released on the next start or when the thread stops.
+        m_dpp_relay->stop();
     }
     if (relay_active) {
         LOG(INFO) << "DPP: stopping TCP relay (" << reason << ")";
@@ -6666,11 +6563,11 @@ bool slave_thread::send_dpp_cmdu_to_controller(ieee1905_1::CmduMessageTx &cmdu_t
 bool slave_thread::send_dpp_frame_to_hostapd(uint8_t tcp_type, const uint8_t *frame,
                                              size_t frame_len)
 {
-    if (!m_slave_wlan_hal) {
-        LOG(ERROR) << "DPP: relay HAL is not started";
+    if (!m_dpp_relay) {
+        LOG(ERROR) << "DPP: relay client is not started";
         return false;
     }
-    return m_slave_wlan_hal->dpp_send_frame(tcp_type, frame, frame_len);
+    return m_dpp_relay->send_frame(tcp_type, frame, frame_len);
 }
 
 sMacAddr slave_thread::get_dpp_controller_mac() const

@@ -139,7 +139,7 @@ bool DppAgentTask::handle_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx, uint32_t /*if
 }
 
 // ---------------------------------------------------------------------------
-// Public: relay state notifications from slave_thread's slave_wlan_hal DPP relay
+// Public: relay state notifications from slave_thread's DPP relay client
 // ---------------------------------------------------------------------------
 
 void DppAgentTask::on_dpp_frame_received(uint8_t tcp_type, const uint8_t *frame, size_t frame_len)
@@ -423,7 +423,7 @@ bool DppAgentTask::send_dpp_frame(uint8_t tcp_type, const uint8_t *frame, size_t
     }
 
     if (!m_ctx.send_dpp_frame_to_hostapd(tcp_type, frame, frame_len)) {
-        LOG(ERROR) << "DPP: failed to send frame to hostapd via the relay HAL";
+        LOG(ERROR) << "DPP: failed to send frame to hostapd via the relay client";
         return false;
     }
 
