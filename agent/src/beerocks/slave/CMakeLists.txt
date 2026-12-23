@@ -17,6 +17,7 @@ file(GLOB beerocks_agent_sources
     ${MODULE_PATH}/gate/*.c*
     ${MODULE_PATH}/nbapi/*.c*
     ${MODULE_PATH}/*.c*
+    ${MODULE_PATH}/dpp/dpp_relay_client.cpp
 )
 
 if (ENABLE_NBAPI)
@@ -26,6 +27,7 @@ endif()
 if (USE_PRPLMESH_WHM)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DUSE_PRPLMESH_WHM ${WBAPI_SOCK}")
     list(APPEND LIBS wbapi)
+    list(APPEND beerocks_agent_sources ${MODULE_PATH}/dpp/dpp_relay_bus_whm.cpp)
 endif()
 
 # UGW
@@ -89,6 +91,8 @@ if (BUILD_TESTS)
         tasks/unit_tests/dpp_agent_task_test.cpp
         ${MODULE_PATH}/tasks/dpp_agent_task.cpp
         tasks/unit_tests/dpp_cce_forward_test.cpp
+        dpp/unit_tests/dpp_relay_client_test.cpp
+        ${MODULE_PATH}/dpp/dpp_relay_client.cpp
         ${MODULE_PATH}/gate/1905_beacon_query_to_vs.cpp
         ${MODULE_PATH}/gate/vs_beacon_response_to_1905.cpp
     )
