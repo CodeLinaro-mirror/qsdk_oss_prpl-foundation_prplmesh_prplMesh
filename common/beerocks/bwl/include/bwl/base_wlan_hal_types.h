@@ -29,9 +29,7 @@ enum class HALType {
 
     AccessPoint,
     Monitor,
-    Station,
-    // TODO: PPM-4425 not a radio HAL; replace with an Agent-level DPP relay client.
-    Slave
+    Station
 };
 
 enum class IfaceType {

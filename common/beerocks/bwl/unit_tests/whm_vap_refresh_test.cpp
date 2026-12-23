@@ -6,12 +6,11 @@
  * See LICENSE file for more details.
  */
 
-// Runs the real WHM AP and slave HALs against a fake Ambiorix bus. This executable defines the
+// Runs the real WHM AP HAL against a fake Ambiorix bus. This executable defines the
 // AmbiorixConnection methods used by the HAL and AmbiorixConnectionManager::get_connection(),
 // so they take precedence over the shared wbapi library.
 
 #include "../whm/ap_wlan_hal_whm.h"
-#include "../whm/slave_wlan_hal_whm.h"
 #include "../whm/sta_wlan_hal_whm.h"
 
 #include <ambiorix_connection.h>
@@ -185,7 +184,6 @@ AmbiorixConnection::AmbiorixConnection(const std::string &backend, const std::st
 {
 }
 AmbiorixConnection::~AmbiorixConnection() {}
-// The slave HAL connects lazily through AmbiorixClient::connect_private().
 bool AmbiorixConnection::init() { return true; }
 const std::string &AmbiorixConnection::uri() const { return m_bus_uri; }
 int AmbiorixConnection::get_fd() { return 100; }
@@ -572,200 +570,6 @@ TEST(whm_dpp_cce, disable_survives_credentials_update)
     EXPECT_TRUE(last_dpp_write().written);
     EXPECT_TRUE(last_dpp_write().enable);
     EXPECT_TRUE(last_dpp_write().role_relay);
-}
-
-// DPP-over-TCP relay on the slave HAL. DppFrameReceived events come from WiFi.DPPRelay.
-constexpr char DPP_RELAY[] = "Device.WiFi.DPPRelay.";
-
-class TestSlaveHal : public bwl::whm::slave_wlan_hal_whm {
-public:
-    explicit TestSlaveHal(std::vector<int> &events)
-        : bwl::base_wlan_hal(bwl::HALType::Slave, "wlan0", bwl::IfaceType::Intel, cb(events), {}),
-          bwl::whm::slave_wlan_hal_whm("wlan0", cb(events), {})
-    {
-    }
-    static bwl::base_wlan_hal::hal_event_cb_t cb(std::vector<int> &events)
-    {
-        return [&events](bwl::base_wlan_hal::hal_event_ptr_t event) {
-            events.push_back(event->first);
-            return true;
-        };
-    }
-};
-
-void set_dpp_relay(bool client_connected)
-{
-    auto relay = new_table();
-    amxc_var_add_key(bool, relay, "Enable", true);
-    amxc_var_add_key(bool, relay, "ClientConnected", client_connected);
-    FakeBus::get().set_object(DPP_RELAY, relay);
-}
-
-std::shared_ptr<sAmbiorixEventHandler> find_dpp_frame_handler()
-{
-    for (const auto &s : FakeBus::get().subscriptions) {
-        if (s.handler && s.handler->event_type == "DppFrameReceived") {
-            return s.handler;
-        }
-    }
-    return {};
-}
-
-void send_dpp_frame(const char *frame_hex)
-{
-    auto handler = find_dpp_frame_handler();
-    ASSERT_TRUE(handler);
-    auto data = new_table();
-    amxc_var_add_key(cstring_t, data, "frame", frame_hex);
-    amxc_var_add_key(uint8_t, data, "tcpType", 1);
-    AmbiorixVariant event(data, true);
-    handler->callback_fn(event);
-}
-
-constexpr int CONNECTED = int(bwl::slave_wlan_hal::Event::Dpp_Client_Connected);
-constexpr int FRAME     = int(bwl::slave_wlan_hal::Event::Dpp_Frame_Received);
-// A relayed frame proves hostapd is connected. Connected must come before the frame, so that
-// DppAgentTask flushes its queued downlink frames without waiting for the 2 s poll.
-// cppcheck-suppress syntaxError
-TEST(whm_dpp_relay, frame_while_disconnected_reports_connected_before_frame)
-{
-    BusCleanup cleanup;
-    FakeBus::get().populate();
-    set_dpp_relay(false);
-    std::vector<int> events;
-    TestSlaveHal hal(events);
-    ASSERT_TRUE(hal.init_dpp_relay());
-    ASSERT_FALSE(hal.is_dpp_client_connected());
-    events.clear();
-
-    send_dpp_frame("0a0b0c0d");
-    ASSERT_TRUE(hal.process_int_events());
-
-    EXPECT_TRUE(hal.is_dpp_client_connected());
-    EXPECT_EQ((std::vector<int>{CONNECTED, FRAME}), events);
-}
-
-// cppcheck-suppress syntaxError
-TEST(whm_dpp_relay, frame_while_connected_reports_only_frame)
-{
-    BusCleanup cleanup;
-    FakeBus::get().populate();
-    set_dpp_relay(true);
-    std::vector<int> events;
-    TestSlaveHal hal(events);
-    ASSERT_TRUE(hal.init_dpp_relay());
-    ASSERT_TRUE(hal.is_dpp_client_connected());
-    ASSERT_TRUE(hal.process_int_events());
-    events.clear();
-
-    send_dpp_frame("0a0b0c0d");
-    ASSERT_TRUE(hal.process_int_events());
-
-    EXPECT_EQ((std::vector<int>{FRAME}), events);
-}
-
-// A frame that is dropped does not change the connection state.
-// cppcheck-suppress syntaxError
-TEST(whm_dpp_relay, dropped_frame_keeps_disconnected)
-{
-    BusCleanup cleanup;
-    FakeBus::get().populate();
-    set_dpp_relay(false);
-    std::vector<int> events;
-    TestSlaveHal hal(events);
-    ASSERT_TRUE(hal.init_dpp_relay());
-    events.clear();
-
-    send_dpp_frame("0a0b0");
-    ASSERT_TRUE(hal.process_int_events());
-
-    EXPECT_FALSE(hal.is_dpp_client_connected());
-    EXPECT_TRUE(events.empty());
-
-    // Even length, but hex_to_bytes() would decode "0z" as 0x00 and relay a corrupt frame.
-    send_dpp_frame("0a0b0z0d");
-    ASSERT_TRUE(hal.process_int_events());
-
-    EXPECT_FALSE(hal.is_dpp_client_connected());
-    EXPECT_TRUE(events.empty());
-}
-
-// DPP-CHIRP-RX arrives as a wpaCtrlEvents notification on the AccessPoint.
-std::shared_ptr<sAmbiorixEventHandler> find_wpa_ctrl_handler()
-{
-    for (const auto &s : FakeBus::get().subscriptions) {
-        if (s.handler && s.handler->event_type == AMX_CL_WPA_CTRL_EVT) {
-            return s.handler;
-        }
-    }
-    return {};
-}
-
-void send_wpa_ctrl_event(const std::string &event_str)
-{
-    auto handler = find_wpa_ctrl_handler();
-    ASSERT_TRUE(handler);
-    auto data = new_table();
-    amxc_var_add_key(cstring_t, data, "eventData", event_str.c_str());
-    AmbiorixVariant event(data, true);
-    handler->callback_fn(event);
-}
-
-constexpr int CHIRP = int(bwl::slave_wlan_hal::Event::Dpp_Chirp_Received);
-
-// The hash length check alone lets a non-hex digit through, and hex_to_bytes() decodes it as 0.
-// The chirp would then carry a wrong hash to the Controller.
-// cppcheck-suppress syntaxError
-TEST(whm_dpp_chirp, non_hex_hash_is_dropped)
-{
-    BusCleanup cleanup;
-    FakeBus::get().populate();
-    set_dpp_relay(true);
-    std::vector<int> events;
-    TestSlaveHal hal(events);
-    ASSERT_TRUE(hal.init_dpp_relay());
-    ASSERT_TRUE(hal.process_int_events());
-    events.clear();
-
-    std::string hash(64, 'a');
-    send_wpa_ctrl_event("<3>DPP-CHIRP-RX src=02:00:00:00:00:02 hash=" + hash);
-    ASSERT_TRUE(hal.process_int_events());
-    EXPECT_EQ((std::vector<int>{CHIRP}), events);
-    events.clear();
-
-    hash[10] = 'z';
-    send_wpa_ctrl_event("<3>DPP-CHIRP-RX src=02:00:00:00:00:02 hash=" + hash);
-    ASSERT_TRUE(hal.process_int_events());
-    EXPECT_TRUE(events.empty());
-}
-
-// The chirp src must be a unicast MAC in the xx:xx:xx:xx:xx:xx form.
-// cppcheck-suppress syntaxError
-TEST(whm_dpp_chirp, bad_src_is_dropped)
-{
-    BusCleanup cleanup;
-    FakeBus::get().populate();
-    set_dpp_relay(true);
-    std::vector<int> events;
-    TestSlaveHal hal(events);
-    ASSERT_TRUE(hal.init_dpp_relay());
-    ASSERT_TRUE(hal.process_int_events());
-    events.clear();
-
-    const std::string hash(64, 'a');
-    send_wpa_ctrl_event("<3>DPP-CHIRP-RX src=02:00:00:00:00:0A hash=" + hash);
-    ASSERT_TRUE(hal.process_int_events());
-    EXPECT_EQ((std::vector<int>{CHIRP}), events);
-    events.clear();
-
-    for (const char *src :
-         {"00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff", "01:00:5e:00:00:01", "-0:00:00:00:00:01",
-          "020:000:00:00:00:02", "020000000002", "02:00:00:00:00:0g"}) {
-        send_wpa_ctrl_event(std::string("<3>DPP-CHIRP-RX src=") + src + " hash=" + hash);
-        ASSERT_TRUE(hal.process_int_events());
-        EXPECT_TRUE(events.empty()) << src;
-        events.clear();
-    }
 }
 
 } // namespace

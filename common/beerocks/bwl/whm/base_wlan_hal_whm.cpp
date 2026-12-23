@@ -129,12 +129,6 @@ base_wlan_hal_whm::base_wlan_hal_whm(HALType type, const std::string &iface_name
       m_iso_nl80211_client(nl80211_client_factory::create_instance())
 {
 
-    // TODO: PPM-4425 remove this special case once the DPP relay leaves bwl.
-    // Slave (global DPP relay): no Radio; its bus is connected lazily in init_dpp_relay().
-    if (type == HALType::Slave) {
-        return;
-    }
-
     LOG_IF(!m_ambiorix_cl.connect(AMBIORIX_USP_BACKEND_PATH, AMBIORIX_PWHM_USP_BACKEND_URI), FATAL)
         << "Unable to connect to the ambiorix backend!";
 
