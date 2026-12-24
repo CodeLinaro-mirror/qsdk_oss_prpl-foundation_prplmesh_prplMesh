@@ -753,19 +753,19 @@ void DppAgentTask::handle_proxied_encap_dpp_from_controller(ieee1905_1::CmduMess
                << " hostapd_connected=" << m_hostapd_connected << " dest_sta=" << dest_sta
                << " rx_len=" << frame_len << " rx_prefix=" << dpp_prefix_hex(frame, frame_len);
 
-    // hostapd TCP type 0x09 already means Public Action Vendor Specific. Payload
-    // must start at DPP OUI 50:6F:9A. EasyMesh carries the frame from the Action
-    // field (0x09). Older controllers also sent the 802.11 Category (0x04), so
-    // strip either prefix. Leaving 0x04 in place makes hostapd close TCP with no
-    // DPP-TX.
+    // hostapd TCP type 0x09 already means Public Action Vendor Specific, so the
+    // payload must start at the DPP OUI 50:6F:9A. EasyMesh 5.3.4.1 carries the
+    // frame from the Public Action field (0x09); strip it. Anything else would
+    // make hostapd close TCP with no DPP-TX, so drop it.
     const uint8_t *send_frame = frame;
     size_t send_frame_len     = frame_len;
-    if (tcp_type == WLAN_PA_VENDOR_SPECIFIC && send_frame_len >= 2 &&
-        send_frame[0] == WLAN_ACTION_PUBLIC && send_frame[1] == WLAN_PA_VENDOR_SPECIFIC) {
-        send_frame += 2;
-        send_frame_len -= 2;
-    } else if (tcp_type == WLAN_PA_VENDOR_SPECIFIC && send_frame_len > 1 &&
-               send_frame[0] == WLAN_PA_VENDOR_SPECIFIC) {
+    if (tcp_type == WLAN_PA_VENDOR_SPECIFIC) {
+        if (send_frame_len <= 1 || send_frame[0] != WLAN_PA_VENDOR_SPECIFIC) {
+            LOG(WARNING) << "DPP: dropping Proxied Encap DPP (mid=" << std::hex << mid << std::dec
+                         << "): frame does not start at the Public Action field, prefix="
+                         << dpp_prefix_hex(frame, frame_len);
+            return;
+        }
         send_frame += 1;
         send_frame_len -= 1;
     }

@@ -61,7 +61,7 @@ TEST(dpp_relay_frames, uplink_only_frames)
     const uint8_t gas_initial_req[]  = {0x0A, 0x00};
     const uint8_t gas_comeback_req[] = {0x0C, 0x00};
     const uint8_t auth_resp[]        = {0x09, 0x50, 0x6F, 0x9A, 0x1A, 0x01, 0x01};
-    const uint8_t config_result[]    = {0x04, 0x09, 0x50, 0x6F, 0x9A, 0x1A, 0x01, 0x0B};
+    const uint8_t config_result[]    = {0x09, 0x50, 0x6F, 0x9A, 0x1A, 0x01, 0x0B};
 
     EXPECT_TRUE(is_uplink_only_frame(gas_initial_req, sizeof(gas_initial_req)));
     EXPECT_TRUE(is_uplink_only_frame(gas_comeback_req, sizeof(gas_comeback_req)));

@@ -48,16 +48,10 @@ bool is_uplink_only_frame(const uint8_t *frame, size_t frame_len)
     if (frame[0] == WLAN_PA_GAS_INITIAL_REQ || frame[0] == WLAN_PA_GAS_COMEBACK_REQ) {
         return true;
     }
-    size_t pa_off = 0;
-    if (frame[0] == WLAN_ACTION_PUBLIC && frame_len > 1 && frame[1] == WLAN_PA_VENDOR_SPECIFIC) {
-        pa_off = 2;
-    } else if (frame[0] == WLAN_PA_VENDOR_SPECIFIC) {
-        pa_off = 1;
-    }
-    if (pa_off == 0 || frame_len <= pa_off + DPP_SUBTYPE_OFFSET) {
+    if (frame[0] != WLAN_PA_VENDOR_SPECIFIC || frame_len <= 1 + DPP_SUBTYPE_OFFSET) {
         return false;
     }
-    const uint8_t subtype = frame[pa_off + DPP_SUBTYPE_OFFSET];
+    const uint8_t subtype = frame[1 + DPP_SUBTYPE_OFFSET];
     return subtype == DPP_PA_AUTHENTICATION_RESP || subtype == DPP_PA_CONFIGURATION_RESULT;
 }
 

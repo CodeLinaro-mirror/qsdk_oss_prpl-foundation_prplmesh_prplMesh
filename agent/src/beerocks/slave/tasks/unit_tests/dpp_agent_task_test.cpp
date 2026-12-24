@@ -311,11 +311,11 @@ TEST_F(DppAgentTaskTest, presence_is_held_until_chirp_supplies_mac)
 // Downlink: Controller -> hostapd
 // ---------------------------------------------------------------------------
 
-TEST_F(DppAgentTaskTest, downlink_auth_request_strips_category_and_action)
+TEST_F(DppAgentTaskTest, downlink_auth_request_strips_public_action_field)
 {
     m_task.on_relay_status(true);
     const Bytes body = dpp_pa(DPP_PA_AUTHENTICATION_REQ);
-    ASSERT_TRUE(downlink(prepend({WLAN_ACTION_PUBLIC, WLAN_PA_VENDOR_SPECIFIC}, body),
+    ASSERT_TRUE(downlink(prepend({WLAN_PA_VENDOR_SPECIFIC}, body),
                          eFrameType::DPP_AUTHENTICATION_REQUEST, false, &m_enrollee));
 
     ASSERT_EQ(m_ctx.hostapd_frames.size(), 1u);
@@ -413,8 +413,9 @@ TEST_F(DppAgentTaskTest, other_messages_are_not_handled)
 TEST_F(DppAgentTaskTest, downlink_queue_evicts_oldest_and_survives_relay_restart)
 {
     for (uint8_t i = 0; i < 5; ++i) {
-        ASSERT_TRUE(downlink(dpp_pa(DPP_PA_AUTHENTICATION_REQ, {i}),
-                             eFrameType::DPP_AUTHENTICATION_REQUEST, false));
+        ASSERT_TRUE(
+            downlink(prepend({WLAN_PA_VENDOR_SPECIFIC}, dpp_pa(DPP_PA_AUTHENTICATION_REQ, {i})),
+                     eFrameType::DPP_AUTHENTICATION_REQUEST, false));
     }
     m_task.on_relay_stopped();
     m_task.on_relay_status(true);
@@ -438,16 +439,16 @@ TEST_F(DppAgentTaskTest, unknown_controller_mac_does_not_filter_source)
     m_ctx.controller_mac = net::network_utils::ZERO_MAC;
     m_task.on_relay_status(true);
     const auto source = tlvf::mac_from_string("02:00:00:00:00:99");
-    ASSERT_TRUE(downlink(dpp_pa(DPP_PA_AUTHENTICATION_REQ), eFrameType::DPP_AUTHENTICATION_REQUEST,
-                         false, nullptr, &source));
+    ASSERT_TRUE(downlink(prepend({WLAN_PA_VENDOR_SPECIFIC}, dpp_pa(DPP_PA_AUTHENTICATION_REQ)),
+                         eFrameType::DPP_AUTHENTICATION_REQUEST, false, nullptr, &source));
     ASSERT_EQ(m_ctx.hostapd_frames.size(), 1u);
 }
 
 TEST_F(DppAgentTaskTest, reconnect_clears_uplink_deduplication_and_learned_mac)
 {
     m_task.on_relay_status(true);
-    ASSERT_TRUE(downlink(dpp_pa(DPP_PA_AUTHENTICATION_REQ), eFrameType::DPP_AUTHENTICATION_REQUEST,
-                         false, &m_enrollee));
+    ASSERT_TRUE(downlink(prepend({WLAN_PA_VENDOR_SPECIFIC}, dpp_pa(DPP_PA_AUTHENTICATION_REQ)),
+                         eFrameType::DPP_AUTHENTICATION_REQUEST, false, &m_enrollee));
     const auto response = dpp_pa(DPP_PA_AUTHENTICATION_RESP);
     uplink(WLAN_PA_VENDOR_SPECIFIC, response);
     uplink(WLAN_PA_VENDOR_SPECIFIC, response);
@@ -574,14 +575,15 @@ TEST_F(DppAgentTaskTest, downlink_auth_request_without_valid_chirp_hash_is_relay
     EXPECT_EQ(m_ctx.hostapd_frames.size(), 2u);
 }
 
-TEST_F(DppAgentTaskTest, downlink_legacy_prefix_auth_request_for_unheard_chirp_is_dropped)
+TEST_F(DppAgentTaskTest, downlink_frame_not_starting_at_public_action_field_is_dropped)
 {
     m_task.on_relay_status(true);
-    uint8_t hash[DPP_BOOTSTRAP_KEY_HASH_LEN];
-    std::memset(hash, 0x66, sizeof(hash));
-    ASSERT_TRUE(downlink(
-        prepend({WLAN_ACTION_PUBLIC, WLAN_PA_VENDOR_SPECIFIC}, dpp_pa(DPP_PA_AUTHENTICATION_REQ)),
-        eFrameType::DPP_AUTHENTICATION_REQUEST, false, nullptr, nullptr, hash));
+    const Bytes body = dpp_pa(DPP_PA_AUTHENTICATION_REQ);
+    // 802.11 Category Public Action (0x04) before the Public Action field.
+    ASSERT_TRUE(downlink(prepend({0x04, WLAN_PA_VENDOR_SPECIFIC}, body),
+                         eFrameType::DPP_AUTHENTICATION_REQUEST, false, &m_enrollee));
+    // No Public Action field.
+    ASSERT_TRUE(downlink(body, eFrameType::DPP_AUTHENTICATION_REQUEST, false, &m_enrollee));
     EXPECT_TRUE(m_ctx.hostapd_frames.empty());
 }
 

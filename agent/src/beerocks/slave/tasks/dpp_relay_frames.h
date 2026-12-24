@@ -19,8 +19,6 @@
 namespace beerocks {
 namespace dpp_relay {
 
-/** IEEE 802.11 Category Public Action. */
-constexpr uint8_t WLAN_ACTION_PUBLIC = 0x04;
 /** Public Action field values; also the hostapd TCP frame type byte. */
 constexpr uint8_t WLAN_PA_VENDOR_SPECIFIC   = 0x09;
 constexpr uint8_t WLAN_PA_GAS_INITIAL_REQ   = 0x0A;
@@ -59,7 +57,7 @@ bool find_bootstrap_key_hash(const uint8_t *attrs, size_t attrs_len,
  *
  * Those are GAS Initial/Comeback Request, DPP Authentication Response and Configuration Result.
  *
- * @param[in] frame     Encapsulated frame from the Action field (DPP: 0x09 or 0x04 0x09).
+ * @param[in] frame     Encapsulated frame from the Action field (DPP: starts at 0x09).
  * @param[in] frame_len Length of the frame in bytes.
  * @return true for an uplink-only frame, false otherwise (also for a null or short frame).
  */
