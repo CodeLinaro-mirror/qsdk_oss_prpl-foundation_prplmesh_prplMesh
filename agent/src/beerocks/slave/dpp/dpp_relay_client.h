@@ -222,6 +222,14 @@ private:
     void on_relay_frame(uint8_t tcp_type, const std::string &frame_hex);
 
     /**
+     * @brief Handle DPPRelay.ClientConnected changing to false.
+     *
+     * Queues on_client_status(false) if the client was known to be connected. The refresh() poll
+     * and a failed send_frame() report the same change, so it is reported only once.
+     */
+    void on_client_disconnected();
+
+    /**
      * @brief Parse an AccessPoint wpa_ctrl event and queue on_chirp or on_presence_rx.
      *
      * @param[in] event_str Raw wpa_ctrl event string.

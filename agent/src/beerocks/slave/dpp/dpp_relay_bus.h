@@ -41,6 +41,11 @@ public:
      */
     using wpa_ctrl_cb_t = std::function<void(const std::string &event, const std::string &ifname)>;
 
+    /**
+     * @brief Callback for DPPRelay.ClientConnected changing to false (hostapd TCP client gone).
+     */
+    using client_disconnected_cb_t = std::function<void()>;
+
     virtual ~DppRelayBus() = default;
 
     /**
@@ -122,7 +127,18 @@ public:
     virtual bool subscribe_ap_wpa_ctrl(wpa_ctrl_cb_t cb) = 0;
 
     /**
-     * @brief Drop all subscriptions made with subscribe_relay() and subscribe_ap_wpa_ctrl().
+     * @brief Subscribe to DPPRelay.ClientConnected changes to false.
+     *
+     * Changes to true are not reported: a DppFrameReceived notification follows each new
+     * connection and already reports it.
+     *
+     * @param[in] cb Callback to run for each disconnect.
+     * @return true on success, false otherwise.
+     */
+    virtual bool subscribe_client_disconnected(client_disconnected_cb_t cb) = 0;
+
+    /**
+     * @brief Drop all subscriptions made with the subscribe_*() methods.
      */
     virtual void unsubscribe_all() = 0;
 };

@@ -35,6 +35,7 @@ public:
     bool send_frame(uint8_t tcp_type, const std::string &frame_hex) override;
     bool subscribe_relay(frame_cb_t cb) override;
     bool subscribe_ap_wpa_ctrl(wpa_ctrl_cb_t cb) override;
+    bool subscribe_client_disconnected(client_disconnected_cb_t cb) override;
     void unsubscribe_all() override;
 
 private:
@@ -44,6 +45,8 @@ private:
     std::shared_ptr<wbapi::sAmbiorixEventHandler> m_dpp_event_handler;
     /** Handler for AccessPoint wpaCtrlEvents, set while subscribed. */
     std::shared_ptr<wbapi::sAmbiorixEventHandler> m_ap_wpa_ctrl_handler;
+    /** Handler for DPPRelay ClientConnected changes, set while subscribed. */
+    std::shared_ptr<wbapi::sAmbiorixEventHandler> m_client_disconnected_handler;
 };
 
 } // namespace beerocks

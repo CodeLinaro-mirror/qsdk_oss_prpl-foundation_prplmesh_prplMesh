@@ -115,6 +115,30 @@ bool DppRelayBusWhm::subscribe_ap_wpa_ctrl(wpa_ctrl_cb_t cb)
     return true;
 }
 
+bool DppRelayBusWhm::subscribe_client_disconnected(client_disconnected_cb_t cb)
+{
+    // pWHM signals ClientConnected changes with the standard dm:object-changed notification.
+    m_client_disconnected_handler             = std::make_shared<sAmbiorixEventHandler>();
+    m_client_disconnected_handler->event_type = AMX_CL_OBJECT_CHANGED_EVT;
+    m_client_disconnected_handler->callback_fn =
+        [cb = std::move(cb)](const AmbiorixVariant &event_data) {
+            auto to        = event_data.find_child_deep("parameters.ClientConnected.to");
+            bool connected = true;
+            if (to && to->get(connected) && !connected) {
+                cb();
+            }
+        };
+    const std::string filter = "(path matches '" + m_dpp_path + "$') && (notification == '" +
+                               AMX_CL_OBJECT_CHANGED_EVT +
+                               "') && contains('parameters.ClientConnected')";
+    if (!m_ambiorix_cl.subscribe_to_object_event(m_dpp_path, m_client_disconnected_handler,
+                                                 filter)) {
+        m_client_disconnected_handler.reset();
+        return false;
+    }
+    return true;
+}
+
 void DppRelayBusWhm::unsubscribe_all()
 {
     if (m_dpp_event_handler) {
@@ -125,6 +149,10 @@ void DppRelayBusWhm::unsubscribe_all()
         m_ambiorix_cl.unsubscribe_from_object_event(m_ap_wpa_ctrl_handler);
     }
     m_ap_wpa_ctrl_handler.reset();
+    if (m_client_disconnected_handler) {
+        m_ambiorix_cl.unsubscribe_from_object_event(m_client_disconnected_handler);
+    }
+    m_client_disconnected_handler.reset();
 }
 
 } // namespace beerocks

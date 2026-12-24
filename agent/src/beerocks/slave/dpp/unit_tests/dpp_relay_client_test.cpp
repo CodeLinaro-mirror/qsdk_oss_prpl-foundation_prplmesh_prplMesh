@@ -44,6 +44,7 @@ public:
         bool resolve_ok       = true;
         bool sub_relay_ok     = true;
         bool sub_wpa_ok       = true;
+        bool sub_disc_ok      = true;
         bool enable_ok        = true;
         bool state_ok         = true;
         bool enabled          = true;
@@ -57,6 +58,7 @@ public:
         std::vector<std::pair<uint8_t, std::string>> sent;
         frame_cb_t frame_cb;
         wpa_ctrl_cb_t wpa_cb;
+        client_disconnected_cb_t disconnect_cb;
     };
 
     explicit FakeDppBus(std::shared_ptr<State> state) : m_s(std::move(state)) {}
@@ -98,6 +100,11 @@ public:
     {
         m_s->wpa_cb = std::move(cb);
         return m_s->sub_wpa_ok;
+    }
+    bool subscribe_client_disconnected(client_disconnected_cb_t cb) override
+    {
+        m_s->disconnect_cb = std::move(cb);
+        return m_s->sub_disc_ok;
     }
     void unsubscribe_all() override { m_s->unsubscribe_calls++; }
 
@@ -161,6 +168,14 @@ protected:
     void deliver_frame(DppRelayClient &client, uint8_t tcp_type, const std::string &frame_hex)
     {
         bus->during_read = [this, tcp_type, frame_hex]() { bus->frame_cb(tcp_type, frame_hex); };
+        EXPECT_TRUE(client.process_fd(10));
+        bus->during_read = nullptr;
+    }
+
+    /** Deliver a ClientConnected change to false from inside the bus read. */
+    void deliver_disconnect(DppRelayClient &client)
+    {
+        bus->during_read = [this]() { bus->disconnect_cb(); };
         EXPECT_TRUE(client.process_fd(10));
         bus->during_read = nullptr;
     }
@@ -364,6 +379,65 @@ TEST_F(DppRelayClientTest, relay_frame_reports_connected_before_frame)
     EXPECT_EQ(statuses, (std::vector<bool>{true}));
     ASSERT_EQ(frames.size(), 2u);
     EXPECT_EQ(frames[1].first, 2);
+}
+
+TEST_F(DppRelayClientTest, client_disconnected_is_reported_once)
+{
+    const uint8_t frame[] = {0x0a, 0x0b};
+    auto client           = start_connected();
+
+    deliver_disconnect(*client);
+    EXPECT_EQ(statuses, (std::vector<bool>{false}));
+    EXPECT_EQ(seen_in_read, (std::vector<bool>{false}));
+    EXPECT_FALSE(client->is_client_connected());
+    EXPECT_FALSE(client->send_frame(1, frame, sizeof(frame)));
+    EXPECT_TRUE(bus->sent.empty());
+
+    // A repeated event and the next poll see no change.
+    deliver_disconnect(*client);
+    bus->connected = false;
+    EXPECT_TRUE(client->refresh());
+    EXPECT_EQ(statuses, (std::vector<bool>{false}));
+
+    // The next session's first frame reports Connected again.
+    deliver_frame(*client, 1, "0a0b");
+    EXPECT_EQ(order, (std::vector<std::string>{"disconnected", "connected", "frame"}));
+
+    // A failed send already reported the disconnect: the event adds nothing.
+    bus->send_ok = false;
+    EXPECT_FALSE(client->send_frame(1, frame, sizeof(frame)));
+    deliver_disconnect(*client);
+    EXPECT_EQ(statuses, (std::vector<bool>{false, true, false}));
+}
+
+TEST_F(DppRelayClientTest, client_disconnected_subscription_failure_is_not_fatal)
+{
+    bus->sub_disc_ok = false;
+    bus->connected   = true;
+    auto client      = make_client();
+    EXPECT_TRUE(client->start());
+    EXPECT_EQ(bus->unsubscribe_calls, 0);
+    EXPECT_EQ(bus->enable_calls, (std::vector<bool>{true}));
+
+    // Polling still reports the disconnect.
+    bus->connected = false;
+    EXPECT_TRUE(client->refresh());
+    EXPECT_EQ(statuses, (std::vector<bool>{false}));
+}
+
+TEST_F(DppRelayClientTest, client_disconnected_from_another_thread_wakes_the_owner)
+{
+    auto client = start_connected();
+
+    std::thread other([this]() { bus->disconnect_cb(); });
+    other.join();
+    EXPECT_TRUE(statuses.empty());
+    EXPECT_FALSE(client->is_client_connected());
+    ASSERT_TRUE(wake_pending(*client));
+
+    EXPECT_TRUE(client->process_fd(client->fds().back()));
+    EXPECT_EQ(statuses, (std::vector<bool>{false}));
+    EXPECT_FALSE(wake_pending(*client));
 }
 
 TEST_F(DppRelayClientTest, callbacks_run_after_the_bus_call_returns)

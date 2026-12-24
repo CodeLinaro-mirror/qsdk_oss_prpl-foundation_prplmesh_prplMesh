@@ -104,6 +104,10 @@ bool DppRelayClient::start()
         stop();
         return false;
     }
+    // Only reports a disconnect earlier than the refresh() poll, so a failure is not fatal.
+    if (!m_bus->subscribe_client_disconnected([this]() { on_client_disconnected(); })) {
+        LOG(WARNING) << "DPP: failed to subscribe to DPPRelay ClientConnected, relying on polling";
+    }
     if (!m_bus->set_relay_enable(true)) {
         LOG(ERROR) << "DPP: failed to enable relay listener";
         stop();
@@ -300,6 +304,21 @@ void DppRelayClient::on_relay_frame(uint8_t tcp_type, const std::string &frame_h
             m_pending.emplace_back([this, tcp_type, frame = std::move(frame)]() {
                 m_cb.on_frame(tcp_type, frame.data(), frame.size());
             });
+        }
+    }
+    wake_owner();
+}
+
+void DppRelayClient::on_client_disconnected()
+{
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (!m_client_connected) {
+            return;
+        }
+        m_client_connected = false;
+        if (m_cb.on_client_status) {
+            m_pending.emplace_back([this]() { m_cb.on_client_status(false); });
         }
     }
     wake_owner();
