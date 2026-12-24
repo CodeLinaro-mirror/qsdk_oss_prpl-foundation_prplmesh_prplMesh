@@ -805,10 +805,10 @@ int main(int argc, char *argv[])
             break;
         }
 
-        // A controller-only process intentionally has no radio interfaces.
+        // Controller-only mode needs no radios, but the Agent must keep running
         if (beerocks::bpl::cfg_get_management_mode() == BPL_MGMT_MODE_MULTIAP_CONTROLLER) {
-            std::cout << "INFO: No radio interfaces are available" << std::endl;
-            return 0;
+            LOG(INFO) << "No radio interfaces are available, continuing in controller-only mode";
+            break;
         }
 
         if (std::chrono::steady_clock::now() >= interface_retry_deadline) {
