@@ -10,18 +10,27 @@ SCRIPTDIR="$(dirname "$(readlink -f "${0}")")"
 PRPLMESH_DIR="$(cd "${SCRIPTDIR}/.." && pwd)"
 PROCESS_MANAGER_DM_PATH="X_PRPLWARE-COM_ProcessManager"
 
+# procd discards the output of its services, so log to syslog when it runs this script.
+log() {
+    if [ "$STARTED_BY_PROCD" -eq 1 ]; then
+        logger -t prplmesh "$*"
+    else
+        echo "$*"
+    fi
+}
+
 send_signal_to_prplmesh_process() {
     PROGRAM_NAME=$1
     SIG=${2:-TERM}
 
-    echo "sending signal to ${PROGRAM_NAME} (${SIG})"
+    log "sending signal to ${PROGRAM_NAME} (${SIG})"
     start-stop-daemon -K -s "${SIG}" -x "${PRPLMESH_DIR}/bin/${PROGRAM_NAME}" > /dev/null 2>&1
 }
 
 start_prplmesh_process() {
     PROGRAM_NAME=$1
 
-    echo "starting ${PROGRAM_NAME}"
+    log "starting ${PROGRAM_NAME}"
     if [ "$PRPLMESH_FOREGROUND" -eq 1 ]; then
         "${PRPLMESH_DIR}/bin/${PROGRAM_NAME}" &
         PRPLMESH_PIDS="${PRPLMESH_PIDS} $!"
@@ -34,7 +43,7 @@ stop_prplmesh_processes() {
     TIMEOUT=5
 
     for name in "$@"; do
-        echo "stop ${name} via signals"
+        log "stop ${name} via signals"
         send_signal_to_prplmesh_process "${name}"
     done
 
@@ -63,7 +72,7 @@ roll_logs_function() {
     # Check if log roll already in progress
     if ! mkdir "$ROLL_PROGRESS_DIR"
     then
-        echo "Roll already in progress... Exiting..."
+        log "Roll already in progress... Exiting..."
         exit 0
     fi
 
@@ -103,7 +112,7 @@ certification_mode_to_num() {
         1|true|TRUE|yes|on)  echo 1 ;;
         0|false|FALSE|no|off) echo 0 ;;
         *)
-            echo "Unsupported certification_mode: \"$1\" (use 0/1/true/false)" >&2
+            log "Unsupported certification_mode: \"$1\" (use 0/1/true/false)" >&2
             return 1
             ;;
     esac
@@ -115,7 +124,7 @@ validate_modes() {
             Not-Multi-AP|Multi-AP-Agent|Multi-AP-Controller|Multi-AP-Controller-and-Agent|Non-Prpl-Controller-and-Agent)
                 ;;
             *)
-                echo "unsupported mode: \"${PRPLMESH_MODE}\"" >&2
+                log "unsupported mode: \"${PRPLMESH_MODE}\"" >&2
                 return 1
                 ;;
         esac
@@ -131,7 +140,7 @@ validate_modes() {
 pm_set() {
     if ! pm_reply=$(ba-cli "${PROCESS_MANAGER_DM_PATH}.PrplMesh.$1" 2>&1) ||
     printf '%s\n' "$pm_reply" | grep -q '^ERROR:'; then
-        echo "Failed to set ${PROCESS_MANAGER_DM_PATH}.PrplMesh.$1: ${pm_reply}" >&2
+        log "Failed to set ${PROCESS_MANAGER_DM_PATH}.PrplMesh.$1: ${pm_reply}" >&2
         return 1
     fi
 }
@@ -154,7 +163,7 @@ mode_get() {
 }
 
 mode_set() {
-    echo "Set prplMesh $1 to $2"
+    log "Set prplMesh $1 to $2"
 
     if [ "$PROCESS_MANAGER_DETECTED" -eq 1 ]; then
         case "$1" in
@@ -204,7 +213,7 @@ start_func() {
     mode=$(mode_get ManagementMode)
     [ -z "$mode" ] && mode="@BEEROCKS_MANAGEMENT_MODE@"
 
-    echo "Starting prplMesh (mode=${mode})"
+    log "Starting prplMesh (mode=${mode})"
 
     start_prplmesh_process ieee1905_transport
     if [ "${mode}" != "Multi-AP-Agent" ] && [ "${mode}" != "Non-Prpl-Controller-and-Agent" ]; then
@@ -220,7 +229,7 @@ start_func() {
 }
 
 stop_func() {
-    echo "Stopping prplMesh"
+    log "Stopping prplMesh"
     stop_prplmesh_processes beerocks_vendor_message beerocks_agent beerocks_fronthaul \
         beerocks_controller
     # The other daemons talk through the transport, stop it last.
@@ -251,13 +260,13 @@ prplmesh_start() {
 
 main() {
     if ! OPTS=$(getopt -o 'hfm:c:' -l 'help,foreground,mode:,cert:' -n 'parse-options' -- "$@"); then
-        echo "Failed parsing options." >&2
+        log "Failed parsing options." >&2
         usage
         exit 1
     fi
 
     eval set -- "$OPTS"
-    echo "OPTS=${OPTS}"
+    log "OPTS=${OPTS}"
 
     while true; do
         case "${1}" in
@@ -266,7 +275,7 @@ main() {
             -m | --mode)          PRPLMESH_MODE="${2}"; shift; shift ;;
             -c | --cert)          CERTIFICATION_MODE="${2}"; shift; shift ;;
             -- ) shift; break ;;
-            * ) echo "unsupported argument ${1}"; usage; exit 1 ;;
+            * ) log "unsupported argument ${1}"; usage; exit 1 ;;
         esac
     done
 
@@ -279,7 +288,7 @@ main() {
 
     if pm_reply=$(ba-cli -l "${PROCESS_MANAGER_DM_PATH}.?0" 2>&1) &&
     ! printf '%s\n' "$pm_reply" | grep -q '^ERROR:'; then
-        echo "Process Manager detected"
+        log "Process Manager detected"
         PROCESS_MANAGER_DETECTED=1
     fi
 
@@ -289,13 +298,13 @@ main() {
         PM_LIFECYCLE=1
     else
         # A second supervisor would start a second set of daemons.
-        if [ "$(cat "/proc/${PPID}/comm" 2>/dev/null)" != "procd" ]; then
-            echo "prplMesh is managed by Process Manager, -f is reserved for procd." >&2
+        if [ "$STARTED_BY_PROCD" -eq 0 ]; then
+            log "prplMesh is managed by Process Manager, -f is reserved for procd." >&2
             return 1
         fi
         # Changing a mode makes Process Manager restart this supervisor.
         if [ -n "${PRPLMESH_MODE}${CERTIFICATION_MODE}" ]; then
-            echo "-m and -c are not supported with -f, set the modes in Process Manager." >&2
+            log "-m and -c are not supported with -f, set the modes in Process Manager." >&2
             return 1
         fi
     fi
@@ -303,7 +312,7 @@ main() {
     case "${1}" in
         "start" | "restart")
             prplmesh_stop || return 1 # Need to stop first for correctly apply modes
-            apply_modes || echo "Warning: failed to set mode, starting with existing configuration"
+            apply_modes || log "Warning: failed to set mode, starting with existing configuration"
             prplmesh_start || return 1
             ;;
         "stop")
@@ -317,7 +326,7 @@ main() {
             return $?
             ;;
         *)
-            echo "unsupported argument \"${1}\""; usage; exit 1 ;;
+            log "unsupported argument \"${1}\""; usage; exit 1 ;;
     esac
 
     # Give write permissions (linux only)
@@ -327,6 +336,8 @@ main() {
     return 0
 }
 
+STARTED_BY_PROCD=0
+[ "$(cat "/proc/${PPID}/comm" 2>/dev/null)" = "procd" ] && STARTED_BY_PROCD=1
 PRPLMESH_FOREGROUND=0
 PRPLMESH_PIDS=""
 PROCESS_MANAGER_DETECTED=0
