@@ -4737,6 +4737,8 @@ bool slave_thread::handle_cmdu_ap_manager_message(const std::string &fronthaul_i
 
         if (!process_client_association(notification_in)) {
             LOG(WARNING) << "Failed to process client association for " << client_mac;
+        } else if (notification_in->is_mlo()) {
+            db->associated_sta_mlds[client_mac].fronthaul_iface_name = fronthaul_iface;
         }
 
         if (!link_to_controller()) {

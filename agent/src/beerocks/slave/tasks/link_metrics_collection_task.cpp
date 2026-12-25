@@ -462,10 +462,32 @@ bool LinkMetricsCollectionTask::schedule_beacon_metrics_query(
     } else {
         request_out->timeout() = MULTI_CHAN_MIN_BCN_RESP_TIMEOUT;
     }
+    const auto resp_timeout = request_out->timeout();
 
     /* Inform the AP Manager to catch the beacon metrics responses */
     auto ap_manager_fd = m_btl_ctx.get_ap_manager_fd(beacon_params.iface_name);
     m_btl_ctx.send_cmdu(ap_manager_fd, m_cmdu_tx);
+
+    /* An MLO client may answer on any of its links, inform the AP Managers of the other links */
+    auto mld_it = db->associated_sta_mlds.find(params.sta_mac);
+    if (mld_it != db->associated_sta_mlds.end()) {
+        for (const auto &link : mld_it->second.affiliated_stas) {
+            auto link_radio = db->get_radio_by_mac(link.bssid, AgentDB::eMacType::BSSID);
+            if (!link_radio || link_radio->front.iface_name == iface_name) {
+                continue;
+            }
+            request_out = message_com::create_vs_message<
+                beerocks_message::cACTION_APMANAGER_MULTI_CHAN_BEACON_11K_REQUEST>(m_cmdu_tx, mid);
+            if (!request_out) {
+                LOG(ERROR) << "Failed building message for " << link_radio->front.iface_name;
+                break;
+            }
+            request_out->sta_mac() = params.sta_mac;
+            request_out->timeout() = resp_timeout;
+            m_btl_ctx.send_cmdu(m_btl_ctx.get_ap_manager_fd(link_radio->front.iface_name),
+                                m_cmdu_tx);
+        }
+    }
 
     /* Delay between consecutive beacon metrics queries. */
     std::chrono::milliseconds timer_interval(MULTI_CHAN_MIN_BCN_REQ_DELAY +
@@ -515,6 +537,12 @@ void LinkMetricsCollectionTask::handle_beacon_metrics_query(ieee1905_1::CmduMess
 
     auto db    = AgentDB::get();
     auto radio = db->get_radio_by_mac(requested_sta_mac, AgentDB::eMacType::CLIENT);
+    if (!radio) {
+        auto mld_it = db->associated_sta_mlds.find(requested_sta_mac);
+        if (mld_it != db->associated_sta_mlds.end()) {
+            radio = db->radio(mld_it->second.fronthaul_iface_name);
+        }
+    }
     if (!radio) {
         LOG(DEBUG) << "STA with MAC [" << requested_sta_mac
                    << "] is not associated with any BSS operated by the agent";

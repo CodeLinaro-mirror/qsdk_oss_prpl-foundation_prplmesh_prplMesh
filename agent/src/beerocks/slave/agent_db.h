@@ -825,6 +825,7 @@ public:
         sMacAddr primary_bssid = beerocks::net::network_utils::ZERO_MAC;
         std::string wds_iface_name;
         std::chrono::steady_clock::time_point association_time = std::chrono::steady_clock::now();
+        std::string fronthaul_iface_name;
     } sAssociatedStaMld;
 
     std::vector<sAPMLDConfiguration> ap_mld_configurations;
