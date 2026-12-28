@@ -37,6 +37,7 @@ namespace whm {
 // Status & Reason codes used in Failed Connection message
 constexpr char CODE_OK[]                     = "0";
 constexpr char CODE_UNSPECIFIED[]            = "1";
+constexpr char CODE_MIC_FAILURE[]            = "14";
 constexpr char CODE_INSUFFICIENT_BANDWIDTH[] = "33";
 //////////////////////////////////////////////////////////////////////////////
 /////////////////////////// Local Module Functions ///////////////////////////
@@ -2312,6 +2313,12 @@ bool ap_wlan_hal_whm::process_wpa_ctrl_event(const beerocks::wbapi::AmbiorixVari
         } else {
             status_str = parsed_obj["status"];
             reason_str = parsed_obj["reason"];
+            if (event == Event::AP_Sta_Possible_Psk_Mismatch && status_str.empty() &&
+                reason_str.empty()) {
+                // Wrong MIC in 4-way handshake msg 2: STA associated, MIC failure
+                status_str = CODE_OK;
+                reason_str = CODE_MIC_FAILURE;
+            }
             if (status_str.empty()) {
                 status_str = reason_str.empty() ? CODE_UNSPECIFIED : CODE_OK;
             }
