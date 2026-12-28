@@ -3426,7 +3426,9 @@ bool Controller::handle_cmdu_1905_failed_connection_message(const sMacAddr &src_
     if (profile2_reason_code_tlv) {
         reason_code = profile2_reason_code_tlv->reason_code();
     }
-    if (status_code != 0) {
+    // status 0 with a non-zero reason code: STA failed after association (e.g. MIC failure)
+    if (status_code != 0 ||
+        (profile2_reason_code_tlv && reason_code != wfa_map::tlvProfile2ReasonCode::RESERVED)) {
         if (!database.dm_add_failed_connection_event(bssid_tlv->bssid(), sta_mac_tlv->sta_mac(),
                                                      reason_code, status_code)) {
             LOG(ERROR) << "Failed to add FailedConnectionEvent.";
