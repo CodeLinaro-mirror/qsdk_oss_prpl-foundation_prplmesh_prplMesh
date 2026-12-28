@@ -35,6 +35,7 @@
   variables:
     TARGET_DEVICE: freedom
   before_script:
+    - tests/orbit/switch_dut.py --dut "$TARGET_DEVICE"
     - tools/deploy_firmware.py --device "$TARGET_DEVICE" --target-name "$TARGET_DEVICE" --image "$FREEDOM_FULLIMAGE" --rootfs "$FREEDOM_ROOTFS" --ipaddr "192.168.1.150" --serverip "192.168.1.178" --whm --configuration ci/configuration/orbit/freedom.sh
     - tools/deploy_ipk.sh "$TARGET_DEVICE" "build/$TARGET_DEVICE/prplmesh.ipk"
   needs:
@@ -52,6 +53,7 @@
     matrix:
       - CI_ORBIT_OSPV2_ACS_ENABLE: ["acsDisable", "acsEnable"]
   before_script:
+    - tests/orbit/switch_dut.py --dut "$TARGET_DEVICE"
     - tools/deploy_firmware.py --device "$TARGET_DEVICE" --target-name "$TARGET_DEVICE" --image "$URX_OSPV2_B_FULLIMAGE" --ipaddr "192.168.1.99" --serverip "192.168.1.178" --whm --configuration ci/configuration/orbit/urx_ospv2.sh
     - tools/deploy_ipk.sh "$TARGET_DEVICE" "build/$TARGET_DEVICE/prplmesh.ipk"
     - |
