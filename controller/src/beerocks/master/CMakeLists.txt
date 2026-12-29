@@ -91,7 +91,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 install(TARGETS ${PROJECT_NAME} DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 if (BUILD_TESTS)
-    # Controller-level DPP test: real Controller, database and tasks; only the process entry
+    # Controller-level tests: real Controller, database and tasks; only the process entry
     # point is left out and the transport/timer/event-loop interfaces are mocked in the test.
     set(controller_dpp_test_sources
         ${controller_sources} ${controller_tasks_sources} ${controller_operations_sources}
@@ -101,6 +101,7 @@ if (BUILD_TESTS)
     add_executable(controller_dpp_test
         ${controller_dpp_test_sources}
         ${MODULE_PATH}/tasks/unit_tests/controller_dpp_test.cpp
+        ${MODULE_PATH}/tasks/unit_tests/controller_messages_dropped_test.cpp
     )
     if (COVERAGE)
         set_target_properties(controller_dpp_test PROPERTIES COMPILE_FLAGS "--coverage -fPIC -O0")
