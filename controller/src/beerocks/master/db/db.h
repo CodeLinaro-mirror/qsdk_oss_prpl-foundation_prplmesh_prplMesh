@@ -3754,6 +3754,20 @@ public:
      */
     int get_ieee1905_task_id();
 
+    /**
+     * @brief Register the task ID of the running client_association_task
+     *
+     * @param new_task_id task ID assigned by the task scheduler
+     */
+    void assign_client_association_task_id(int new_task_id);
+
+    /**
+     * @brief Return the task ID of the running client_association_task, or -1 if not started
+     *
+     * @return registered client_association_task ID
+     */
+    int get_client_association_task_id();
+
     bool assign_pre_association_steering_task_id(int new_task_id);
     int get_pre_association_steering_task_id();
 
@@ -4232,6 +4246,7 @@ private:
     int dynamic_channel_selection_r2_task_id   = -1;
     int bml_task_id                            = -1;
     int ieee1905_task_id                       = -1;
+    int client_association_task_id             = -1;
     int pre_association_steering_task_id       = -1;
     int config_update_task_id                  = -1;
     int persistent_db_aging_operation_id       = -1;

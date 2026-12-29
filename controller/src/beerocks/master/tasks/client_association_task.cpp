@@ -24,9 +24,34 @@ client_association_task::client_association_task(db &database_, ieee1905_1::Cmdu
                                                  task_pool &tasks_, const std::string &task_name_)
     : task(task_name_), m_database(database_), m_cmdu_tx(cmdu_tx_), m_tasks(tasks_)
 {
+    m_database.assign_client_association_task_id(id);
 }
 
 void client_association_task ::work() {}
+
+void client_association_task::handle_event(int event_type, void *obj)
+{
+    if (event_type != RESEND_CLIENT_CAPABILITY_QUERIES || !obj) {
+        LOG(ERROR) << "Unexpected event " << event_type;
+        return;
+    }
+
+    const auto &agent_mac = *static_cast<const sMacAddr *>(obj);
+    auto queries_it       = m_capability_queries.find(agent_mac);
+    if (queries_it == m_capability_queries.end()) {
+        return;
+    }
+
+    // Sending a query again only updates its entry, so the iteration stays valid
+    for (const auto &query : queries_it->second) {
+        LOG(INFO) << "Sending Client Capability Query for " << query.first << " to " << agent_mac
+                  << " again";
+        // A query that fails to send is kept, so that the next notification sends it again
+        if (!send_sta_capability_query(agent_mac, query.first, query.second)) {
+            LOG(ERROR) << "Failed to send Client Capability Query for " << query.first;
+        }
+    }
+}
 
 bool client_association_task::handle_ieee1905_1_msg(const sMacAddr &src_mac,
                                                     ieee1905_1::CmduMessageRx &cmdu_rx)
@@ -55,6 +80,12 @@ bool client_association_task::verify_sta_association(const sMacAddr &src_mac,
         return false;
     }
 
+    // A client that left won't be reported anymore
+    if (sta_assoc_tlv->association_event() ==
+        wfa_map::tlvClientAssociationEvent::eAssociationEvent::CLIENT_HAS_LEFT_THE_BSS) {
+        forget_capability_query(src_mac, sta_assoc_tlv->client_mac(), sta_assoc_tlv->bssid());
+    }
+
     auto ambiorix_dm = m_database.get_ambiorix_obj();
 
     if (!ambiorix_dm) {
@@ -81,7 +112,8 @@ bool client_association_task::verify_sta_association(const sMacAddr &src_mac,
          * also allows us to get the association frame from the
          * client capability response.
          */
-        if (!send_sta_capability_query(src_mac, cmdu_rx)) {
+        if (!send_sta_capability_query(src_mac, sta_assoc_tlv->client_mac(),
+                                       sta_assoc_tlv->bssid())) {
             LOG(ERROR) << "Failed to send Client Capability Query.";
             return false;
         }
@@ -90,14 +122,10 @@ bool client_association_task::verify_sta_association(const sMacAddr &src_mac,
     return false;
 }
 
-bool client_association_task::send_sta_capability_query(const sMacAddr &src_mac,
-                                                        ieee1905_1::CmduMessageRx &cmdu_rx)
+bool client_association_task::send_sta_capability_query(const sMacAddr &agent_mac,
+                                                        const sMacAddr &client_mac,
+                                                        const sMacAddr &bssid)
 {
-    auto client_association_event_tlv = cmdu_rx.getClass<wfa_map::tlvClientAssociationEvent>();
-
-    if (!client_association_event_tlv) {
-        return false;
-    }
     if (!m_cmdu_tx.create(0, ieee1905_1::eMessageType::CLIENT_CAPABILITY_QUERY_MESSAGE)) {
         LOG(ERROR) << "cmdu creation of type CLIENT_CAPABILITY_QUERY_MESSAGE, has failed";
         return false;
@@ -109,10 +137,36 @@ bool client_association_task::send_sta_capability_query(const sMacAddr &src_mac,
         LOG(ERROR) << "addClass wfa_map::tlvClientInfo has failed";
         return false;
     }
-    client_info_tlv->client_mac() = client_association_event_tlv->client_mac();
-    client_info_tlv->bssid()      = client_association_event_tlv->bssid();
-    son_actions::send_cmdu_to_agent(src_mac, m_cmdu_tx, m_database);
+    client_info_tlv->client_mac() = client_mac;
+    client_info_tlv->bssid()      = bssid;
+    if (!son_actions::send_cmdu_to_agent(agent_mac, m_cmdu_tx, m_database)) {
+        return false;
+    }
+
+    // Kept until the Report, so that the query can be sent again if the broker drops the Report
+    m_capability_queries[agent_mac][client_mac] = bssid;
     return true;
+}
+
+void client_association_task::forget_capability_query(const sMacAddr &agent_mac,
+                                                      const sMacAddr &client_mac,
+                                                      const sMacAddr &bssid)
+{
+    auto queries_it = m_capability_queries.find(agent_mac);
+    if (queries_it == m_capability_queries.end()) {
+        return;
+    }
+
+    // A query for another BSS is newer, so keep it
+    auto query_it = queries_it->second.find(client_mac);
+    if (query_it == queries_it->second.end() || query_it->second != bssid) {
+        return;
+    }
+
+    queries_it->second.erase(query_it);
+    if (queries_it->second.empty()) {
+        m_capability_queries.erase(queries_it);
+    }
 }
 
 bool client_association_task::handle_cmdu_1905_client_capability_report_message(
@@ -137,6 +191,9 @@ bool client_association_task::handle_cmdu_1905_client_capability_report_message(
     }
 
     auto sta_mac = client_info_tlv->client_mac();
+
+    // The query is answered, even if without capabilities
+    forget_capability_query(src_mac, sta_mac, client_info_tlv->bssid());
 
     //log the details so it can be checked in the test_flows
     LOG(INFO) << "Received CLIENT_CAPABILITY_REPORT_MESSAGE, mid=" << std::hex << int(mid)

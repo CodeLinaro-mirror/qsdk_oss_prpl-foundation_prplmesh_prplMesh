@@ -6151,6 +6151,13 @@ void db::assign_ieee1905_task_id(int new_task_id) { ieee1905_task_id = new_task_
 
 int db::get_ieee1905_task_id() { return ieee1905_task_id; }
 
+void db::assign_client_association_task_id(int new_task_id)
+{
+    client_association_task_id = new_task_id;
+}
+
+int db::get_client_association_task_id() { return client_association_task_id; }
+
 bool db::assign_pre_association_steering_task_id(int new_task_id)
 {
     pre_association_steering_task_id = new_task_id;

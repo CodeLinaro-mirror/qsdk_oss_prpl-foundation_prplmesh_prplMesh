@@ -120,6 +120,7 @@
 #include <net/if.h> // if_nametoindex
 
 #include <algorithm>
+#include <unordered_set>
 
 #ifdef ENABLE_VBSS
 #include "../../../vbss/vbss_actions.h"
@@ -338,6 +339,13 @@ bool Controller::start()
         handle_cmdu_from_broker(iface_index, dst_mac, src_mac, cmdu_rx);
     };
 
+    // Install a handler for messages the broker server dropped because the controller hadn't read
+    // the previous one yet.
+    handlers.on_messages_dropped =
+        [&](const beerocks::btl::BrokerClient::MessagesDroppedNotification &notification) {
+            return handle_messages_dropped(notification);
+        };
+
     // Install a connection-closed event handler.
     // Currently there is no recovery mechanism if connection with broker server gets interrupted
     // (something that happens if the transport process dies). Just log a message and exit
@@ -355,6 +363,14 @@ bool Controller::start()
                                         easymesh_message_types.end());
     }
 
+    // Let the broker server drop messages and report them instead of disconnecting. Do it first,
+    // so that it applies to the first CMDU already.
+    if (!m_broker_client->subscribe(std::set<beerocks::transport::messages::Type>{
+            beerocks::transport::messages::Type::MessagesDroppedNotificationMessage})) {
+        LOG(ERROR) << "Failed subscribing to dropped-message notifications";
+        return false;
+    }
+
     // Subscribe for the reception of CMDU messages that this process is interested in
     if (!m_broker_client->subscribe(subscribed_message_types)) {
         LOG(ERROR) << "Failed subscribing to the Bus";
@@ -366,6 +382,82 @@ bool Controller::start()
     LOG(DEBUG) << "started";
 
     return true;
+}
+
+bool Controller::handle_messages_dropped(
+    const beerocks::btl::BrokerClient::MessagesDroppedNotification &notification)
+{
+    if (notification.unlisted_type) {
+        LOG(ERROR) << "Broker dropped a message of a type not listed";
+        return false;
+    }
+
+    // Recover each agent once, whatever it lost
+    std::unordered_set<sMacAddr> topology_agents;
+    std::unordered_set<sMacAddr> capability_agents;
+    for (const auto &dropped : notification.messages) {
+        LOG(WARNING) << "Broker dropped message with type (" << std::hex << dropped.type.value
+                     << std::dec << ") from " << dropped.src;
+
+        const auto msg_type = ieee1905_1::eMessageType(dropped.type.bits.type);
+        if (!dropped.type.bits.internal &&
+            (msg_type == ieee1905_1::eMessageType::TOPOLOGY_NOTIFICATION_MESSAGE ||
+             msg_type == ieee1905_1::eMessageType::TOPOLOGY_RESPONSE_MESSAGE)) {
+            topology_agents.insert(dropped.src);
+        } else if (!dropped.type.bits.internal &&
+                   msg_type == ieee1905_1::eMessageType::CLIENT_CAPABILITY_REPORT_MESSAGE) {
+            capability_agents.insert(dropped.src);
+        } else if (!dropped.type.bits.internal &&
+                   (msg_type == ieee1905_1::eMessageType::LINK_METRIC_RESPONSE_MESSAGE ||
+                    msg_type == ieee1905_1::eMessageType::HIGHER_LAYER_RESPONSE_MESSAGE ||
+                    msg_type == ieee1905_1::eMessageType::AP_METRICS_RESPONSE_MESSAGE ||
+                    msg_type == ieee1905_1::eMessageType::VENDOR_SPECIFIC_MESSAGE)) {
+            // The next periodic query asks for a response again. The action of a Vendor
+            // Specific message is unknown, so a lost notification stays stale until the next one
+            continue;
+        } else {
+            LOG(ERROR) << "Can't recover a dropped message with type (" << std::hex
+                       << dropped.type.value << std::dec << ")";
+            return false;
+        }
+    }
+
+    if (notification.overflow) {
+        LOG(WARNING) << "Broker dropped more messages than listed, recovering all agents";
+        for (const auto &agent : database.m_agents) {
+            topology_agents.insert(agent.first);
+            capability_agents.insert(agent.first);
+        }
+    }
+
+    for (const auto &al_mac : topology_agents) {
+        if (!request_topology_query(al_mac)) {
+            LOG(ERROR) << "Failed to request a Topology Query to " << al_mac;
+            return false;
+        }
+    }
+
+    auto client_association_task_id = database.get_client_association_task_id();
+    if (m_task_pool.is_task_running(client_association_task_id)) {
+        for (auto al_mac : capability_agents) {
+            m_task_pool.push_event(client_association_task_id,
+                                   client_association_task::RESEND_CLIENT_CAPABILITY_QUERIES,
+                                   &al_mac);
+        }
+    }
+
+    return true;
+}
+
+bool Controller::request_topology_query(const sMacAddr &al_mac)
+{
+    // ieee1905_task keeps at most one query per AL pending, so let it send the query
+    ieee1905_task::sTopologyQueryRequestEvent request{al_mac, false};
+    auto ieee1905_task_id = database.get_ieee1905_task_id();
+    if (m_task_pool.is_task_running(ieee1905_task_id)) {
+        m_task_pool.push_event(ieee1905_task_id, ieee1905_task::TOPOLOGY_QUERY_REQUESTED, &request);
+    }
+    return request.handled || son_actions::send_topology_query_msg(al_mac, cmdu_tx, database);
 }
 
 bool Controller::stop()

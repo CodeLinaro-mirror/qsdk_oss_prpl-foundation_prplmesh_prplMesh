@@ -418,6 +418,29 @@ private:
     bool handle_cmdu_from_broker(uint32_t iface_index, const sMacAddr &dst_mac,
                                  const sMacAddr &src_mac, ieee1905_1::CmduMessageRx &cmdu_rx);
 
+    /**
+     * @brief Recovers the messages that the broker dropped for the controller.
+     *
+     * Topology messages are recovered with a Topology Query and Client Capability Reports by
+     * sending the unanswered Client Capability Queries again.
+     *
+     * @param notification Messages dropped by the broker.
+     * @return false if a dropped message can't be recovered, true otherwise.
+     */
+    bool handle_messages_dropped(
+        const beerocks::btl::BrokerClient::MessagesDroppedNotification &notification);
+
+    /**
+     * @brief Requests a Topology Query to an agent.
+     *
+     * ieee1905_task sends it, unless one is pending already. Without ieee1905_task, or if it
+     * doesn't track the agent, the query is sent directly.
+     *
+     * @param al_mac AL MAC address of the agent.
+     * @return false if sending the query failed, true otherwise.
+     */
+    bool request_topology_query(const sMacAddr &al_mac);
+
     bool handle_cmdu_1905_1_message(uint32_t iface_index, const sMacAddr &src_mac,
                                     ieee1905_1::CmduMessageRx &cmdu_rx);
     bool handle_cmdu_control_message(const sMacAddr &src_mac,
