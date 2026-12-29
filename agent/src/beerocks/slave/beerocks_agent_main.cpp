@@ -646,6 +646,7 @@ static int run_beerocks_slave(beerocks::config_file::sConfigSlave &beerocks_slav
 #endif //ENABLE_NBAPI
 
     auto touch_time_stamp_timeout = std::chrono::steady_clock::now();
+    int exit_code                 = 0;
     while (g_running) {
 
         // Handle signals
@@ -662,6 +663,15 @@ static int run_beerocks_slave(beerocks::config_file::sConfigSlave &beerocks_slav
 
         // Check if all son_slave are still running and break on error.
         if (!agent->is_running()) {
+            break;
+        }
+
+        // The backhaul manager runs in its own thread. If that thread died the Agent can
+        // never reconnect on its own, so exit with an error and let the process manager
+        // restart the Agent instead of lingering in STATE_STOPPED.
+        if (!backhaul_manager.is_running()) {
+            LOG(ERROR) << "Backhaul manager thread stopped unexpectedly, exiting";
+            exit_code = 1;
             break;
         }
 
@@ -685,7 +695,7 @@ static int run_beerocks_slave(beerocks::config_file::sConfigSlave &beerocks_slav
 
     LOG(DEBUG) << "Bye Bye!";
 
-    return 0;
+    return exit_code;
 }
 
 /**

@@ -17,6 +17,9 @@
 
 #include <amxd/amxd_path.h>
 
+#include <cerrno>
+#include <poll.h>
+
 constexpr uint8_t AMX_CL_DEF_TIMEOUT = 3;
 
 namespace {
@@ -270,6 +273,28 @@ int AmbiorixConnection::get_signal_fd()
     AmxGuard guard;
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
     return m_signal_fd;
+}
+
+bool AmbiorixConnection::is_alive()
+{
+    AmxGuard guard;
+    const std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    if (!m_bus_ctx) {
+        return false;
+    }
+    int fd = amxb_get_fd(m_bus_ctx);
+    if (fd < 0) {
+        return false;
+    }
+    // POLLHUP/POLLERR/POLLNVAL are reported even when no event is requested, so this
+    // detects a peer that closed the socket without consuming any pending data.
+    pollfd pfd{};
+    pfd.fd     = fd;
+    pfd.events = 0;
+    if (poll(&pfd, 1, 0) < 0) {
+        return errno == EINTR;
+    }
+    return (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) == 0;
 }
 
 static void event_callback(const char *const sig_name, const amxc_var_t *const data,

@@ -50,6 +50,15 @@ public:
      */
     const AmbiorixConnectionSmartPtr fetch_connection(int fd);
 
+    /**
+     * @brief: check whether the unix socket behind bus_uri accepts connections
+     *
+     * Cheap liveness probe (connect + close) that neither loads an amxb backend nor
+     * aborts; use it before get_connection() while the bus daemon (for example pWHM)
+     * may still be restarting.
+     */
+    static bool is_bus_reachable(const std::string &bus_uri);
+
 private:
     explicit AmbiorixConnectionManager(){};
 

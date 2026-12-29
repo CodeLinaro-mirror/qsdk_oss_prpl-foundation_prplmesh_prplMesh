@@ -540,6 +540,26 @@ private:
     void
     clear_radio_handlers(const std::shared_ptr<beerocks::BackhaulManager::sRadioInfo> &radio_info);
 
+    /**
+     * @brief Handles a closed or failed bSTA HAL event socket (e.g. the Wi-Fi HAL backend,
+     *        pWHM, restarted).
+     *
+     * Instead of failing the event loop (which stops the backhaul thread and leaves the
+     * Agent in STATE_STOPPED forever) the backhaul is torn down through the existing
+     * RESTART state, exactly like Event::Terminating from wpa_supplicant, so that the HAL
+     * is re-created, the bSTA re-associates and the Agent re-onboards.
+     *
+     * @param radio_info Radio whose sta HAL socket is gone.
+     * @param fd File descriptor reported by the event loop.
+     * @param reason Short description for logging ("disconnected", "error", "read failed").
+     * @param fd_removed_by_loop true when the event loop already removed the handlers of fd
+     *        (on_disconnect/on_error), false when they are still registered (on_read).
+     * @return Always true so that the backhaul event loop keeps running.
+     */
+    bool handle_sta_hal_connection_lost(
+        const std::shared_ptr<beerocks::BackhaulManager::sRadioInfo> &radio_info, int fd,
+        const char *reason, bool fd_removed_by_loop);
+
     std::shared_ptr<bwl::sta_wlan_hal> get_wireless_hal(const std::string &iface = "");
     std::shared_ptr<bwl::sta_wlan_hal> get_wireless_hal(const sMacAddr &radio_mac);
 
@@ -696,6 +716,7 @@ private:
     const int DEVICE_QUERY_RESPONSE_TIMEOUT_SECONDS  = 3;
     const int WAIT_FOR_SCAN_RESULTS_TIMEOUT_SECONDS  = 20;
     const int WPA_ATTACH_TIMEOUT_SECONDS             = 5;
+    const int HAL_BACKEND_WAIT_TIMEOUT_SECONDS       = 60;
     const int CONNECTING_TO_MASTER_TIMEOUT_SECONDS   = 30;
     const int MAX_FAILED_SCAN_ATTEMPTS               = 3;
     const int MAX_FAILED_ROAM_SCAN_ATTEMPTS          = 4;
@@ -715,6 +736,8 @@ private:
     const int DEAUTH_REASON_PASSPHRASE_MISMACH        = 2;
 
     std::chrono::steady_clock::time_point state_time_stamp_timeout;
+    // Deadline for the Wi-Fi HAL backend (pWHM) to become reachable again in WPA_ATTACH.
+    std::chrono::steady_clock::time_point m_hal_backend_wait_deadline;
     int state_attempts;
     bool reassociation = false;
 

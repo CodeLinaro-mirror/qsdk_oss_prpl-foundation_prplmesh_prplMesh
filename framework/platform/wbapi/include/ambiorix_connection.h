@@ -215,6 +215,16 @@ public:
     int get_signal_fd();
 
     /**
+     * @brief Check whether the bus peer is still connected.
+     *
+     * The bus socket stays open on our side after the peer (for example pWHM) exits, so a
+     * cached connection can be dead while get_fd() still returns a valid descriptor.
+     *
+     * @return true when the connection has a bus context whose socket is not hung up.
+     */
+    bool is_alive();
+
+    /**
      * @brief Subscribe for event for a given object.
      *
      * @param[in] object_path: path to object.

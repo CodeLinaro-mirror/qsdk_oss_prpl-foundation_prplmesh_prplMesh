@@ -51,6 +51,10 @@
 #include <bpl/bpl_cfg.h>
 #include <bpl/bpl_err.h>
 
+#if defined(USE_PRPLMESH_WHM)
+#include "ambiorix_connection_manager.h"
+#endif
+
 #include <algorithm>
 #include <cerrno>
 #include <set>
@@ -1575,33 +1579,28 @@ bool BackhaulManager::handle_backhaul_connect()
                     beerocks::EventLoop::EventHandlers ext_events_handlers{
                         .name = "sta_hal_ext_events",
                         .on_read =
-                            [radio_info](int fd, EventLoop &loop) {
+                            [this, radio_info](int fd, EventLoop &loop) {
                                 if (!radio_info->sta_wlan_hal->process_ext_events(fd)) {
                                     LOG(ERROR) << "process_ext_events(" << fd << ") failed!";
-                                    return false;
+                                    // Handlers of fd are still registered: the helper
+                                    // removes them and restarts the backhaul instead of
+                                    // killing the event loop thread.
+                                    return handle_sta_hal_connection_lost(radio_info, fd,
+                                                                          "read failed", false);
                                 }
                                 return true;
                             },
                         .on_write = nullptr,
                         .on_disconnect =
-                            [radio_info](int fd, EventLoop &loop) {
-                                LOG(ERROR) << "sta_hal_ext_events disconnected! on fd " << fd;
-                                auto it = std::find(radio_info->sta_hal_ext_events.begin(),
-                                                    radio_info->sta_hal_ext_events.end(), fd);
-                                if (it != radio_info->sta_hal_ext_events.end()) {
-                                    *it = beerocks::net::FileDescriptor::invalid_descriptor;
-                                }
-                                return false;
+                            [this, radio_info](int fd, EventLoop &loop) {
+                                // The event loop already removed the handlers of fd.
+                                return handle_sta_hal_connection_lost(radio_info, fd,
+                                                                      "disconnected", true);
                             },
                         .on_error =
-                            [radio_info](int fd, EventLoop &loop) {
-                                LOG(ERROR) << "sta_hal_ext_events error! on fd " << fd;
-                                auto it = std::find(radio_info->sta_hal_ext_events.begin(),
-                                                    radio_info->sta_hal_ext_events.end(), fd);
-                                if (it != radio_info->sta_hal_ext_events.end()) {
-                                    *it = beerocks::net::FileDescriptor::invalid_descriptor;
-                                }
-                                return false;
+                            [this, radio_info](int fd, EventLoop &loop) {
+                                return handle_sta_hal_connection_lost(radio_info, fd, "error",
+                                                                      true);
                             },
                     };
                     for (auto &ext_event_fd : candidate_fds) {
@@ -2460,6 +2459,8 @@ bool BackhaulManager::backhaul_fsm_wireless(bool &skip_select)
         }
         state_time_stamp_timeout =
             std::chrono::steady_clock::now() + std::chrono::seconds(WPA_ATTACH_TIMEOUT_SECONDS);
+        m_hal_backend_wait_deadline = std::chrono::steady_clock::now() +
+                                      std::chrono::seconds(HAL_BACKEND_WAIT_TIMEOUT_SECONDS);
         FSM_MOVE_STATE(WPA_ATTACH);
         break;
     }
@@ -2478,6 +2479,28 @@ bool BackhaulManager::backhaul_fsm_wireless(bool &skip_select)
 
             // Create a HAL instance if doesn't exists
             if (!radio_info->sta_wlan_hal) {
+
+#if defined(USE_PRPLMESH_WHM)
+                // After a pWHM restart its USP socket can still be missing or refusing
+                // connections. Creating the HAL now would either abort the whole Agent
+                // (LOG(FATAL) in base_wlan_hal_whm) or silently fall back to the main bus,
+                // so wait for the backend instead. Backend downtime is not an attach
+                // failure: the attach timeout only starts once the backend is reachable
+                // again, bounded by HAL_BACKEND_WAIT_TIMEOUT_SECONDS.
+                if (!beerocks::wbapi::AmbiorixConnectionManager::is_bus_reachable(
+                        AMBIORIX_PWHM_USP_BACKEND_URI)) {
+                    auto backend_probe_time = std::chrono::steady_clock::now();
+                    LOG(WARNING) << "Wi-Fi HAL backend " << AMBIORIX_PWHM_USP_BACKEND_URI
+                                 << " is not reachable yet, waiting before attaching "
+                                 << radio_info->sta_iface;
+                    if (backend_probe_time < m_hal_backend_wait_deadline) {
+                        state_time_stamp_timeout =
+                            backend_probe_time + std::chrono::seconds(WPA_ATTACH_TIMEOUT_SECONDS);
+                    }
+                    success = false;
+                    break;
+                }
+#endif
 
                 bwl::hal_conf_t hal_conf;
 
@@ -2527,18 +2550,15 @@ bool BackhaulManager::backhaul_fsm_wireless(bool &skip_select)
                             },
                         .on_write = nullptr,
                         .on_disconnect =
-                            [radio_info](int fd, EventLoop &loop) {
-                                LOG(ERROR) << "sta_hal_int_events disconnected! on fd " << fd;
-                                radio_info->sta_hal_int_events =
-                                    beerocks::net::FileDescriptor::invalid_descriptor;
-                                return false;
+                            [this, radio_info](int fd, EventLoop &loop) {
+                                // The event loop already removed the handlers of fd.
+                                return handle_sta_hal_connection_lost(radio_info, fd,
+                                                                      "disconnected", true);
                             },
                         .on_error =
-                            [radio_info](int fd, EventLoop &loop) {
-                                LOG(ERROR) << "sta_hal_int_events error! on fd " << fd;
-                                radio_info->sta_hal_int_events =
-                                    beerocks::net::FileDescriptor::invalid_descriptor;
-                                return false;
+                            [this, radio_info](int fd, EventLoop &loop) {
+                                return handle_sta_hal_connection_lost(radio_info, fd, "error",
+                                                                      true);
                             },
                     };
 
@@ -2564,33 +2584,28 @@ bool BackhaulManager::backhaul_fsm_wireless(bool &skip_select)
                     beerocks::EventLoop::EventHandlers ext_events_handlers{
                         .name = "sta_hal_ext_events",
                         .on_read =
-                            [radio_info](int fd, EventLoop &loop) {
+                            [this, radio_info](int fd, EventLoop &loop) {
                                 if (!radio_info->sta_wlan_hal->process_ext_events(fd)) {
                                     LOG(ERROR) << "process_ext_events(" << fd << ") failed!";
-                                    return false;
+                                    // Handlers of fd are still registered: the helper
+                                    // removes them and restarts the backhaul instead of
+                                    // killing the event loop thread.
+                                    return handle_sta_hal_connection_lost(radio_info, fd,
+                                                                          "read failed", false);
                                 }
                                 return true;
                             },
                         .on_write = nullptr,
                         .on_disconnect =
-                            [radio_info](int fd, EventLoop &loop) {
-                                LOG(ERROR) << "sta_hal_ext_events disconnected! on fd " << fd;
-                                auto it = std::find(radio_info->sta_hal_ext_events.begin(),
-                                                    radio_info->sta_hal_ext_events.end(), fd);
-                                if (it != radio_info->sta_hal_ext_events.end()) {
-                                    *it = beerocks::net::FileDescriptor::invalid_descriptor;
-                                }
-                                return false;
+                            [this, radio_info](int fd, EventLoop &loop) {
+                                // The event loop already removed the handlers of fd.
+                                return handle_sta_hal_connection_lost(radio_info, fd,
+                                                                      "disconnected", true);
                             },
                         .on_error =
-                            [radio_info](int fd, EventLoop &loop) {
-                                LOG(ERROR) << "sta_hal_ext_events error! on fd " << fd;
-                                auto it = std::find(radio_info->sta_hal_ext_events.begin(),
-                                                    radio_info->sta_hal_ext_events.end(), fd);
-                                if (it != radio_info->sta_hal_ext_events.end()) {
-                                    *it = beerocks::net::FileDescriptor::invalid_descriptor;
-                                }
-                                return false;
+                            [this, radio_info](int fd, EventLoop &loop) {
+                                return handle_sta_hal_connection_lost(radio_info, fd, "error",
+                                                                      true);
                             },
                     };
                     for (auto &ext_event_fd : radio_info->sta_hal_ext_events) {
@@ -5304,6 +5319,50 @@ bool BackhaulManager::apply_qos_management_settings()
         }
     }
 
+    return true;
+}
+
+bool BackhaulManager::handle_sta_hal_connection_lost(
+    const std::shared_ptr<beerocks::BackhaulManager::sRadioInfo> &radio_info, int fd,
+    const char *reason, bool fd_removed_by_loop)
+{
+    LOG(ERROR) << "sta HAL event socket of " << radio_info->sta_iface << " " << reason << " on fd "
+               << fd << " (Wi-Fi HAL backend restarted?), state " << FSM_CURR_STATE_STR;
+
+    if (fd_removed_by_loop) {
+        // The event loop already dropped this fd; forget it so that clear_radio_handlers()
+        // does not try to remove it a second time.
+        if (radio_info->sta_hal_int_events == fd) {
+            radio_info->sta_hal_int_events = beerocks::net::FileDescriptor::invalid_descriptor;
+        }
+        auto it = std::find(radio_info->sta_hal_ext_events.begin(),
+                            radio_info->sta_hal_ext_events.end(), fd);
+        if (it != radio_info->sta_hal_ext_events.end()) {
+            *it = beerocks::net::FileDescriptor::invalid_descriptor;
+        }
+    }
+
+    // The remaining descriptors belong to the same dead HAL connection: stop watching them
+    // now. The HAL instance itself is destroyed by the RESTART state.
+    clear_radio_handlers(radio_info);
+
+    if (FSM_IS_IN_STATE(RESTART) || FSM_IS_IN_STATE(STOPPED)) {
+        LOG(DEBUG) << "Backhaul already restarting or stopped, nothing more to do";
+        return true;
+    }
+
+    // Same recovery as Event::Terminating (wpa_supplicant gone): tear the backhaul down and
+    // let the FSM re-create the HAL, re-associate and re-onboard. A HAL backend restart is
+    // not a backhaul connection failure, so stop_on_failure_attempts is left untouched and
+    // the Agent can never end up in STOPPED because of it.
+    platform_notify_error(bpl::eErrorCode::BH_WPA_SUPPLICANT_TERMINATED,
+                          "sta HAL control connection lost");
+    if (FSM_IS_IN_STATE(OPERATIONAL) || FSM_IS_IN_STATE(CONNECTED)) {
+        m_teardown_fronthaul_on_disconnect = true;
+    }
+    FSM_MOVE_STATE(RESTART);
+
+    // Returning true keeps the backhaul event loop (and with it the Agent) alive.
     return true;
 }
 
