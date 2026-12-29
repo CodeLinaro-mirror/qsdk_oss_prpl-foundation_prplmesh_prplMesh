@@ -641,15 +641,16 @@ bool ieee1905_task::update_al_in_dm(const sMacAddr &al_mac)
             const auto &neighbor_mac = neighbor_entry.first;
             auto &neighbor_dm_path   = neighbor_entry.second;
 
+            // NeighborInterfaceId never changes, so set it only on a new instance. If that fails,
+            // dm_path removes the instance and the next update adds it again.
             if (!neighbor_dm_path) {
-                neighbor_dm_path = iface.dm_path.add_instance(".NonIEEE1905Neighbor");
-                if (!neighbor_dm_path) {
+                auto dm_path = iface.dm_path.add_instance(".NonIEEE1905Neighbor");
+                if (!dm_path || !dm_path.set(NeighborInterfaceId, neighbor_mac)) {
                     ok = false;
                     continue;
                 }
+                neighbor_dm_path = std::move(dm_path);
             }
-
-            ok &= neighbor_dm_path.set(NeighborInterfaceId, neighbor_mac);
         }
 
         for (auto &neighbor_entry : iface.ieee1905_neighbors) {
