@@ -882,6 +882,7 @@ TEST_F(IEEE1905TaskTest, topology_response_keeps_bridging_tuple_path_for_same_in
     ieee1905_1::CmduMessageRx second_topology_rx(m_rx_buffer, sizeof(m_rx_buffer));
     ASSERT_TRUE(build_topology_response_cmdu(al_mac, second_topology_rx, second_packet));
     ASSERT_TRUE(m_task->handle_ieee1905_1_msg(al_mac, second_topology_rx));
+    advance_time(std::chrono::seconds(1));
 
     const auto &al = m_database->ieee1905_network->al.at(al_mac);
     ASSERT_EQ(1, al.bridging_tuples.size());
@@ -916,6 +917,7 @@ TEST_F(IEEE1905TaskTest, topology_response_recreates_bridging_tuple_when_interfa
     ieee1905_1::CmduMessageRx second_topology_rx(m_rx_buffer, sizeof(m_rx_buffer));
     ASSERT_TRUE(build_topology_response_cmdu(al_mac, second_topology_rx, second_packet));
     ASSERT_TRUE(m_task->handle_ieee1905_1_msg(al_mac, second_topology_rx));
+    advance_time(std::chrono::seconds(1));
 
     const auto &al = m_database->ieee1905_network->al.at(al_mac);
     ASSERT_EQ(1, al.bridging_tuples.size());
@@ -953,6 +955,7 @@ TEST_F(IEEE1905TaskTest, topology_response_materializes_added_bridging_tuple_in_
     ieee1905_1::CmduMessageRx second_topology_rx(m_rx_buffer, sizeof(m_rx_buffer));
     ASSERT_TRUE(build_topology_response_cmdu(al_mac, second_topology_rx, second_packet));
     ASSERT_TRUE(m_task->handle_ieee1905_1_msg(al_mac, second_topology_rx));
+    advance_time(std::chrono::seconds(1));
 
     const auto &al = m_database->ieee1905_network->al.at(al_mac);
     ASSERT_EQ(2, al.bridging_tuples.size());
@@ -1139,6 +1142,7 @@ TEST_F(IEEE1905TaskTest, link_metric_response_updates_and_replaces_interface_lin
     ASSERT_TRUE(build_link_metric_response_cmdu(first_link_metric_rx, remote_al_mac, m_local_al_mac,
                                                 {tx_pair1}, {rx_pair1}));
     ASSERT_TRUE(m_task->handle_ieee1905_1_msg(remote_al_mac, first_link_metric_rx));
+    advance_time(std::chrono::seconds(1));
 
     auto &remote_al = m_database->ieee1905_network->al[remote_al_mac];
     const sRef first_ref{m_local_al_mac, neighbor_if1_mac};
@@ -1192,6 +1196,7 @@ TEST_F(IEEE1905TaskTest, link_metric_response_updates_and_replaces_interface_lin
     ASSERT_TRUE(build_link_metric_response_cmdu(second_link_metric_rx, remote_al_mac,
                                                 m_local_al_mac, {tx_pair2}, {rx_pair2}));
     ASSERT_TRUE(m_task->handle_ieee1905_1_msg(remote_al_mac, second_link_metric_rx));
+    advance_time(std::chrono::seconds(1));
 
     const sRef second_ref{m_local_al_mac, neighbor_if2_mac};
     ASSERT_EQ(0, remote_al.interfaces[remote_if_mac].links.count(first_ref));
@@ -1264,6 +1269,7 @@ TEST_F(IEEE1905TaskTest, topology_response_preserves_existing_interface_links)
     ASSERT_TRUE(build_link_metric_response_cmdu(link_metric_rx, remote_al_mac, m_local_al_mac,
                                                 {tx_pair}, {rx_pair}));
     ASSERT_TRUE(m_task->handle_ieee1905_1_msg(remote_al_mac, link_metric_rx));
+    advance_time(std::chrono::seconds(1));
 
     auto &remote_al = m_database->ieee1905_network->al[remote_al_mac];
     const sRef link_ref{m_local_al_mac, neighbor_if_mac};
@@ -1278,6 +1284,7 @@ TEST_F(IEEE1905TaskTest, topology_response_preserves_existing_interface_links)
     ieee1905_1::CmduMessageRx next_topology_rx(m_rx_buffer, sizeof(m_rx_buffer));
     ASSERT_TRUE(build_topology_response_cmdu(remote_al_mac, next_topology_rx, remote_packet));
     ASSERT_TRUE(m_task->handle_ieee1905_1_msg(remote_al_mac, next_topology_rx));
+    advance_time(std::chrono::seconds(1));
 
     ASSERT_EQ(1, remote_al.interfaces[remote_if_mac].links.count(link_ref));
     EXPECT_EQ(link_path, remote_al.interfaces[remote_if_mac].links.at(link_ref).dm_path.path);
@@ -1734,6 +1741,7 @@ TEST_F(IEEE1905TaskTest, topology_response_move_ieee1905_neighbor_between_interf
     ieee1905_1::CmduMessageRx n1_topology_on_if2(m_rx_buffer, sizeof(m_rx_buffer));
     ASSERT_TRUE(build_topology_response_cmdu(n1_al_mac, n1_topology_on_if2, n1_packet));
     ASSERT_TRUE(m_task->handle_ieee1905_1_msg(n1_al_mac, n1_topology_on_if2));
+    advance_time(std::chrono::seconds(1));
 
     ASSERT_EQ(0, n1_db.interfaces[if1_mac].ieee1905_neighbors.count(nn_al_mac));
     ASSERT_EQ(1, n1_db.interfaces[if2_mac].ieee1905_neighbors.count(nn_al_mac));
@@ -1783,6 +1791,7 @@ TEST_F(IEEE1905TaskTest, topology_response_moves_neighbor_between_non_1905_and_i
     ieee1905_1::CmduMessageRx n1_ieee1905_topology_rx(m_rx_buffer, sizeof(m_rx_buffer));
     ASSERT_TRUE(build_topology_response_cmdu(n1_al_mac, n1_ieee1905_topology_rx, ieee1905_packet));
     ASSERT_TRUE(m_task->handle_ieee1905_1_msg(n1_al_mac, n1_ieee1905_topology_rx));
+    advance_time(std::chrono::seconds(1));
 
     ASSERT_EQ(0, n1_db.interfaces[n1_iface_if_mac].non_1905_neighbors.count(moving_mac));
     ASSERT_EQ(1, n1_db.interfaces[n1_iface_if_mac].ieee1905_neighbors.count(moving_mac));
