@@ -40,6 +40,7 @@ constexpr std::chrono::seconds ieee1905_task::topology_response_timeout;
 constexpr std::chrono::seconds ieee1905_task::higher_layer_response_timeout;
 constexpr std::chrono::seconds ieee1905_task::periodic_topology_requery_interval;
 constexpr std::chrono::seconds ieee1905_task::link_metric_response_requery_delay_guard;
+constexpr std::chrono::seconds ieee1905_task::dm_update_interval;
 
 template <typename Tuple> static auto unwrap(Tuple &&result)
 {
@@ -232,6 +233,10 @@ void ieee1905_task::work()
 
     for (const auto &al_mac : higher_layer_timeouts) {
         handle_higher_layer_timeout(al_mac);
+    }
+
+    for (auto &entry : m_als) {
+        flush_al_dm(entry.first, entry.second);
     }
 
     enum class QueryType { TOPOLOGY, HIGHER_LAYER, LINK_METRIC };
@@ -758,6 +763,13 @@ void ieee1905_task::complete_remote_al(const sMacAddr &al_mac)
 
     if (!ensure_al_in_dm(al_mac)) {
         LOG(ERROR) << "Failed to materialize AL " << al_mac << " in DM";
+    } else {
+        // The whole AL is written, so the next write waits for the interval
+        auto al_it = m_als.find(al_mac);
+        if (al_it != m_als.end()) {
+            al_it->second.dm_update_pending = false;
+            al_it->second.next_dm_update    = now() + dm_update_interval;
+        }
     }
 
     status_pending.count_down();
@@ -851,6 +863,22 @@ static auto reachable_from(const db::ieee1905_network_db::ALMap &db_als,
     }
 
     return reachable;
+}
+
+void ieee1905_task::flush_al_dm(const sMacAddr &al_mac, AL &al)
+{
+    if (!al.dm_update_pending) {
+        return;
+    }
+
+    const auto current_time = now();
+    if (current_time < al.next_dm_update) {
+        return;
+    }
+
+    al.dm_update_pending = false;
+    al.next_dm_update    = current_time + dm_update_interval;
+    update_al_in_dm(al_mac);
 }
 
 void ieee1905_task::cleanup_orphan_als()
@@ -1126,7 +1154,8 @@ bool ieee1905_task::handle_topology_response(const sMacAddr &src_mac,
         }
     }
 
-    update_al_in_dm(al_mac);
+    al.dm_update_pending = true;
+    flush_al_dm(al_mac, al);
 
     al.first_topology_query_deadline = time_point::max();
     al.topology_response_pending.count_down();
@@ -1281,9 +1310,9 @@ bool ieee1905_task::handle_higher_layer_response(const sMacAddr &src_mac,
     }
     prev_ipv6_addresses.clear();
 
-    update_al_in_dm(al_mac);
-
-    auto &al = al_it->second;
+    auto &al             = al_it->second;
+    al.dm_update_pending = true;
+    flush_al_dm(al_mac, al);
 
     al.first_higher_layer_query_deadline = time_point::max();
     al.higher_layer_response_pending.count_down();
@@ -1461,7 +1490,8 @@ bool ieee1905_task::handle_link_metric_response(const sMacAddr &src_mac,
         iface_entry.second.links.swap(new_iface_links_it->second);
     }
 
-    update_al_in_dm(reporting_agent_al_mac);
+    al_it->second.dm_update_pending = true;
+    flush_al_dm(reporting_agent_al_mac, al_it->second);
 
     return true;
 }

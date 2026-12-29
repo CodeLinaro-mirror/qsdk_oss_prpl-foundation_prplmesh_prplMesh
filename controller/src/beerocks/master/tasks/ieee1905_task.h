@@ -98,6 +98,8 @@ public:
     static constexpr std::chrono::seconds periodic_topology_requery_interval{30};
     /** @brief to not to interfere with link metric task: */
     static constexpr std::chrono::seconds link_metric_response_requery_delay_guard{1};
+    /** @brief Minimum time between two data model writes of an AL's responses. */
+    static constexpr std::chrono::seconds dm_update_interval{1};
     /**
      * @brief Construct and initialize the ieee1905_task.
      *
@@ -147,9 +149,17 @@ protected:
         time_point last_higher_layer_activity = time_point::max();
         /** Last time a Link Metric Query was sent or Response was handled. */
         time_point last_link_metric_activity = time_point::min();
+
+        /** A handled Topology, Higher Layer or Link Metric Response isn't in the data model yet. */
+        bool dm_update_pending = false;
+        /** Earliest time of the next data model write of a response. */
+        time_point next_dm_update = time_point::min();
     };
 
-    /** @brief Task main loop: handles timeouts and sends periodic queries. */
+    /**
+     * @brief Task main loop: handles timeouts, writes pending responses to the data model and sends
+     * periodic queries.
+     */
     void work() override;
 
     /**
@@ -253,6 +263,16 @@ protected:
      * @return true on success, false otherwise
      */
     bool update_al_in_dm(const sMacAddr &al_mac);
+
+    /**
+     * @brief Write the pending responses of an AL to the data model.
+     *
+     * Writes at most once per \ref dm_update_interval; work() writes the last pending one.
+     *
+     * @param al_mac target AL MAC address
+     * @param al     sidecar data of the AL
+     */
+    void flush_al_dm(const sMacAddr &al_mac, AL &al);
 
     /**
      * @brief Remove ALs which are no longer reachable from the local AL.
