@@ -24,6 +24,7 @@
 #include <tlvf/ieee_1905_1/tlvNon1905neighborDeviceList.h>
 #include <tlvf/ieee_1905_1/tlvReceiverLinkMetric.h>
 #include <tlvf/ieee_1905_1/tlvTransmitterLinkMetric.h>
+#include <tlvf/wfa_map/tlvClientAssociationEvent.h>
 
 #include <ambiorix_impl.h>
 #include <ambiorix_runtime.h>
@@ -56,7 +57,7 @@ struct FakeIEEE1905QuerySender : son::IEEE1905QuerySender {
     bool send_topology_query(const sMacAddr &dest_mac, ieee1905_1::CmduMessageTx &) override
     {
         topology_queries.push_back(dest_mac);
-        return true;
+        return !fail_topology_queries;
     }
 
     bool send_higher_layer_query(const sMacAddr &dest_mac, ieee1905_1::CmduMessageTx &) override
@@ -71,6 +72,7 @@ struct FakeIEEE1905QuerySender : son::IEEE1905QuerySender {
         return true;
     }
 
+    bool fail_topology_queries = false;
     std::deque<sMacAddr> topology_queries;
     std::deque<sMacAddr> higher_layer_queries;
     std::deque<sMacAddr> link_metric_queries;
@@ -329,6 +331,39 @@ protected:
                     return false;
                 }
             }
+        }
+
+        if (!m_cmdu_tx->finalize()) {
+            return false;
+        }
+
+        std::copy_n(m_tx_buffer, m_cmdu_tx->getMessageLength(), m_rx_buffer);
+        return cmdu_rx.parse();
+    }
+
+    bool build_topology_notification_cmdu(const sMacAddr &al_mac,
+                                          ieee1905_1::CmduMessageRx &cmdu_rx,
+                                          bool association_event = true)
+    {
+        if (!m_cmdu_tx->create(0, ieee1905_1::eMessageType::TOPOLOGY_NOTIFICATION_MESSAGE)) {
+            return false;
+        }
+
+        auto al_mac_tlv = m_cmdu_tx->addClass<ieee1905_1::tlvAlMacAddress>();
+        if (!al_mac_tlv) {
+            return false;
+        }
+        al_mac_tlv->mac() = al_mac;
+
+        if (association_event) {
+            auto association_tlv = m_cmdu_tx->addClass<wfa_map::tlvClientAssociationEvent>();
+            if (!association_tlv) {
+                return false;
+            }
+            association_tlv->client_mac() = tlvf::mac_from_string("aa:bb:cc:dd:ee:01");
+            association_tlv->bssid()      = al_mac;
+            association_tlv->association_event() =
+                wfa_map::tlvClientAssociationEvent::eAssociationEvent::CLIENT_HAS_JOINED_THE_BSS;
         }
 
         if (!m_cmdu_tx->finalize()) {
@@ -650,6 +685,20 @@ protected:
     {
         while (amxp_signal_read() == 0)
             ;
+    }
+
+    void handle_topology_response(const sMacAddr &al_mac)
+    {
+        ieee1905_1::CmduMessageRx topology_rx(m_rx_buffer, sizeof(m_rx_buffer));
+        ASSERT_TRUE(build_topology_response_cmdu(al_mac, topology_rx));
+        ASSERT_TRUE(m_task->handle_ieee1905_1_msg(al_mac, topology_rx));
+    }
+
+    void handle_topology_notification(const sMacAddr &al_mac, bool association_event = true)
+    {
+        ieee1905_1::CmduMessageRx notification_rx(m_rx_buffer, sizeof(m_rx_buffer));
+        ASSERT_TRUE(build_topology_notification_cmdu(al_mac, notification_rx, association_event));
+        ASSERT_TRUE(m_task->handle_ieee1905_1_msg(al_mac, notification_rx));
     }
 
     void advance_time(std::chrono::seconds delta)
@@ -1321,6 +1370,141 @@ TEST_F(IEEE1905TaskTest, periodic_topology_query_is_sent_after_interval_from_las
 
     advance_time(std::chrono::seconds(1));
     EXPECT_TRUE(topology_query_sent_to(m_local_al_mac));
+}
+
+TEST_F(IEEE1905TaskTest, topology_notifications_during_pending_query_lead_to_one_more_query)
+{
+    handle_topology_response(m_local_al_mac);
+    clear_sent_queries();
+
+    handle_topology_notification(m_local_al_mac);
+    EXPECT_EQ(1U, m_query_sender->topology_queries.size());
+
+    handle_topology_notification(m_local_al_mac);
+    handle_topology_notification(m_local_al_mac);
+    handle_topology_notification(m_local_al_mac);
+    m_task->work();
+    EXPECT_EQ(1U, m_query_sender->topology_queries.size());
+
+    handle_topology_response(m_local_al_mac);
+    m_task->work();
+    m_task->work();
+    EXPECT_EQ(2U, m_query_sender->topology_queries.size());
+}
+
+TEST_F(IEEE1905TaskTest, lost_topology_response_releases_pending_query_after_timeout)
+{
+    handle_topology_response(m_local_al_mac);
+    clear_sent_queries();
+
+    handle_topology_notification(m_local_al_mac);
+    handle_topology_notification(m_local_al_mac);
+    EXPECT_EQ(1U, m_query_sender->topology_queries.size());
+
+    advance_time(son::ieee1905_task::topology_response_timeout - std::chrono::seconds(1));
+    EXPECT_EQ(1U, m_query_sender->topology_queries.size());
+
+    advance_time(std::chrono::seconds(1));
+    EXPECT_EQ(2U, m_query_sender->topology_queries.size());
+}
+
+TEST_F(IEEE1905TaskTest, topology_query_request_event_is_handled_only_for_known_al)
+{
+    handle_topology_response(m_local_al_mac);
+    clear_sent_queries();
+
+    son::ieee1905_task::sTopologyQueryRequestEvent request{m_local_al_mac, false};
+    m_task->handle_event(son::ieee1905_task::TOPOLOGY_QUERY_REQUESTED, &request);
+    EXPECT_TRUE(request.handled);
+    EXPECT_EQ(1U, m_query_sender->topology_queries.size());
+
+    request.handled = false;
+    m_task->handle_event(son::ieee1905_task::TOPOLOGY_QUERY_REQUESTED, &request);
+    EXPECT_TRUE(request.handled);
+    EXPECT_EQ(1U, m_query_sender->topology_queries.size());
+
+    son::ieee1905_task::sTopologyQueryRequestEvent unknown_request{
+        tlvf::mac_from_string("aa:bb:cc:dd:ee:92"), false};
+    m_task->handle_event(son::ieee1905_task::TOPOLOGY_QUERY_REQUESTED, &unknown_request);
+    EXPECT_FALSE(unknown_request.handled);
+    EXPECT_EQ(1U, m_query_sender->topology_queries.size());
+}
+
+TEST_F(IEEE1905TaskTest, failed_topology_query_is_sent_again_after_timeout)
+{
+    handle_topology_response(m_local_al_mac);
+    clear_sent_queries();
+
+    m_query_sender->fail_topology_queries = true;
+    son::ieee1905_task::sTopologyQueryRequestEvent request{m_local_al_mac, false};
+    m_task->handle_event(son::ieee1905_task::TOPOLOGY_QUERY_REQUESTED, &request);
+    EXPECT_EQ(1U, m_query_sender->topology_queries.size());
+
+    m_query_sender->fail_topology_queries = false;
+    advance_time(son::ieee1905_task::topology_response_timeout);
+    EXPECT_EQ(2U, m_query_sender->topology_queries.size());
+}
+
+TEST_F(IEEE1905TaskTest, notification_during_remote_discovery_is_queried_at_timeout)
+{
+    const auto remote_al_mac = tlvf::mac_from_string("aa:bb:cc:dd:ee:36");
+
+    sTopologyResponsePacket local_packet;
+    local_packet.ieee1905_neighbors[m_local_al_mac] = {remote_al_mac};
+    ieee1905_1::CmduMessageRx local_topology_rx(m_rx_buffer, sizeof(m_rx_buffer));
+    ASSERT_TRUE(build_topology_response_cmdu(m_local_al_mac, local_topology_rx, local_packet));
+    ASSERT_TRUE(m_task->handle_ieee1905_1_msg(m_local_al_mac, local_topology_rx));
+    clear_sent_queries();
+
+    // The first response is lost, but the notification asks for one more query
+    handle_topology_notification(remote_al_mac);
+    EXPECT_FALSE(topology_query_sent_to(remote_al_mac));
+
+    advance_time(son::ieee1905_task::topology_response_timeout);
+    EXPECT_TRUE(topology_query_sent_to(remote_al_mac));
+
+    // Without a response to that one either, the AL is given up
+    clear_sent_queries();
+    advance_time(son::ieee1905_task::topology_response_timeout);
+    EXPECT_FALSE(topology_query_sent_to(remote_al_mac));
+    son::ieee1905_task::sTopologyQueryRequestEvent request{remote_al_mac, false};
+    m_task->handle_event(son::ieee1905_task::TOPOLOGY_QUERY_REQUESTED, &request);
+    EXPECT_FALSE(request.handled);
+}
+
+TEST_F(IEEE1905TaskTest, failed_query_during_remote_discovery_is_sent_again_at_timeout)
+{
+    const auto remote_al_mac = tlvf::mac_from_string("aa:bb:cc:dd:ee:37");
+
+    sTopologyResponsePacket local_packet;
+    local_packet.ieee1905_neighbors[m_local_al_mac] = {remote_al_mac};
+    ieee1905_1::CmduMessageRx local_topology_rx(m_rx_buffer, sizeof(m_rx_buffer));
+    ASSERT_TRUE(build_topology_response_cmdu(m_local_al_mac, local_topology_rx, local_packet));
+    ASSERT_TRUE(m_task->handle_ieee1905_1_msg(m_local_al_mac, local_topology_rx));
+
+    // The first response is lost, and the query the notification asks for fails to send
+    handle_topology_notification(remote_al_mac);
+    m_query_sender->fail_topology_queries = true;
+    advance_time(son::ieee1905_task::topology_response_timeout);
+    clear_sent_queries();
+
+    m_query_sender->fail_topology_queries = false;
+    advance_time(son::ieee1905_task::topology_response_timeout);
+    EXPECT_TRUE(topology_query_sent_to(remote_al_mac));
+}
+
+TEST_F(IEEE1905TaskTest, notification_without_association_event_is_queried_only_without_easymesh)
+{
+    handle_topology_response(m_local_al_mac);
+    clear_sent_queries();
+
+    // topology_task requests this query in EasyMesh modes
+    handle_topology_notification(m_local_al_mac, false);
+    EXPECT_EQ(0U, m_query_sender->topology_queries.size());
+
+    m_database->config.management_mode = BPL_MGMT_MODE_NOT_MULTIAP;
+    handle_topology_notification(m_local_al_mac, false);
+    EXPECT_EQ(1U, m_query_sender->topology_queries.size());
 }
 
 TEST_F(IEEE1905TaskTest, periodic_link_metric_query_is_sent_immediately_and_then_rearmed)
