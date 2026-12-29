@@ -50,6 +50,9 @@ create_transport_message(Type type, std::initializer_list<messages::Message::Fra
     case messages::Type::DuplicateCmduNotificationMessage:
         return std::unique_ptr<messages::DuplicateCmduNotificationMessage>{
             new messages::DuplicateCmduNotificationMessage(frame)};
+    case messages::Type::MessagesDroppedNotificationMessage:
+        return std::unique_ptr<messages::MessagesDroppedNotificationMessage>{
+            new messages::MessagesDroppedNotificationMessage(frame)};
     default:
         LOG(WARNING) << "Received unknown message type: " << int(type);
         return std::unique_ptr<messages::Message>{new messages::Message(Type::Invalid, frame)};

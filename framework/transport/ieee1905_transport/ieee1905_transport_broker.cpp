@@ -12,6 +12,7 @@
 #include <tlvf/ieee_1905_1/tlvVendorSpecific.h>
 
 // System
+#include <algorithm>
 #include <cerrno>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
@@ -37,9 +38,39 @@ static bool is_restricted_type(uint32_t type)
     return false;
 }
 
+/**
+ * @brief Write as much of the buffers as the socket takes now, without blocking.
+ *
+ * @param [in] fd Socket to write to.
+ * @param [in] iov Buffers to write.
+ * @param [in] iov_count Number of buffers.
+ *
+ * @return Number of bytes written, or -1 on error.
+ */
+static ssize_t write_available(int fd, iovec *iov, size_t iov_count)
+{
+    msghdr msg{};
+    msg.msg_iov    = iov;
+    msg.msg_iovlen = iov_count;
+
+    ssize_t written;
+    do {
+        written = sendmsg(fd, &msg, MSG_DONTWAIT | MSG_NOSIGNAL);
+    } while (written < 0 && errno == EINTR);
+
+    if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+        return 0;
+    }
+
+    LOG_IF(written < 0, ERROR) << "Failed writing to FD (" << fd << "): " << strerror(errno);
+    return written;
+}
+
 //////////////////////////////////////////////////////////////////////////////
 /////////////////////////// Broker Implementation ////////////////////////////
 //////////////////////////////////////////////////////////////////////////////
+
+constexpr std::chrono::seconds BrokerServer::pending_message_timeout;
 
 BrokerServer::BrokerServer(std::shared_ptr<SocketServer> server_socket,
                            std::shared_ptr<EventLoop> event_loop)
@@ -100,6 +131,7 @@ bool BrokerServer::stop() { return m_event_loop->remove_handlers(m_server_socket
 bool BrokerServer::publish(const messages::Message &msg)
 {
     messages::SubscribeMessage::MsgType msg_opcode;
+    sMacAddr src = {};
 
     switch (messages::Type(msg.type())) {
     // External message
@@ -109,6 +141,7 @@ bool BrokerServer::publish(const messages::Message &msg)
                            .vendor_specific = 0,
                            .reserved        = 0,
                            .type            = cmdu_msg.metadata()->msg_type};
+        std::copy_n(cmdu_msg.metadata()->src, sizeof(src.oct), src.oct);
     } break;
     // Internal messages
     default: {
@@ -129,27 +162,69 @@ bool BrokerServer::publish(const messages::Message &msg)
         return true;
     }
 
-    // Send the message to subscribed FDs. A failed complete write may have left a partial frame on
-    // the stream, so disconnect that subscriber before any later message can corrupt framing.
+    // Only the last frame is written, so it has to hold the whole message
+    if (msg.header().len != msg.frame().len()) {
+        LOG(ERROR) << "Message with type " << msg.type() << " has more than one frame";
+        return false;
+    }
+
+    // Send the message to subscribed FDs. Disconnecting a subscriber changes the subscriptions, so
+    // do it after the loop.
     std::vector<std::shared_ptr<Socket>> failed_sockets;
     for (auto soc : types_set_it->second) {
         LOG(DEBUG) << "Sending message with type (0x" << std::hex << msg_opcode.value << std::dec
                    << ") to FD (" << soc->getSocketFd() << ")";
 
-        if (!messages::send_transport_message(*soc, msg)) {
-            LOG(ERROR) << "Failed sending message with type (0x" << std::hex << msg_opcode.value
-                       << std::dec << ") to FD (" << soc->getSocketFd() << ")";
+        if (!flush_pending_message(soc)) {
             failed_sockets.push_back(std::move(soc));
+            continue;
+        }
+
+        auto pending_it = m_pending_messages.find(soc);
+        if (pending_it == m_pending_messages.end()) {
+            if (!send_message(soc, msg)) {
+                LOG(ERROR) << "Failed sending message with type (0x" << std::hex << msg_opcode.value
+                           << std::dec << ") to FD (" << soc->getSocketFd() << ")";
+                failed_sockets.push_back(std::move(soc));
+            }
+            continue;
+        }
+
+        // The previous message is still pending, so this one can only be dropped
+        if (m_dropped_notification_subscribers.find(soc) ==
+            m_dropped_notification_subscribers.end()) {
+            LOG(ERROR) << "FD (" << soc->getSocketFd()
+                       << ") hasn't read its pending message, can't send message with type (0x"
+                       << std::hex << msg_opcode.value << std::dec << ")";
+            failed_sockets.push_back(std::move(soc));
+            continue;
+        }
+
+        LOG(WARNING) << "Dropping message with type (0x" << std::hex << msg_opcode.value << std::dec
+                     << ") from " << src << " for FD (" << soc->getSocketFd() << ")";
+
+        auto &pending = pending_it->second;
+        if (std::any_of(pending.dropped.begin(), pending.dropped.end(), [&](const auto &entry) {
+                return entry.type.value == msg_opcode.value && entry.src == src;
+            })) {
+            continue;
+        }
+        if (pending.dropped.size() <
+            messages::MessagesDroppedNotificationMessage::MAX_DROPPED_MESSAGES) {
+            pending.dropped.push_back({msg_opcode, src});
+        } else if (std::any_of(
+                       pending.dropped.begin(), pending.dropped.end(),
+                       [&](const auto &entry) { return entry.type.value == msg_opcode.value; })) {
+            pending.dropped_overflow = true;
+        } else {
+            pending.dropped_unlisted_type = true;
         }
     }
 
     for (auto &soc : failed_sockets) {
-        auto fd = soc->getSocketFd();
-        LOG(WARNING) << "Disconnecting FD (" << fd << ") after transport write failure";
-        socket_disconnected(soc);
-        if (shutdown(fd, SHUT_RDWR) != 0 && errno != ENOTCONN) {
-            LOG(ERROR) << "Failed shutting down FD (" << fd << "): " << strerror(errno);
-        }
+        LOG(WARNING) << "Disconnecting FD (" << soc->getSocketFd()
+                     << ") after transport write failure";
+        disconnect(soc);
     }
 
     // A failed subscriber has been isolated. Publishing to it must not prevent the caller from
@@ -264,6 +339,13 @@ bool BrokerServer::handle_subscribe(std::shared_ptr<Socket> sd,
             // Add the Socket to the list of this type subscriptions
             m_type_to_soc[msg_type.value].insert(sd);
 
+            // Dropped-message notifications stay enabled until the client disconnects
+            if (msg_type.bits.internal &&
+                msg_type.bits.type ==
+                    uint32_t(messages::Type::MessagesDroppedNotificationMessage)) {
+                m_dropped_notification_subscribers.insert(sd);
+            }
+
             // Unsubscribe
         } else {
             // Delete the type from the list of this Socket subscriptions
@@ -309,47 +391,157 @@ bool BrokerServer::socket_connected()
     }
 
     // Add the newly accepted socket into the poll
+    if (!register_socket_handlers(new_socket, false)) {
+        LOG(ERROR) << "Failed adding new socket into the poll!";
+        return false;
+    }
+
+    return true;
+}
+
+bool BrokerServer::register_socket_handlers(const std::shared_ptr<Socket> &sd, bool write_pending)
+{
     EventLoop::EventHandlers handlers{
         // Handlers name
         .name = {},
 
         // Handle incoming data
         .on_read =
-            [new_socket, this](int fd, EventLoop &loop) {
+            [sd, this](int fd, EventLoop &loop) {
                 bool fatal_error = false;
-                if (!handle_msg(new_socket, &fatal_error) && fatal_error) {
+                if (!handle_msg(sd, &fatal_error) && fatal_error) {
                     LOG(ERROR) << "Shutting down FD (" << fd << ") after message handling failure";
-                    socket_disconnected(new_socket);
-                    if (shutdown(fd, SHUT_RDWR) != 0 && errno != ENOTCONN) {
-                        LOG(ERROR) << "Failed shutting down FD (" << fd << "): " << strerror(errno);
-                    }
+                    disconnect(sd);
+                    return true;
+                }
+
+                // The event loop doesn't call on_write for a readable socket, so write here too
+                if (!flush_pending_message(sd)) {
+                    disconnect(sd);
                 }
                 return true;
             },
 
-        // Not implemented
+        // Set below if a message is pending
         .on_write = nullptr,
 
         // Remove the socket on disconnections or errors
         .on_disconnect =
-            [new_socket, this](int fd, EventLoop &loop) {
+            [sd, this](int fd, EventLoop &loop) {
                 // NOTE: Do NOT stop the broker on errors...
-                socket_disconnected(new_socket);
+                socket_disconnected(sd);
                 return true;
             },
         .on_error =
-            [new_socket, this](int fd, EventLoop &loop) {
+            [sd, this](int fd, EventLoop &loop) {
                 // NOTE: Do NOT stop the broker on errors...
-                socket_disconnected(new_socket);
+                socket_disconnected(sd);
                 return true;
             },
     };
-    if (!m_event_loop->register_handlers(new_socket->getSocketFd(), handlers)) {
-        LOG(ERROR) << "Failed adding new socket into the poll!";
+
+    if (write_pending) {
+        handlers.on_write = [sd, this](int fd, EventLoop &loop) {
+            if (!flush_pending_message(sd)) {
+                disconnect(sd);
+            }
+            return true;
+        };
+    }
+
+    return m_event_loop->register_handlers(sd->getSocketFd(), handlers);
+}
+
+bool BrokerServer::send_message(const std::shared_ptr<Socket> &sd, const messages::Message &msg)
+{
+    auto header = msg.header();
+    auto frame  = msg.frame();
+    iovec iov[] = {{.iov_base = &header, .iov_len = sizeof(header)},
+                   {.iov_base = frame.data(), .iov_len = frame.len()}};
+
+    auto written = write_available(sd->getSocketFd(), iov, sizeof(iov) / sizeof(iov[0]));
+    if (written < 0) {
         return false;
     }
 
-    return true;
+    const size_t size = sizeof(header) + frame.len();
+    if (size_t(written) == size) {
+        return true;
+    }
+
+    // Keep the rest until the client reads again
+    LOG(WARNING) << "FD (" << sd->getSocketFd() << ") took " << written << " of " << size
+                 << " bytes, keeping the rest pending";
+    auto header_bytes = reinterpret_cast<const uint8_t *>(&header);
+    std::vector<uint8_t> data(header_bytes, header_bytes + sizeof(header));
+    data.insert(data.end(), frame.data(), frame.data() + frame.len());
+    data.erase(data.begin(), data.begin() + written);
+
+    auto &pending    = m_pending_messages[sd];
+    pending.data     = std::move(data);
+    pending.deadline = std::chrono::steady_clock::now() + m_pending_message_timeout;
+
+    // Wait for the socket to become writable
+    m_event_loop->remove_handlers(sd->getSocketFd());
+    return register_socket_handlers(sd, true);
+}
+
+bool BrokerServer::flush_pending_message(const std::shared_ptr<Socket> &sd)
+{
+    auto pending_it = m_pending_messages.find(sd);
+    if (pending_it == m_pending_messages.end()) {
+        return true;
+    }
+
+    auto &pending = pending_it->second;
+    auto fd       = sd->getSocketFd();
+    if (std::chrono::steady_clock::now() >= pending.deadline) {
+        LOG(ERROR) << "FD (" << fd << ") didn't read its pending message in time";
+        return false;
+    }
+
+    iovec iov    = {.iov_base = pending.data.data(), .iov_len = pending.data.size()};
+    auto written = write_available(fd, &iov, 1);
+    if (written < 0) {
+        return false;
+    }
+
+    pending.data.erase(pending.data.begin(), pending.data.begin() + written);
+    if (!pending.data.empty()) {
+        return true;
+    }
+
+    messages::MessagesDroppedNotificationMessage notification;
+    auto metadata           = notification.metadata();
+    metadata->overflow      = pending.dropped_overflow;
+    metadata->unlisted_type = pending.dropped_unlisted_type;
+    metadata->dropped_count = pending.dropped.size();
+    std::copy(pending.dropped.begin(), pending.dropped.end(), metadata->dropped);
+    m_pending_messages.erase(pending_it);
+
+    // Stop waiting for the socket to become writable
+    m_event_loop->remove_handlers(fd);
+    if (!register_socket_handlers(sd, false)) {
+        return false;
+    }
+
+    if (metadata->dropped_count == 0 && !metadata->overflow) {
+        return true;
+    }
+
+    LOG(WARNING) << "Notifying FD (" << fd << ") of " << int(metadata->dropped_count)
+                 << " dropped messages"
+                 << (metadata->overflow || metadata->unlisted_type ? " and more" : "");
+    return send_message(sd, notification);
+}
+
+void BrokerServer::disconnect(const std::shared_ptr<Socket> &sd)
+{
+    auto fd = sd->getSocketFd();
+    socket_disconnected(sd);
+    if (shutdown(fd, SHUT_RDWR) != 0 && errno != ENOTCONN) {
+        LOG(ERROR) << "Failed shutting down FD (" << fd << "): " << strerror(errno);
+    }
 }
 
 bool BrokerServer::socket_disconnected(std::shared_ptr<Socket> sd)
@@ -366,6 +558,8 @@ bool BrokerServer::socket_disconnected(std::shared_ptr<Socket> sd)
     }
 
     m_read_states.erase(sd);
+    m_pending_messages.erase(sd);
+    m_dropped_notification_subscribers.erase(sd);
 
     return true;
 }

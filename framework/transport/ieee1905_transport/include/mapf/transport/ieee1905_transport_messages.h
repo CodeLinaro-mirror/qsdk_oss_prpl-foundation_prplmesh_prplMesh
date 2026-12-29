@@ -47,6 +47,7 @@ enum class Type {
     AlMacAddressConfigurationMessage     = 6,
     VlanConfigurationRequestMessage      = 7,
     DuplicateCmduNotificationMessage     = 8,
+    MessagesDroppedNotificationMessage   = 9,
 };
 // Enum AutoPrint generated code snippet begining- DON'T EDIT!
 // clang-format off
@@ -61,6 +62,7 @@ static const char *Type_str(Type enum_value) {
     case Type::AlMacAddressConfigurationMessage:     return "Type::AlMacAddressConfigurationMessage";
     case Type::VlanConfigurationRequestMessage:      return "Type::VlanConfigurationRequestMessage";
     case Type::DuplicateCmduNotificationMessage:     return "Type::DuplicateCmduNotificationMessage";
+    case Type::MessagesDroppedNotificationMessage:   return "Type::MessagesDroppedNotificationMessage";
     }
     static std::string out_str = std::to_string(int(enum_value));
     return out_str.c_str();
@@ -528,6 +530,72 @@ public:
         os << "  message_id         : " << std::hex << std::setfill('0') << std::setw(4)
            << m->message_id << std::endl;
         os << "  fragment_id        : " << std::dec << int(m->fragment_id) << std::endl;
+
+        return os;
+    }
+};
+
+/**
+ * Sent by the broker to a subscriber of this type once it writes a message the subscriber didn't
+ * read at once. Lists the messages for that subscriber dropped meanwhile.
+ */
+class MessagesDroppedNotificationMessage : public Message {
+    static const uint8_t kVersion = 0;
+
+public:
+    /**
+     * Maximal number of different dropped messages in one notification
+     */
+    static constexpr uint8_t MAX_DROPPED_MESSAGES = 32;
+
+    struct DroppedMessage {
+        SubscribeMessage::MsgType type; // type as used in subscriptions
+        sMacAddr src = {};              // source of a CMDU, zero for an internal message
+    };
+
+    struct Metadata {
+        uint8_t version       = kVersion;
+        uint8_t overflow      = 0; // more messages of the listed types were dropped than listed
+        uint8_t unlisted_type = 0; // a message of a type not listed was dropped too
+        uint8_t dropped_count = 0;
+        DroppedMessage dropped[MAX_DROPPED_MESSAGES];
+    };
+
+    explicit MessagesDroppedNotificationMessage(std::initializer_list<Frame> frames = {})
+        : Message(Type::MessagesDroppedNotificationMessage, frames)
+    {
+        // maximum one frame is allowed (if none are given we will allocate one below)
+        mapf_assert(this->frames().size() <= 1);
+
+        if (this->frames().empty()) {
+            Message::Frame frame(sizeof(Metadata));
+            Add(frame);
+        } else if (this->frames().back().len() < sizeof(Metadata)) {
+            this->frames().back().set_size(sizeof(Metadata));
+        }
+    }
+
+    Metadata *metadata() const
+    {
+        mapf_assert(!frames().empty());
+
+        return reinterpret_cast<Metadata *>(frames().back().data());
+    };
+
+    virtual std::ostream &print(std::ostream &os) const override
+    {
+        Message::print(os);
+
+        Metadata *m = metadata();
+        os << " metadata:" << std::endl;
+        os << "  version       : " << (unsigned)m->version << std::endl;
+        os << "  overflow      : " << (unsigned)m->overflow << std::endl;
+        os << "  unlisted_type : " << (unsigned)m->unlisted_type << std::endl;
+        os << "  dropped_count : " << (unsigned)m->dropped_count << std::endl;
+        for (int i = 0; i < m->dropped_count && i < MAX_DROPPED_MESSAGES; i++) {
+            os << "  dropped       : 0x" << std::hex << m->dropped[i].type.value << std::dec
+               << " from " << m->dropped[i].src << std::endl;
+        }
 
         return os;
     }
