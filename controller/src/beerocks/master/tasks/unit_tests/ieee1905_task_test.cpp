@@ -736,6 +736,34 @@ TEST_F(IEEE1905TaskTest, update_al_in_dm_materializes_interface_and_non_1905_nei
               read_interface_param(m_local_al_mac, iface_mac, "InterfaceId"));
 }
 
+TEST_F(IEEE1905TaskTest, repeated_topology_response_does_not_rewrite_non_1905_neighbor)
+{
+    const auto non_1905_neighbor = tlvf::mac_from_string("aa:bb:cc:dd:ee:f1");
+
+    sTopologyResponsePacket packet;
+    packet.non_1905_neighbors[m_local_al_mac] = {non_1905_neighbor};
+
+    ieee1905_1::CmduMessageRx first_rx(m_rx_buffer, sizeof(m_rx_buffer));
+    ASSERT_TRUE(build_topology_response_cmdu(m_local_al_mac, first_rx, packet));
+    ASSERT_TRUE(m_task->handle_ieee1905_1_msg(m_local_al_mac, first_rx));
+    EXPECT_EQ(tlvf::mac_to_string(non_1905_neighbor),
+              read_non_1905_neighbor_param(m_local_al_mac, m_local_al_mac, non_1905_neighbor,
+                                           "NeighborInterfaceId"));
+
+    // Mark the parameter, so that a second write would show
+    const auto &path = m_database->ieee1905_network->al.at(m_local_al_mac)
+                           .interfaces.at(m_local_al_mac)
+                           .non_1905_neighbors.at(non_1905_neighbor)
+                           .path;
+    ASSERT_TRUE(m_ambiorix->set(path, "NeighborInterfaceId", std::string("unchanged")));
+
+    ieee1905_1::CmduMessageRx second_rx(m_rx_buffer, sizeof(m_rx_buffer));
+    ASSERT_TRUE(build_topology_response_cmdu(m_local_al_mac, second_rx, packet));
+    ASSERT_TRUE(m_task->handle_ieee1905_1_msg(m_local_al_mac, second_rx));
+    EXPECT_EQ("unchanged", read_non_1905_neighbor_param(m_local_al_mac, m_local_al_mac,
+                                                        non_1905_neighbor, "NeighborInterfaceId"));
+}
+
 TEST_F(IEEE1905TaskTest,
        topology_response_materializes_wireless_interface_network_membership_and_role)
 {

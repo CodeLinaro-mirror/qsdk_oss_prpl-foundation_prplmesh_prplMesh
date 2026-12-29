@@ -35,6 +35,11 @@ std::unique_ptr<beerocks::nbapi::AmbiorixTrans> dummy_transaction(const std::str
     return std::make_unique<beerocks::nbapi::AmbiorixTransDummy>();
 }
 
+std::unique_ptr<beerocks::nbapi::AmbiorixTrans> failed_transaction(const std::string &)
+{
+    return nullptr;
+}
+
 constexpr auto g_assoc_event_path = DATAELEMENTS_ROOT_DM ".AssociationEvent.AssociationEventData";
 constexpr auto g_device_path      = DATAELEMENTS_ROOT_DM ".Network.Device";
 constexpr auto g_controller_data_model_path = "config/odl/controller.odl";
@@ -1362,6 +1367,57 @@ TEST_F(DbTestRadio1Sta1, test_dhcp_v6_lease_sta)
     //execute test
     EXPECT_TRUE(
         m_db->set_sta_dhcp_v6_lease(tlvf::mac_from_string(g_client_mac), host_name, ip_addr));
+}
+
+TEST_F(DbTestInterface1, add_neighbor_sets_parameters_only_once)
+{
+    const auto neighbor_path = g_interface_path_1 + ".Neighbor";
+    const auto neighbor_mac  = tlvf::mac_from_string("46:55:66:77:00:51");
+
+    EXPECT_CALL(*m_ambiorix, add_instance(neighbor_path)).WillOnce(Return(neighbor_path + ".1"));
+    EXPECT_CALL(*m_ambiorix, create_transaction(neighbor_path + ".1"))
+        .WillOnce(Invoke(dummy_transaction));
+
+    EXPECT_TRUE(m_db->add_neighbor(tlvf::mac_from_string(g_bridge_mac),
+                                   tlvf::mac_from_string(g_interface_mac_1), neighbor_mac, false));
+    EXPECT_TRUE(m_db->add_neighbor(tlvf::mac_from_string(g_bridge_mac),
+                                   tlvf::mac_from_string(g_interface_mac_1), neighbor_mac, false));
+}
+
+TEST_F(DbTestInterface1, add_neighbor_adds_instance_again_after_failed_write)
+{
+    const auto neighbor_path = g_interface_path_1 + ".Neighbor";
+    const auto neighbor_mac  = tlvf::mac_from_string("46:55:66:77:00:51");
+
+    EXPECT_CALL(*m_ambiorix, add_instance(neighbor_path))
+        .WillOnce(Return(neighbor_path + ".1"))
+        .WillOnce(Return(neighbor_path + ".2"));
+    EXPECT_CALL(*m_ambiorix, create_transaction(neighbor_path + ".1"))
+        .WillOnce(Invoke(failed_transaction));
+    EXPECT_CALL(*m_ambiorix, remove_instance(neighbor_path, 1)).WillOnce(Return(true));
+    EXPECT_CALL(*m_ambiorix, create_transaction(neighbor_path + ".2"))
+        .WillOnce(Invoke(dummy_transaction));
+
+    EXPECT_FALSE(m_db->add_neighbor(tlvf::mac_from_string(g_bridge_mac),
+                                    tlvf::mac_from_string(g_interface_mac_1), neighbor_mac, false));
+    EXPECT_TRUE(m_db->add_neighbor(tlvf::mac_from_string(g_bridge_mac),
+                                   tlvf::mac_from_string(g_interface_mac_1), neighbor_mac, false));
+}
+
+TEST_F(DbTestInterface1, add_neighbor_keeps_instance_if_removal_fails)
+{
+    const auto neighbor_path = g_interface_path_1 + ".Neighbor";
+    const auto neighbor_mac  = tlvf::mac_from_string("46:55:66:77:00:51");
+
+    EXPECT_CALL(*m_ambiorix, add_instance(neighbor_path)).WillOnce(Return(neighbor_path + ".1"));
+    EXPECT_CALL(*m_ambiorix, create_transaction(neighbor_path + ".1"))
+        .WillOnce(Invoke(failed_transaction));
+    EXPECT_CALL(*m_ambiorix, remove_instance(neighbor_path, 1)).WillOnce(Return(false));
+
+    EXPECT_FALSE(m_db->add_neighbor(tlvf::mac_from_string(g_bridge_mac),
+                                    tlvf::mac_from_string(g_interface_mac_1), neighbor_mac, false));
+    EXPECT_TRUE(m_db->add_neighbor(tlvf::mac_from_string(g_bridge_mac),
+                                   tlvf::mac_from_string(g_interface_mac_1), neighbor_mac, false));
 }
 
 TEST_F(DbTestInterface1, test_interface_1_creation)
