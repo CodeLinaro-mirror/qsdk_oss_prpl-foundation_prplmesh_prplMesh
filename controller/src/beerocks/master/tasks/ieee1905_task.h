@@ -88,6 +88,14 @@ public:
     enum eEventType {
         /** Sent when IEEE1905.Network.Enable changes; payload is a bool*. */
         IEEE1905_NETWORK_ENABLE_CHANGED = 1,
+        /** Sent to request a Topology Query; payload is a sTopologyQueryRequestEvent*. */
+        TOPOLOGY_QUERY_REQUESTED = 2,
+    };
+
+    /** @brief Payload of the TOPOLOGY_QUERY_REQUESTED event. */
+    struct sTopologyQueryRequestEvent {
+        sMacAddr al_mac; ///< AL to query.
+        bool handled;    ///< Set to true if this task took over the query.
     };
 
     /** @brief Maximum time to wait for the first Topology Response after sending a query. */
@@ -143,6 +151,10 @@ protected:
 
         /** Last time a Topology Query was sent or Response was handled. */
         time_point last_topology_activity = time_point::max();
+        /** No other Topology Query is sent until then, while a Response is expected. */
+        time_point topology_query_deadline = time_point::min();
+        /** Another Topology Query was requested while one was pending, or failed to send. */
+        bool topology_query_requested = false;
         /** Last time a Higher Layer Query was sent or Response was handled. */
         time_point last_higher_layer_activity = time_point::max();
         /** Last time a Link Metric Query was sent or Response was handled. */
@@ -219,9 +231,23 @@ protected:
     void complete_remote_al(const sMacAddr &al_mac);
 
     /**
+     * @brief Send a Topology Query to an AL unless one is already pending.
+     *
+     * A query requested while another one is pending is sent by work() once the
+     * response arrives or the pending query times out. So is a query that failed to send.
+     *
+     * @param al_mac target AL MAC address
+     * @param al     sidecar data of the AL
+     *
+     * @return true if the query was sent or deferred, false if sending failed
+     */
+    bool query_topology(const sMacAddr &al_mac, AL &al);
+
+    /**
      * @brief Handle expiry of the first-Topology-Response deadline for an AL.
      *
-     * Removes the AL from \ref m_als if no response was received.
+     * Removes the AL from \ref m_als if no response was received, unless a query was requested
+     * meanwhile. That query is sent and the deadline extended.
      *
      * @param al_mac timed-out device AL MAC address
      */
@@ -299,7 +325,7 @@ protected:
     /**
      * @brief Process an IEEE1905 Topology Notification message.
      *
-     * Triggers an immediate Topology Query to the notifying AL.
+     * Requests a Topology Query to the notifying AL (see \ref query_topology).
      *
      * @param src_mac  source MAC address
      * @param cmdu_rx  received CMDU

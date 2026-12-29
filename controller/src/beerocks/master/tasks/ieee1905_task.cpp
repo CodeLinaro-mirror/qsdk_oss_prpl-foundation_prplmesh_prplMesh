@@ -9,6 +9,7 @@
 #include "ieee1905_task.h"
 
 #include <bcl/network/network_utils.h>
+#include <bpl/bpl_cfg.h>
 #include <tlvf/ieee_1905_1/tlv1905NeighborDevice.h>
 #include <tlvf/ieee_1905_1/tlv1905ProfileVersion.h>
 #include <tlvf/ieee_1905_1/tlvAlMacAddress.h>
@@ -234,6 +235,16 @@ void ieee1905_task::work()
         handle_higher_layer_timeout(al_mac);
     }
 
+    // Send the Topology Queries requested while another one was pending or that failed to send
+    for (auto &entry : m_als) {
+        const auto &al_mac = entry.first;
+        auto &al           = entry.second;
+        if (al.topology_query_requested && current_time >= al.topology_query_deadline &&
+            !query_topology(al_mac, al)) {
+            LOG(ERROR) << "Failed to send topology query to " << al_mac;
+        }
+    }
+
     enum class QueryType { TOPOLOGY, HIGHER_LAYER, LINK_METRIC };
 
     const sMacAddr *query_dst = nullptr;
@@ -277,7 +288,7 @@ void ieee1905_task::work()
     bool sent = false;
     switch (query_type) {
     case QueryType::TOPOLOGY:
-        sent = query_sender->send_topology_query(*query_dst, cmdu_tx);
+        sent = query_topology(*query_dst, m_als[*query_dst]);
         break;
     case QueryType::HIGHER_LAYER:
         sent = query_sender->send_higher_layer_query(*query_dst, cmdu_tx);
@@ -364,8 +375,7 @@ bool ieee1905_task::start_local_al_discovery()
     });
 
     al.first_topology_query_deadline = start + topology_response_timeout;
-    al.last_topology_activity        = start;
-    if (!query_sender->send_topology_query(al_mac, cmdu_tx)) {
+    if (!query_topology(al_mac, al)) {
         LOG(ERROR) << "Failed to send topology query to " << al_mac;
         return false;
     }
@@ -398,11 +408,10 @@ bool ieee1905_task::start_remote_al_discovery(const sMacAddr &al_mac)
     const auto start                     = now();
     al.first_topology_query_deadline     = start + topology_response_timeout;
     al.first_higher_layer_query_deadline = start + higher_layer_response_timeout;
-    al.last_topology_activity            = start;
     al.last_higher_layer_activity        = start;
 
     bool ret = true;
-    if (!query_sender->send_topology_query(al_mac, cmdu_tx)) {
+    if (!query_topology(al_mac, al)) {
         LOG(ERROR) << "Failed to send topology query to " << al_mac;
         ret = false;
     }
@@ -763,6 +772,22 @@ void ieee1905_task::complete_remote_al(const sMacAddr &al_mac)
     status_pending.count_down();
 }
 
+bool ieee1905_task::query_topology(const sMacAddr &al_mac, AL &al)
+{
+    const auto current_time = now();
+    if (current_time < al.topology_query_deadline) {
+        al.topology_query_requested = true;
+        return true;
+    }
+
+    al.topology_query_deadline = current_time + topology_response_timeout;
+    al.last_topology_activity  = current_time;
+
+    // If sending fails, try again once the deadline passes
+    al.topology_query_requested = !query_sender->send_topology_query(al_mac, cmdu_tx);
+    return !al.topology_query_requested;
+}
+
 void ieee1905_task::handle_topology_timeout(const sMacAddr &al_mac)
 {
     auto al_it = m_als.find(al_mac);
@@ -770,7 +795,7 @@ void ieee1905_task::handle_topology_timeout(const sMacAddr &al_mac)
         return;
     }
 
-    const auto &al = al_it->second;
+    auto &al = al_it->second;
     if (al.first_topology_query_deadline == time_point::max()) {
         return;
     }
@@ -781,6 +806,16 @@ void ieee1905_task::handle_topology_timeout(const sMacAddr &al_mac)
     if (al_mac == database.get_local_bridge_mac()) {
         m_als.erase(al_it);
         start_local_al_discovery();
+        return;
+    }
+
+    // Send the query requested meanwhile, or try a failed one again, and wait for its response
+    // before giving up on the AL
+    if (al.topology_query_requested) {
+        if (!query_topology(al_mac, al)) {
+            LOG(ERROR) << "Failed to send topology query to " << al_mac;
+        }
+        al.first_topology_query_deadline = al.topology_query_deadline;
         return;
     }
 
@@ -884,18 +919,36 @@ void ieee1905_task::cleanup_orphan_als()
 
 void ieee1905_task::handle_event(int event_type, void *obj)
 {
-    if (event_type != IEEE1905_NETWORK_ENABLE_CHANGED) {
-        return;
-    }
-
     if (!obj) {
-        LOG(ERROR) << "enable changed event without payload";
+        LOG(ERROR) << "event " << event_type << " without payload";
         return;
     }
 
-    auto enabled = *static_cast<bool *>(obj);
-    LOG(INFO) << IEEE1905_ROOT_DM << ".Network.Enable changed to " << enabled;
-    set_ieee1905_network_enabled(enabled);
+    switch (event_type) {
+    case IEEE1905_NETWORK_ENABLE_CHANGED: {
+        auto enabled = *static_cast<bool *>(obj);
+        LOG(INFO) << IEEE1905_ROOT_DM << ".Network.Enable changed to " << enabled;
+        set_ieee1905_network_enabled(enabled);
+        break;
+    }
+    case TOPOLOGY_QUERY_REQUESTED: {
+        auto request = static_cast<sTopologyQueryRequestEvent *>(obj);
+        auto al_it   = m_als.find(request->al_mac);
+        if (!database.ieee1905_network || al_it == m_als.end()) {
+            break;
+        }
+
+        request->handled = true;
+        if (!query_topology(request->al_mac, al_it->second)) {
+            LOG(ERROR) << "Failed to send topology query to " << request->al_mac;
+        }
+        break;
+    }
+    default: {
+        LOG(DEBUG) << "Message handler doesn't exist for event type " << event_type;
+        break;
+    }
+    }
 }
 
 bool ieee1905_task::handle_topology_response(const sMacAddr &src_mac,
@@ -1130,7 +1183,8 @@ bool ieee1905_task::handle_topology_response(const sMacAddr &src_mac,
 
     al.first_topology_query_deadline = time_point::max();
     al.topology_response_pending.count_down();
-    al.last_topology_activity = now();
+    al.last_topology_activity  = now();
+    al.topology_query_deadline = time_point::min();
 
     return true;
 }
@@ -1491,16 +1545,15 @@ bool ieee1905_task::handle_topology_notification(const sMacAddr &src_mac,
         return false;
     }
 
-    // this is a microoptimization to not to duplicate topology queries when we're sure we would
+    // In EasyMesh modes, topology_task requests the query for a notification without Client
+    // Association Event TLV through TOPOLOGY_QUERY_REQUESTED, so don't request it twice
     auto client_association_event_tlv = cmdu_rx.getClass<wfa_map::tlvClientAssociationEvent>();
-    if (!client_association_event_tlv && database.get_agent(al_mac)) {
-        LOG(DEBUG) << "Skipping topology query for known agent " << al_mac
-                   << " on topology notification without Client Association Event TLV";
+    if (!client_association_event_tlv &&
+        database.config.management_mode != BPL_MGMT_MODE_NOT_MULTIAP) {
         return true;
     }
 
-    al_it->second.last_topology_activity = now();
-    if (!query_sender->send_topology_query(al_mac, cmdu_tx)) {
+    if (!query_topology(al_mac, al_it->second)) {
         LOG(ERROR) << "Failed to send topology query to " << al_mac;
         return false;
     }

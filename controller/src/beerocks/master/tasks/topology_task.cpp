@@ -15,6 +15,7 @@
 #include "btm_request_task.h"
 #include "client_steering_task.h"
 #include "dhcp_task.h"
+#include "ieee1905_task.h"
 
 #include <bcl/beerocks_wifi_channel.h>
 #include <beerocks/tlvf/beerocks_message_1905_vs.h>
@@ -1026,7 +1027,18 @@ bool topology_task::handle_topology_notification(const sMacAddr &src_mac,
     // TOPOLOGY_QUERY_MESSAGE to figure out what has changed on the topology.
     auto client_association_event_tlv = cmdu_rx.getClass<wfa_map::tlvClientAssociationEvent>();
     if (!client_association_event_tlv) {
-        LOG(INFO) << "wfa_map::tlvClientAssociationEvent not found, sending TOPOLOGY_QUERY_MESSAGE";
+        LOG(INFO)
+            << "wfa_map::tlvClientAssociationEvent not found, requesting TOPOLOGY_QUERY_MESSAGE";
+
+        // ieee1905_task keeps at most one query per AL pending, so let it send the query
+        ieee1905_task::sTopologyQueryRequestEvent request{src_mac, false};
+        auto ieee1905_task_id = database.get_ieee1905_task_id();
+        if (tasks.is_task_running(ieee1905_task_id)) {
+            tasks.push_event(ieee1905_task_id, ieee1905_task::TOPOLOGY_QUERY_REQUESTED, &request);
+        }
+        if (request.handled) {
+            return true;
+        }
 
         return son_actions::send_topology_query_msg(src_mac, cmdu_tx, database);
     }
