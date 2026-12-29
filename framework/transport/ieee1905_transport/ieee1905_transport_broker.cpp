@@ -232,6 +232,13 @@ bool BrokerServer::handle_subscribe(std::shared_ptr<Socket> sd,
         return false;
     }
 
+    // The message has room for MAX_SUBSCRIBE_TYPES types only
+    if (msg.metadata()->msg_types_count > messages::SubscribeMessage::MAX_SUBSCRIBE_TYPES) {
+        LOG(ERROR) << "Subscribe message contains too many types: "
+                   << int(msg.metadata()->msg_types_count);
+        return false;
+    }
+
     // Iterate over the message types and subscribe/unsubscribe
     bool subscribe = msg.metadata()->type == messages::SubscribeMessage::ReqType::SUBSCRIBE;
     std::stringstream log_types;
