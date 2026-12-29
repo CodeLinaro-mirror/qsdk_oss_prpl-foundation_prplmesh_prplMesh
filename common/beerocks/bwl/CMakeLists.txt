@@ -303,4 +303,31 @@ if (BUILD_TESTS)
     install(TARGETS ${TEST_PROJECT_NAME} DESTINATION tests)
     add_test(NAME ${TEST_PROJECT_NAME} COMMAND $<TARGET_FILE:${TEST_PROJECT_NAME}>)
 
+    # Separate executable: its fake Ambiorix bus differs from the one of whm_vap_refresh_test,
+    # and it overrides symbols of the shared wbapi library.
+    if(BWL_TYPE STREQUAL "WHM" AND BUILD_SHARED_LIBS)
+        set(SENSING_TEST_PROJECT_NAME ${PROJECT_NAME}_sensing_unit_tests)
+        add_executable(${SENSING_TEST_PROJECT_NAME}
+            ${MODULE_PATH}/sensing/agent_sensing.cpp
+            ${MODULE_PATH}/unit_tests/agent_sensing_test.cpp
+        )
+        if (COVERAGE)
+            set_target_properties(${SENSING_TEST_PROJECT_NAME} PROPERTIES COMPILE_FLAGS "--coverage -fPIC -O0")
+            set_target_properties(${SENSING_TEST_PROJECT_NAME} PROPERTIES LINK_FLAGS "--coverage")
+        endif()
+        target_include_directories(${SENSING_TEST_PROJECT_NAME}
+            PRIVATE
+                ${PLATFORM_INCLUDE_DIR}
+                $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../../../framework/platform/bpl/include>
+                $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+                $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/sensing>
+                $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../../../agent/src/beerocks/slave>
+        )
+        target_link_libraries(${SENSING_TEST_PROJECT_NAME} bcl elpp ${BWL_LIBS})
+        target_link_libraries(${SENSING_TEST_PROJECT_NAME} gtest_main gmock)
+        install(TARGETS ${SENSING_TEST_PROJECT_NAME} DESTINATION tests)
+        add_test(NAME ${SENSING_TEST_PROJECT_NAME}
+            COMMAND $<TARGET_FILE:${SENSING_TEST_PROJECT_NAME}>)
+    endif()
+
 endif()

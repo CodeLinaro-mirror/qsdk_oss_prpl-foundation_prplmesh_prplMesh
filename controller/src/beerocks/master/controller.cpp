@@ -5522,1038 +5522,1067 @@ void Controller::notify_dpp_bootstrapping_trigger(const std::string &reason)
     m_task_pool.push_event(m_dpp_onboarding_task_id, dpp_onboarding_task::BOOTSTRAP_TRIGGERED,
                            new std::string(reason));
 
-bool Controller::send_layer3_path_setup_request(const std::string &dest_ip, uint16_t dest_port,
-                                                bool add_path, const sMacAddr &agent_mac,
-                                                bool use_udp)
-{
-    LOG(DEBUG) << "ash: starting send_layer3_path_setup_request add_path =" << add_path;
-    LOG(DEBUG) << "ash:NBAPI SetupLayer3Path  agent_mac=" << agent_mac << "dest ip:" << dest_ip
-               << " port=" << dest_port << " add=" << (add_path ? "yes" : "no");
-    son_actions::start_layer3_path_setup_task(database, cmdu_tx, m_task_pool, dest_ip, dest_port,
-                                              add_path, agent_mac, use_udp);
-    return true;
-}
-
-bool Controller::send_sensing_exchange_request(
-    uint32_t exchange_id, bool add_exchange, uint8_t exchange_type, uint16_t sensing_period,
-    uint16_t sensing_bandwidth, uint16_t sensing_ntx, uint16_t sensing_nrx, uint32_t data_type_mask,
-    uint8_t sensing_ltf_rep, bool measurements_requested, bool tx_mac_valid, bool rx_mac_valid,
-    const sMacAddr &tx_mac, const sMacAddr &rx_mac, const sMacAddr &agent_mac)
-{
-    LOG(DEBUG) << "send_sensing_exchange_request: exId=" << exchange_id
-               << " add=" << (add_exchange ? 1 : 0) << " type=" << int(exchange_type)
-               << " period(10TU)=" << sensing_period << " bw(MHz)=" << sensing_bandwidth
-               << " ntx=" << sensing_ntx << " nrx=" << sensing_nrx
-               << " ltf_rep=" << int(sensing_ltf_rep)
-               << " measurements_requested=" << (measurements_requested ? 1 : 0);
-
-    son_actions::start_sensing_exchange_task(
-        database, cmdu_tx, m_task_pool, exchange_id, add_exchange, exchange_type, sensing_period,
-        sensing_bandwidth, sensing_ntx, sensing_nrx, data_type_mask, sensing_ltf_rep,
-        measurements_requested, tx_mac_valid, rx_mac_valid, tx_mac, rx_mac, agent_mac);
-    return true;
-}
-
-bool Controller::trigger_scan(
-    const sMacAddr &radio_mac,
-    std::array<uint8_t, beerocks::message::SUPPORTED_CHANNELS_LENGTH> channel_pool,
-    uint8_t pool_size, int dwell_time)
-{
-    auto channel_pool_set = std::unordered_set<uint8_t>(&channel_pool[0], &channel_pool[pool_size]);
-
-    if (pool_size == 0) {
-        LOG(DEBUG) << "Scan for all channels of radio " << radio_mac;
-        if (!database.get_pool_of_all_supported_channels(channel_pool_set, radio_mac)) {
-            return false;
-        }
-    }
-    if (!database.set_channel_scan_pool(radio_mac, channel_pool_set, true)) {
-        LOG(ERROR) << "set_channel_scan_pool failed";
-        return false;
-    }
-    if (!database.set_channel_scan_dwell_time_msec(radio_mac, dwell_time, true)) {
-        LOG(ERROR) << "set_channel_scan_dwell_time_msec failed";
-        return false;
-    }
-
-    LOG(DEBUG) << "NBAPI trigger scan for radio " << radio_mac;
-
-    dynamic_channel_selection_r2_task::sSingleScanRequestEvent new_event = {};
-    new_event.radio_mac                                                  = radio_mac;
-    m_task_pool.push_event(database.get_dynamic_channel_selection_r2_task_id(),
-                           dynamic_channel_selection_r2_task::eEvent::TRIGGER_SINGLE_SCAN,
-                           &new_event);
-    return true;
-}
-
-bool Controller::trigger_set_spatial_reuse(
-    const sMacAddr &ruid, uint32_t bss_color, const bool hesiga_spr_value15_allowed,
-    const bool srg_information_valid, const bool non_srg_offset_valid, const bool psr_disallowed,
-    uint32_t non_srg_obsspd_max_offset, uint32_t srg_obsspd_min_offset,
-    uint32_t srg_obsspd_max_offset, uint64_t srg_bss_color_bitmap,
-    uint64_t srg_partial_bssid_bitmap)
-{
-    LOG(DEBUG) << "Spatial reuse parameters. BSSColor: " << bss_color
-               << ", HESIGASpatialReuseValue15Allowed: " << hesiga_spr_value15_allowed
-               << ", SRGInformationValid: " << srg_information_valid
-               << ", NonSRGOffsetValid: " << non_srg_offset_valid
-               << ", PSRDisallowed: " << psr_disallowed
-               << ", NonSRGOBSSPDMaxOffset: " << non_srg_obsspd_max_offset
-               << ", SRGOBSSPDMinOffset: " << srg_obsspd_min_offset
-               << ", SRGOBSSPDMaxOffset: " << srg_obsspd_max_offset
-               << ", SRGBSSColorBitmap: " << srg_bss_color_bitmap
-               << ", SRGPartialBSSIDBitmap: " << srg_partial_bssid_bitmap;
-
-    // Need to create CHANNEL_SELECTION_REQUEST_MESSAGE with spatial reuse and send it to the agent.
-    if (!cmdu_tx.create(0, ieee1905_1::eMessageType::CHANNEL_SELECTION_REQUEST_MESSAGE)) {
-        LOG(ERROR) << "CMDU creation of type CHANNEL_SELECTION_REQUEST_MESSAGE, has failed";
-        return false;
-    }
-
-    auto spatial_reuse_request_tlv = cmdu_tx.addClass<wfa_map::tlvSpatialReuseRequest>();
-    if (!spatial_reuse_request_tlv) {
-        LOG(ERROR) << "addClass wfa_map::tlvSpatialReuseRequest has failed";
-        return false;
-    }
-
-    spatial_reuse_request_tlv->radio_uid()        = ruid;
-    spatial_reuse_request_tlv->flags1().bss_color = bss_color;
-    spatial_reuse_request_tlv->flags2().hesiga_spatial_reuse_value15_allowed =
-        hesiga_spr_value15_allowed;
-    spatial_reuse_request_tlv->flags2().srg_information_valid = srg_information_valid;
-    spatial_reuse_request_tlv->flags2().non_srg_offset_valid  = non_srg_offset_valid;
-    spatial_reuse_request_tlv->flags2().psr_disallowed        = psr_disallowed;
-    if (non_srg_offset_valid) {
-        spatial_reuse_request_tlv->non_srg_obsspd_max_offset() = non_srg_obsspd_max_offset;
-    }
-    if (srg_information_valid) {
-        spatial_reuse_request_tlv->srg_obsspd_min_offset()    = srg_obsspd_min_offset;
-        spatial_reuse_request_tlv->srg_obsspd_max_offset()    = srg_obsspd_max_offset;
-        spatial_reuse_request_tlv->srg_bss_color_bitmap()     = srg_bss_color_bitmap;
-        spatial_reuse_request_tlv->srg_partial_bssid_bitmap() = srg_partial_bssid_bitmap;
-    }
-    for (const auto &agent : database.get_all_connected_agents()) {
-        son_actions::send_cmdu_to_agent(agent->al_mac, cmdu_tx, database);
-        LOG(DEBUG) << "send CHANNEL_SELECTION_REQUEST_MESSAGE with spatial reuse to agent with "
-                      "mac_address "
-                   << tlvf::mac_to_string(agent->al_mac);
-    }
-    return true;
-}
-
-bool Controller::trigger_vbss_creation(const sMacAddr &dest_ruid, const sMacAddr &vbssid,
-                                       const sMacAddr &client_mac, const std::string &new_bss_ssid,
-                                       const std::string &new_bss_pass)
-{
-#ifdef ENABLE_VBSS
-    vbss::sClientVBSS client_vbss = {};
-    // Can assume client is not associated since this is not called during a move
-    client_vbss.client_is_associated   = false;
-    client_vbss.client_mac             = client_mac;
-    client_vbss.current_connected_ruid = beerocks::net::network_utils::ZERO_MAC;
-    client_vbss.vbssid                 = vbssid;
-
-    return vbss::vbss_actions::create_vbss(client_vbss, dest_ruid, new_bss_ssid, new_bss_pass,
-                                           nullptr, database);
-#endif
-    LOG(ERROR) << "Failed to trigger VBSS creation! VBSS is not enabled!";
-    return false;
-}
-
-bool Controller::trigger_vbss_destruction(const sMacAddr &connected_ruid, const sMacAddr &vbssid,
-                                          const sMacAddr &client_mac,
-                                          const bool should_disassociate)
-{
-#ifdef ENABLE_VBSS
-    vbss::sClientVBSS client_vbss = {};
-    // Can assume client is associated since we are destroying a VBSS
-    client_vbss.client_is_associated   = true;
-    client_vbss.client_mac             = client_mac;
-    client_vbss.current_connected_ruid = connected_ruid;
-    client_vbss.vbssid                 = vbssid;
-
-    return vbss::vbss_actions::destroy_vbss(client_vbss, should_disassociate, database);
-#endif
-    LOG(ERROR) << "Failed to trigger VBSS destruction! VBSS is not enabled!";
-    return false;
-}
-
-bool Controller::update_agent_vbss_capabilities(const sMacAddr &agent_mac)
-{
-#ifdef ENABLE_VBSS
-    return vbss::vbss_actions::request_ap_radio_vbss_caps(agent_mac, database);
-#endif
-    LOG(ERROR) << "Failed to update VBSS capabilities! VBSS is not enabled!";
-    return false;
-}
-
-bool Controller::trigger_vbss_move(const sMacAddr &connected_ruid, const sMacAddr &dest_ruid,
-                                   const sMacAddr &vbssid, const sMacAddr &client_mac,
-                                   const std::string &new_bss_ssid, const std::string &new_bss_pass)
-{
-#ifdef ENABLE_VBSS
-    int task_id = database.get_vbss_task_id();
-    if (task_id == db::TASK_ID_NOT_FOUND) {
-        LOG(ERROR) << "Could not trigger VBSS move! VBSS Task not found!";
-        return false;
-    }
-
-    vbss::sClientVBSS client_vbss      = {};
-    client_vbss.client_is_associated   = true; // Can assume client is associated in move req
-    client_vbss.client_mac             = client_mac;
-    client_vbss.current_connected_ruid = connected_ruid;
-    client_vbss.vbssid                 = vbssid;
-
-    vbss_task::sMoveEvent move_event = {};
-    move_event.client_vbss           = client_vbss;
-    move_event.dest_ruid             = dest_ruid;
-    move_event.ssid                  = new_bss_ssid;
-    move_event.password              = new_bss_pass;
-
-    m_task_pool.push_event(task_id, vbss_task::eEventType::MOVE, &move_event);
-
-    return true;
-#endif
-    LOG(ERROR) << "Failed to trigger VBSS move! VBSS is not enabled!";
-    return false;
-}
-
-bool Controller::set_eht_operations(const sMacAddr &agent_mac_addr, const sMacAddr &radio_mac,
-                                    const sMacAddr &bssid, uint16_t bitmap)
-{
-
-    auto agent = database.m_agents.get(agent_mac_addr);
-    if (!agent) {
-        LOG(ERROR) << "Agent " << tlvf::mac_to_string(agent_mac_addr) << " not found in database";
-        return false;
-    }
-
-    auto radio = agent->radios.get(radio_mac);
-    if (!radio) {
-        LOG(ERROR) << "Radio " << tlvf::mac_to_string(radio_mac) << " not found in database";
-        return false;
-    }
-
-    auto bw = radio->wifi_channel.get_bandwidth();
-
-    if (bw == beerocks::eWiFiBandwidth::BANDWIDTH_UNKNOWN) {
-        LOG(ERROR) << "Invalid bandwidth " << bw;
-        return false;
-    }
-
-    LOG(DEBUG) << "Radio channel is " << radio->wifi_channel.get_channel() << " and bandwidth "
-               << beerocks::utils::convert_bandwidth_to_string(bw);
-
-    int num_channels =
-        beerocks::utils::count_target_bandwidth(bw, beerocks::eWiFiBandwidth::BANDWIDTH_20);
-    uint16_t max_bitmap = (1 << num_channels) - 1;
-    if (bitmap > max_bitmap) {
-        LOG(ERROR) << "Invalid bitmap " << bitmap << " for bandwidth "
-                   << beerocks::utils::convert_bandwidth_to_string(bw);
-        return false;
-    }
-
-    // Need to create CHANNEL_SELECTION_REQUEST_MESSAGE with eht operation tlv and send it to the agent.
-    if (!cmdu_tx.create(0, ieee1905_1::eMessageType::CHANNEL_SELECTION_REQUEST_MESSAGE)) {
-        LOG(ERROR) << "CMDU creation of type CHANNEL_SELECTION_REQUEST_MESSAGE, has failed";
-        return false;
-    }
-
-    auto eht_operation_tlv = cmdu_tx.addClass<wfa_map::tlvEHTOperations>();
-    if (!eht_operation_tlv) {
-        LOG(ERROR) << "addClass wfa_map::tlvEHTOperations has failed";
-        return false;
-    }
-
-    auto eht_operations_radio = eht_operation_tlv->create_radio_entries();
-    if (!eht_operations_radio) {
-        LOG(ERROR) << "Failed creating eht_operations_radio";
-        return false;
-    }
-    eht_operations_radio->ruid() = radio_mac;
-    LOG(DEBUG) << "Creating eht_operations_bss";
-
-    // eht operations tlv bss
-    auto eht_operations_bss = eht_operations_radio->create_bss_entries();
-    if (!eht_operations_bss) {
-        LOG(ERROR) << "Failed creating eht_operations_bss";
-        return false;
-    }
-
-    eht_operations_bss->bssid()                                 = bssid;
-    eht_operations_bss->flags().eht_operation_information_valid = 0;
-    eht_operations_bss->flags().disabled_subchannel_valid       = 1;
-    eht_operations_bss->disabled_subchannel_bitmap()            = bitmap;
-
-    if (!eht_operations_radio->add_bss_entries(std::move(eht_operations_bss))) {
-        LOG(ERROR) << "Failed adding BSS entry in eht operation TLV for bssid " << bssid;
-        return false;
-    }
-    if (!eht_operation_tlv->add_radio_entries(std::move(eht_operations_radio))) {
-        LOG(ERROR) << "Failed adding Radio entry in eht operation TLV for mac " << radio_mac;
-        return false;
-    }
-    son_actions::send_cmdu_to_agent(agent->al_mac, cmdu_tx, database);
-    LOG(DEBUG) << "send CHANNEL_SELECTION_REQUEST_MESSAGE with eht operation info to agent with "
-                  "mac_address "
-               << tlvf::mac_to_string(agent->al_mac);
-
-    return true;
-}
-
-void Controller::trigger_prioritization_config()
-{
-    auto ev = agent_monitoring_task::CONFIGURE_QOS;
-    m_task_pool.push_event(database.get_agent_monitoring_task_id(), ev);
-}
-
-void Controller::trigger_traffic_separation_override()
-{
-    auto ev = agent_monitoring_task::CONFIGURE_TRAFFIC_SEPARATION_OVERRIDE;
-    m_task_pool.push_event(database.get_agent_monitoring_task_id(), ev);
-}
-
-bool Controller::handle_tlv_profile2_ap_capability(std::shared_ptr<Agent> agent,
-                                                   ieee1905_1::CmduMessageRx &cmdu_rx)
-{
-    auto profile2_ap_capability_tlv = cmdu_rx.getClass<wfa_map::tlvProfile2ApCapability>();
-    if (!profile2_ap_capability_tlv) {
-        LOG(DEBUG) << "getClass wfa_map::tlvProfile2ApCapability has failed";
-        return false;
-    }
-
-    agent->max_prioritization_rules = profile2_ap_capability_tlv->max_prioritization_rules();
-    agent->byte_counter_units = static_cast<wfa_map::tlvProfile2ApCapability::eByteCounterUnits>(
-        profile2_ap_capability_tlv->capabilities_bit_field().byte_counter_units);
-    agent->prioritization_support =
-        profile2_ap_capability_tlv->capabilities_bit_field().prioritization;
-    agent->dpp_onboarding_support =
-        profile2_ap_capability_tlv->capabilities_bit_field().dpp_onboarding;
-    agent->traffic_separation_support =
-        profile2_ap_capability_tlv->capabilities_bit_field().traffic_separation;
-    agent->max_total_number_of_vids = profile2_ap_capability_tlv->max_total_number_of_vids();
-
-    LOG(DEBUG) << "Profile-2 AP Capability TLV is received:" << std::endl
-               << "The maximum total number of supported service priroritization rules: "
-               << agent->max_prioritization_rules << std::endl
-               << "The units used for byte counters: "
-               << wfa_map::tlvProfile2ApCapability::eByteCounterUnits_str(agent->byte_counter_units)
-               << std::endl
-               << "Service Prioritization support: " << agent->prioritization_support << std::endl
-               << "DPP Onboarding procedure support: " << agent->dpp_onboarding_support << std::endl
-               << "Traffic Separation support: " << agent->traffic_separation_support << std::endl
-               << "The maximum total number of supported unique VLAN IDs: "
-               << agent->max_total_number_of_vids << std::endl;
-
-    if (!database.dm_set_device_ap_capabilities(*agent)) {
-        LOG(ERROR) << "Failed to set AP capability parameters in DM for Agent" << agent->al_mac;
-        return false;
-    }
-
-    return true;
-}
-
-bool Controller::handle_tlv_profile2_cac_capabilities(Agent &agent,
-                                                      ieee1905_1::CmduMessageRx &cmdu_rx)
-{
-    auto cac_capabilities_tlv = cmdu_rx.getClass<wfa_map::tlvProfile2CacCapabilities>();
-    if (!cac_capabilities_tlv) {
-        LOG(DEBUG) << "getClass wfa_map::tlvProfile2CacCapabilities has failed";
-        return false;
-    }
-
-    LOG(DEBUG) << "Profile-2 CAC Capabilities TLV is received";
-
-    std::stringstream ss;
-
-    agent.device_info.country_code.clear();
-    agent.device_info.country_code += static_cast<char>(*cac_capabilities_tlv->country_code(0));
-    agent.device_info.country_code += static_cast<char>(*cac_capabilities_tlv->country_code(1));
-    ss << "Country code: " << agent.device_info.country_code << std::endl;
-
-    for (size_t radio_idx = 0; radio_idx < cac_capabilities_tlv->number_of_cac_radios();
-         radio_idx++) {
-        if (!std::get<0>(cac_capabilities_tlv->cac_radios(radio_idx))) {
-            LOG(ERROR) << "Invalid CAC radio in tlvProfile2CacCapabilities";
-            continue;
-        }
-
-        auto &cac_radio = std::get<1>(cac_capabilities_tlv->cac_radios(radio_idx));
-        auto ruid       = cac_radio.radio_uid();
-
-        auto radio = agent.radios.get(ruid);
-        if (!radio) {
-            LOG(ERROR) << "No radio found for ruid=" << ruid << " on " << agent.al_mac;
-            continue;
-        }
-
-        database.dm_clear_radio_cac_capabilities(*radio);
-
-        for (size_t type_idx = 0; type_idx < cac_radio.number_of_cac_type_supported(); type_idx++) {
-            if (type_idx > 3) {
-                LOG(ERROR) << "Invalid number of CAC types in tlvProfile2CacCapabilities";
-                return false;
-            }
-
-            if (!std::get<0>(cac_radio.cac_types(type_idx))) {
-                LOG(ERROR) << "Invalid CAC type in tlvProfile2CacCapabilities";
-                continue;
-            }
-            auto &cac_type = std::get<1>(cac_radio.cac_types(type_idx));
-
-            auto cac_method     = cac_type.cac_method();
-            auto cac_method_str = wfa_map::eCacMethod_str(cac_method);
-            auto cac_duration   = cac_type.duration();
-
-            ss << "Radio " << ruid << ", supported CAC method " << cac_method_str
-               << " with duration " << int(*cac_duration) << std::endl;
-
-            if (!cac_type.number_of_operating_classes()) {
-                LOG(ERROR) << "Invalid number of supported operating classes in "
-                              "tlvProfile2CacCapabilities";
-                continue;
-            }
-
-            // Key: operating class, value: vector with channel numbers
-            std::unordered_map<uint8_t, std::vector<uint8_t>> oc_channels;
-
-            ss << "Supported OC/channels:" << std::endl;
-            for (size_t oc_idx = 0; oc_idx < cac_type.number_of_operating_classes(); oc_idx++) {
-                if (!std::get<0>(cac_type.operating_classes(oc_idx))) {
-                    LOG(ERROR) << "Invalid operating class in tlvProfile2CacCapabilities";
-                    continue;
-                }
-
-                auto &operating_class = std::get<1>(cac_type.operating_classes(oc_idx));
-                auto oc               = operating_class.operating_class();
-                ss << "OC: " << int(oc) << ", channels: ";
-
-                std::vector<uint8_t> channels;
-                for (size_t ch_idx = 0; ch_idx < operating_class.number_of_channels(); ch_idx++) {
-                    channels.push_back(*operating_class.channels(ch_idx));
-                    ss << "#" << int(*operating_class.channels(ch_idx)) << " ";
-                }
-                oc_channels.emplace(oc, channels);
-                ss << std::endl;
-            }
-
-            if (!database.dm_add_radio_cac_capabilities(*radio, cac_method, *cac_duration,
-                                                        oc_channels)) {
-                LOG(ERROR) << "Failed to add CAC capabilities for radio=" << radio->radio_uid;
-                return false;
-            }
-        }
-    }
-
-    LOG(DEBUG) << ss.str();
-    return true;
-}
-
-bool Controller::handle_tlv_profile2_channel_scan_capabilities(std::shared_ptr<Agent> &agent,
-                                                               ieee1905_1::CmduMessageRx &cmdu_rx)
-{
-    auto channel_scan_capabilities_tlv = cmdu_rx.getClass<wfa_map::tlvChannelScanCapabilities>();
-    if (!channel_scan_capabilities_tlv) {
-        LOG(ERROR) << "getClass wfa_map::tlvChannelScanCapabilities has failed";
-        return false;
-    }
-
-    auto radio_list_length = channel_scan_capabilities_tlv->radio_list_length();
-    if (!radio_list_length) {
-        LOG(WARNING) << "Received Channel Scan Capabilities TLV without any radios";
+    bool Controller::send_layer3_path_setup_request(const std::string &dest_ip, uint16_t dest_port,
+                                                    bool add_path, const sMacAddr &agent_mac,
+                                                    bool use_udp)
+    {
+        LOG(DEBUG) << "ash: starting send_layer3_path_setup_request add_path =" << add_path;
+        LOG(DEBUG) << "ash:NBAPI SetupLayer3Path  agent_mac=" << agent_mac << "dest ip:" << dest_ip
+                   << " port=" << dest_port << " add=" << (add_path ? "yes" : "no");
+        son_actions::start_layer3_path_setup_task(database, cmdu_tx, m_task_pool, dest_ip,
+                                                  dest_port, add_path, agent_mac, use_udp);
         return true;
     }
 
-    for (int rc_idx = 0; rc_idx < radio_list_length; rc_idx++) {
+    bool Controller::send_sensing_exchange_request(
+        uint32_t exchange_id, bool add_exchange, uint8_t exchange_type, uint16_t sensing_period,
+        uint16_t sensing_bandwidth, uint16_t sensing_ntx, uint16_t sensing_nrx,
+        uint32_t data_type_mask, uint8_t sensing_ltf_rep, bool measurements_requested,
+        bool tx_mac_valid, bool rx_mac_valid, const sMacAddr &tx_mac, const sMacAddr &rx_mac,
+        const sMacAddr &agent_mac)
+    {
+        LOG(DEBUG) << "send_sensing_exchange_request: exId=" << exchange_id
+                   << " add=" << (add_exchange ? 1 : 0) << " type=" << int(exchange_type)
+                   << " period(10TU)=" << sensing_period << " bw(MHz)=" << sensing_bandwidth
+                   << " ntx=" << sensing_ntx << " nrx=" << sensing_nrx
+                   << " ltf_rep=" << int(sensing_ltf_rep)
+                   << " measurements_requested=" << (measurements_requested ? 1 : 0);
 
-        auto radio_capabilities_tuple = channel_scan_capabilities_tlv->radio_list(rc_idx);
-        if (!std::get<0>(radio_capabilities_tuple)) {
-            LOG(ERROR) << "Invalid radio in tlvChannelScanCapabilities";
-            return false;
-        }
-
-        auto &radio_capabilities = std::get<1>(radio_capabilities_tuple);
-        auto &ruid               = radio_capabilities.radio_uid();
-
-        auto radio = agent->radios.get(ruid);
-        if (!radio) {
-            LOG(ERROR) << "No radio found for ruid=" << ruid << " on " << agent->al_mac;
-            continue;
-        }
-
-        if (!database.set_radio_channel_scan_capabilites(*radio, radio_capabilities)) {
-            LOG(ERROR) << "Failed to save channel scan capabilities for radio=" << ruid;
-            return false;
-        }
-
-        if (!database.dm_add_radio_scan_capabilities(*radio)) {
-            LOG(ERROR) << "Failed to add channel scan capabilities to DM for radio=" << ruid;
-            return false;
-        }
+        son_actions::start_sensing_exchange_task(
+            database, cmdu_tx, m_task_pool, exchange_id, add_exchange, exchange_type,
+            sensing_period, sensing_bandwidth, sensing_ntx, sensing_nrx, data_type_mask,
+            sensing_ltf_rep, measurements_requested, tx_mac_valid, rx_mac_valid, tx_mac, rx_mac,
+            agent_mac);
+        return true;
     }
 
-    return true;
-}
+    bool Controller::trigger_scan(
+        const sMacAddr &radio_mac,
+        std::array<uint8_t, beerocks::message::SUPPORTED_CHANNELS_LENGTH> channel_pool,
+        uint8_t pool_size, int dwell_time)
+    {
+        auto channel_pool_set =
+            std::unordered_set<uint8_t>(&channel_pool[0], &channel_pool[pool_size]);
 
-bool Controller::handle_tlv_profile3_1905_layer_security_capabilities(
-    const Agent &agent, ieee1905_1::CmduMessageRx &cmdu_rx)
-{
-    auto ieee_1905_security_tlv = cmdu_rx.getClass<wfa_map::tlv1905LayerSecurityCapability>();
-    if (!ieee_1905_security_tlv) {
-        LOG(DEBUG) << "getClass wfa_map::tlv1905LayerSecurityCapability has failed";
-        return false;
-    }
-
-    LOG(DEBUG) << "Profile-3 1905 Layer Security Capability TLV is received";
-
-    if (!database.dm_add_agent_1905_layer_security_capabilities(
-            agent, ieee_1905_security_tlv->onboarding_protocol(),
-            ieee_1905_security_tlv->mic_algorithm(),
-            ieee_1905_security_tlv->encryption_algorithm())) {
-        LOG(ERROR) << "Failed to add IEEE 1905 security capability";
-        return false;
-    }
-
-    return true;
-}
-
-bool Controller::handle_cmdu_1905_bss_configuration_request_message(
-    const sMacAddr &src_mac, ieee1905_1::CmduMessageRx &cmdu_rx)
-{
-    auto mid = cmdu_rx.getMessageId();
-    LOG(DEBUG) << "Received BSS_CONFIGURATION_REQUEST_MESSAGE, mid=" << std::hex << mid;
-
-    auto agent = database.m_agents.get(src_mac);
-    if (!agent) {
-        LOG(ERROR) << "Agent with mac is not found in database mac=" << src_mac;
-        return false;
-    }
-
-    if (agent->profile > wfa_map::tlvProfile2MultiApProfile::eMultiApProfile::MULTIAP_PROFILE_2) {
-        auto tlvProfile2MultiApProfile = cmdu_rx.getClass<wfa_map::tlvProfile2MultiApProfile>();
-        if (tlvProfile2MultiApProfile) {
-            agent->profile = tlvProfile2MultiApProfile->profile();
-            if (!database.dm_set_device_multi_ap_profile(*agent)) {
-                LOG(ERROR) << "Failed to set Multi-AP profile in DM for Agent " << agent->al_mac;
+        if (pool_size == 0) {
+            LOG(DEBUG) << "Scan for all channels of radio " << radio_mac;
+            if (!database.get_pool_of_all_supported_channels(channel_pool_set, radio_mac)) {
                 return false;
             }
         }
+        if (!database.set_channel_scan_pool(radio_mac, channel_pool_set, true)) {
+            LOG(ERROR) << "set_channel_scan_pool failed";
+            return false;
+        }
+        if (!database.set_channel_scan_dwell_time_msec(radio_mac, dwell_time, true)) {
+            LOG(ERROR) << "set_channel_scan_dwell_time_msec failed";
+            return false;
+        }
+
+        LOG(DEBUG) << "NBAPI trigger scan for radio " << radio_mac;
+
+        dynamic_channel_selection_r2_task::sSingleScanRequestEvent new_event = {};
+        new_event.radio_mac                                                  = radio_mac;
+        m_task_pool.push_event(database.get_dynamic_channel_selection_r2_task_id(),
+                               dynamic_channel_selection_r2_task::eEvent::TRIGGER_SINGLE_SCAN,
+                               &new_event);
+        return true;
     }
 
-    if (!handle_tlv_profile2_ap_capability(agent, cmdu_rx)) {
-        LOG(ERROR) << "Couldn't handle Profile-2 AP Capability TLV from Agent " << src_mac;
+    bool Controller::trigger_set_spatial_reuse(
+        const sMacAddr &ruid, uint32_t bss_color, const bool hesiga_spr_value15_allowed,
+        const bool srg_information_valid, const bool non_srg_offset_valid,
+        const bool psr_disallowed, uint32_t non_srg_obsspd_max_offset,
+        uint32_t srg_obsspd_min_offset, uint32_t srg_obsspd_max_offset,
+        uint64_t srg_bss_color_bitmap, uint64_t srg_partial_bssid_bitmap)
+    {
+        LOG(DEBUG) << "Spatial reuse parameters. BSSColor: " << bss_color
+                   << ", HESIGASpatialReuseValue15Allowed: " << hesiga_spr_value15_allowed
+                   << ", SRGInformationValid: " << srg_information_valid
+                   << ", NonSRGOffsetValid: " << non_srg_offset_valid
+                   << ", PSRDisallowed: " << psr_disallowed
+                   << ", NonSRGOBSSPDMaxOffset: " << non_srg_obsspd_max_offset
+                   << ", SRGOBSSPDMinOffset: " << srg_obsspd_min_offset
+                   << ", SRGOBSSPDMaxOffset: " << srg_obsspd_max_offset
+                   << ", SRGBSSColorBitmap: " << srg_bss_color_bitmap
+                   << ", SRGPartialBSSIDBitmap: " << srg_partial_bssid_bitmap;
+
+        // Need to create CHANNEL_SELECTION_REQUEST_MESSAGE with spatial reuse and send it to the agent.
+        if (!cmdu_tx.create(0, ieee1905_1::eMessageType::CHANNEL_SELECTION_REQUEST_MESSAGE)) {
+            LOG(ERROR) << "CMDU creation of type CHANNEL_SELECTION_REQUEST_MESSAGE, has failed";
+            return false;
+        }
+
+        auto spatial_reuse_request_tlv = cmdu_tx.addClass<wfa_map::tlvSpatialReuseRequest>();
+        if (!spatial_reuse_request_tlv) {
+            LOG(ERROR) << "addClass wfa_map::tlvSpatialReuseRequest has failed";
+            return false;
+        }
+
+        spatial_reuse_request_tlv->radio_uid()        = ruid;
+        spatial_reuse_request_tlv->flags1().bss_color = bss_color;
+        spatial_reuse_request_tlv->flags2().hesiga_spatial_reuse_value15_allowed =
+            hesiga_spr_value15_allowed;
+        spatial_reuse_request_tlv->flags2().srg_information_valid = srg_information_valid;
+        spatial_reuse_request_tlv->flags2().non_srg_offset_valid  = non_srg_offset_valid;
+        spatial_reuse_request_tlv->flags2().psr_disallowed        = psr_disallowed;
+        if (non_srg_offset_valid) {
+            spatial_reuse_request_tlv->non_srg_obsspd_max_offset() = non_srg_obsspd_max_offset;
+        }
+        if (srg_information_valid) {
+            spatial_reuse_request_tlv->srg_obsspd_min_offset()    = srg_obsspd_min_offset;
+            spatial_reuse_request_tlv->srg_obsspd_max_offset()    = srg_obsspd_max_offset;
+            spatial_reuse_request_tlv->srg_bss_color_bitmap()     = srg_bss_color_bitmap;
+            spatial_reuse_request_tlv->srg_partial_bssid_bitmap() = srg_partial_bssid_bitmap;
+        }
+        for (const auto &agent : database.get_all_connected_agents()) {
+            son_actions::send_cmdu_to_agent(agent->al_mac, cmdu_tx, database);
+            LOG(DEBUG) << "send CHANNEL_SELECTION_REQUEST_MESSAGE with spatial reuse to agent with "
+                          "mac_address "
+                       << tlvf::mac_to_string(agent->al_mac);
+        }
+        return true;
     }
 
-    if (agent->profile > wfa_map::tlvProfile2MultiApProfile::eMultiApProfile::MULTIAP_PROFILE_2 &&
-        !handle_tlv_profile3_akm_suite_capabilities(*agent, cmdu_rx)) {
-        LOG(ERROR) << "Profile-3 AKM Suite Capabilities is not supplied for Agent " << agent->al_mac
-                   << " with profile enum " << agent->profile;
-    }
+    bool Controller::trigger_vbss_creation(
+        const sMacAddr &dest_ruid, const sMacAddr &vbssid, const sMacAddr &client_mac,
+        const std::string &new_bss_ssid, const std::string &new_bss_pass)
+    {
+#ifdef ENABLE_VBSS
+        vbss::sClientVBSS client_vbss = {};
+        // Can assume client is not associated since this is not called during a move
+        client_vbss.client_is_associated   = false;
+        client_vbss.client_mac             = client_mac;
+        client_vbss.current_connected_ruid = beerocks::net::network_utils::ZERO_MAC;
+        client_vbss.vbssid                 = vbssid;
 
-    if (!handle_tlv_profile2_ap_radio_advanced_capabilities(*agent, cmdu_rx)) {
-        LOG(ERROR) << "Couldn't handle AP Radio Advanced Capabilities TLV from Agent "
-                   << agent->al_mac;
-    }
-
-    // TODO: Implement parsing of unhandled TLVs (PPM-2325)
-
-    auto cmdu_tx_header =
-        cmdu_tx.create(mid, ieee1905_1::eMessageType::BSS_CONFIGURATION_RESPONSE_MESSAGE);
-    if (!cmdu_tx_header) {
-        LOG(ERROR) << "cmdu creation of type BSS_CONFIGURATION_RESPONSE_MESSAGE, has failed";
+        return vbss::vbss_actions::create_vbss(client_vbss, dest_ruid, new_bss_ssid, new_bss_pass,
+                                               nullptr, database);
+#endif
+        LOG(ERROR) << "Failed to trigger VBSS creation! VBSS is not enabled!";
         return false;
     }
 
-    agent_monitoring_task::add_profile_2default_802q_settings_tlv(database, cmdu_tx, src_mac);
+    bool Controller::trigger_vbss_destruction(const sMacAddr &connected_ruid,
+                                              const sMacAddr &vbssid, const sMacAddr &client_mac,
+                                              const bool should_disassociate)
+    {
+#ifdef ENABLE_VBSS
+        vbss::sClientVBSS client_vbss = {};
+        // Can assume client is associated since we are destroying a VBSS
+        client_vbss.client_is_associated   = true;
+        client_vbss.client_mac             = client_mac;
+        client_vbss.current_connected_ruid = connected_ruid;
+        client_vbss.vbssid                 = vbssid;
 
-    return son_actions::send_cmdu_to_agent(src_mac, cmdu_tx, database);
-}
-
-bool Controller::handle_tlv_profile3_akm_suite_capabilities(Agent &agent,
-                                                            ieee1905_1::CmduMessageRx &cmdu_rx)
-{
-    auto akm_suite_capabilities_tlv = cmdu_rx.getClass<wfa_map::tlvAkmSuiteCapabilities>();
-    if (!akm_suite_capabilities_tlv) {
-        LOG(DEBUG) << "getClass wfa_map::tlvAkmSuiteCapabilities has failed";
+        return vbss::vbss_actions::destroy_vbss(client_vbss, should_disassociate, database);
+#endif
+        LOG(ERROR) << "Failed to trigger VBSS destruction! VBSS is not enabled!";
         return false;
     }
 
-    LOG(DEBUG) << "Profile-3 AKM Suite Capabilities TLV is received";
-
-    std::vector<wfa_map::tlvAkmSuiteCapabilities::sBssAkmSuiteSelector> backhaul_bss_selectors;
-    std::vector<wfa_map::tlvAkmSuiteCapabilities::sBssAkmSuiteSelector> fronthaul_bss_selectors;
-
-    std::stringstream ss;
-    for (size_t i = 0; i < akm_suite_capabilities_tlv->number_of_bh_bss_akm_suite_selectors();
-         i++) {
-        if (!std::get<0>(akm_suite_capabilities_tlv->backhaul_bss_akm_suite_selectors(i))) {
-            LOG(ERROR) << "Invalid Backhaul BSS Selectors in tlvAkmSuiteCapabilities";
-            continue;
-        }
-
-        auto &selector =
-            std::get<1>(akm_suite_capabilities_tlv->backhaul_bss_akm_suite_selectors(i));
-
-        ss << "Backhaul BSS, OUI: "
-           << wfa_map::tlvAkmSuiteCapabilities::eAkmSuiteOUI_str(
-                  wfa_map::tlvAkmSuiteCapabilities::eAkmSuiteOUI(uint32_t(selector.oui)))
-           << ", suite type: " << (int)selector.akm_suite_type << std::endl;
-
-        backhaul_bss_selectors.push_back(selector);
+    bool Controller::update_agent_vbss_capabilities(const sMacAddr &agent_mac)
+    {
+#ifdef ENABLE_VBSS
+        return vbss::vbss_actions::request_ap_radio_vbss_caps(agent_mac, database);
+#endif
+        LOG(ERROR) << "Failed to update VBSS capabilities! VBSS is not enabled!";
+        return false;
     }
 
-    for (size_t i = 0; i < akm_suite_capabilities_tlv->number_of_fh_bss_akm_suite_selectors();
-         i++) {
-        if (!std::get<0>(akm_suite_capabilities_tlv->fronthaul_bss_akm_suite_selectors(i))) {
-            LOG(ERROR) << "Invalid Fronthaul BSS Selectors in tlvAkmSuiteCapabilities";
-            continue;
+    bool Controller::trigger_vbss_move(const sMacAddr &connected_ruid, const sMacAddr &dest_ruid,
+                                       const sMacAddr &vbssid, const sMacAddr &client_mac,
+                                       const std::string &new_bss_ssid,
+                                       const std::string &new_bss_pass)
+    {
+#ifdef ENABLE_VBSS
+        int task_id = database.get_vbss_task_id();
+        if (task_id == db::TASK_ID_NOT_FOUND) {
+            LOG(ERROR) << "Could not trigger VBSS move! VBSS Task not found!";
+            return false;
         }
 
-        auto &selector =
-            std::get<1>(akm_suite_capabilities_tlv->fronthaul_bss_akm_suite_selectors(i));
+        vbss::sClientVBSS client_vbss      = {};
+        client_vbss.client_is_associated   = true; // Can assume client is associated in move req
+        client_vbss.client_mac             = client_mac;
+        client_vbss.current_connected_ruid = connected_ruid;
+        client_vbss.vbssid                 = vbssid;
 
-        ss << "Fronthaul BSS, OUI: "
-           << wfa_map::tlvAkmSuiteCapabilities::eAkmSuiteOUI_str(
-                  wfa_map::tlvAkmSuiteCapabilities::eAkmSuiteOUI(uint32_t(selector.oui)))
-           << ", suite type: " << (int)selector.akm_suite_type << std::endl;
+        vbss_task::sMoveEvent move_event = {};
+        move_event.client_vbss           = client_vbss;
+        move_event.dest_ruid             = dest_ruid;
+        move_event.ssid                  = new_bss_ssid;
+        move_event.password              = new_bss_pass;
 
-        fronthaul_bss_selectors.push_back(selector);
+        m_task_pool.push_event(task_id, vbss_task::eEventType::MOVE, &move_event);
+
+        return true;
+#endif
+        LOG(ERROR) << "Failed to trigger VBSS move! VBSS is not enabled!";
+        return false;
     }
 
-    /* TODO: Establish a accordance between radio and given AKM Suite сapabilities (PPM-2332).
+    bool Controller::set_eht_operations(const sMacAddr &agent_mac_addr, const sMacAddr &radio_mac,
+                                        const sMacAddr &bssid, uint16_t bitmap)
+    {
+
+        auto agent = database.m_agents.get(agent_mac_addr);
+        if (!agent) {
+            LOG(ERROR) << "Agent " << tlvf::mac_to_string(agent_mac_addr)
+                       << " not found in database";
+            return false;
+        }
+
+        auto radio = agent->radios.get(radio_mac);
+        if (!radio) {
+            LOG(ERROR) << "Radio " << tlvf::mac_to_string(radio_mac) << " not found in database";
+            return false;
+        }
+
+        auto bw = radio->wifi_channel.get_bandwidth();
+
+        if (bw == beerocks::eWiFiBandwidth::BANDWIDTH_UNKNOWN) {
+            LOG(ERROR) << "Invalid bandwidth " << bw;
+            return false;
+        }
+
+        LOG(DEBUG) << "Radio channel is " << radio->wifi_channel.get_channel() << " and bandwidth "
+                   << beerocks::utils::convert_bandwidth_to_string(bw);
+
+        int num_channels =
+            beerocks::utils::count_target_bandwidth(bw, beerocks::eWiFiBandwidth::BANDWIDTH_20);
+        uint16_t max_bitmap = (1 << num_channels) - 1;
+        if (bitmap > max_bitmap) {
+            LOG(ERROR) << "Invalid bitmap " << bitmap << " for bandwidth "
+                       << beerocks::utils::convert_bandwidth_to_string(bw);
+            return false;
+        }
+
+        // Need to create CHANNEL_SELECTION_REQUEST_MESSAGE with eht operation tlv and send it to the agent.
+        if (!cmdu_tx.create(0, ieee1905_1::eMessageType::CHANNEL_SELECTION_REQUEST_MESSAGE)) {
+            LOG(ERROR) << "CMDU creation of type CHANNEL_SELECTION_REQUEST_MESSAGE, has failed";
+            return false;
+        }
+
+        auto eht_operation_tlv = cmdu_tx.addClass<wfa_map::tlvEHTOperations>();
+        if (!eht_operation_tlv) {
+            LOG(ERROR) << "addClass wfa_map::tlvEHTOperations has failed";
+            return false;
+        }
+
+        auto eht_operations_radio = eht_operation_tlv->create_radio_entries();
+        if (!eht_operations_radio) {
+            LOG(ERROR) << "Failed creating eht_operations_radio";
+            return false;
+        }
+        eht_operations_radio->ruid() = radio_mac;
+        LOG(DEBUG) << "Creating eht_operations_bss";
+
+        // eht operations tlv bss
+        auto eht_operations_bss = eht_operations_radio->create_bss_entries();
+        if (!eht_operations_bss) {
+            LOG(ERROR) << "Failed creating eht_operations_bss";
+            return false;
+        }
+
+        eht_operations_bss->bssid()                                 = bssid;
+        eht_operations_bss->flags().eht_operation_information_valid = 0;
+        eht_operations_bss->flags().disabled_subchannel_valid       = 1;
+        eht_operations_bss->disabled_subchannel_bitmap()            = bitmap;
+
+        if (!eht_operations_radio->add_bss_entries(std::move(eht_operations_bss))) {
+            LOG(ERROR) << "Failed adding BSS entry in eht operation TLV for bssid " << bssid;
+            return false;
+        }
+        if (!eht_operation_tlv->add_radio_entries(std::move(eht_operations_radio))) {
+            LOG(ERROR) << "Failed adding Radio entry in eht operation TLV for mac " << radio_mac;
+            return false;
+        }
+        son_actions::send_cmdu_to_agent(agent->al_mac, cmdu_tx, database);
+        LOG(DEBUG)
+            << "send CHANNEL_SELECTION_REQUEST_MESSAGE with eht operation info to agent with "
+               "mac_address "
+            << tlvf::mac_to_string(agent->al_mac);
+
+        return true;
+    }
+
+    void Controller::trigger_prioritization_config()
+    {
+        auto ev = agent_monitoring_task::CONFIGURE_QOS;
+        m_task_pool.push_event(database.get_agent_monitoring_task_id(), ev);
+    }
+
+    void Controller::trigger_traffic_separation_override()
+    {
+        auto ev = agent_monitoring_task::CONFIGURE_TRAFFIC_SEPARATION_OVERRIDE;
+        m_task_pool.push_event(database.get_agent_monitoring_task_id(), ev);
+    }
+
+    bool Controller::handle_tlv_profile2_ap_capability(std::shared_ptr<Agent> agent,
+                                                       ieee1905_1::CmduMessageRx & cmdu_rx)
+    {
+        auto profile2_ap_capability_tlv = cmdu_rx.getClass<wfa_map::tlvProfile2ApCapability>();
+        if (!profile2_ap_capability_tlv) {
+            LOG(DEBUG) << "getClass wfa_map::tlvProfile2ApCapability has failed";
+            return false;
+        }
+
+        agent->max_prioritization_rules = profile2_ap_capability_tlv->max_prioritization_rules();
+        agent->byte_counter_units =
+            static_cast<wfa_map::tlvProfile2ApCapability::eByteCounterUnits>(
+                profile2_ap_capability_tlv->capabilities_bit_field().byte_counter_units);
+        agent->prioritization_support =
+            profile2_ap_capability_tlv->capabilities_bit_field().prioritization;
+        agent->dpp_onboarding_support =
+            profile2_ap_capability_tlv->capabilities_bit_field().dpp_onboarding;
+        agent->traffic_separation_support =
+            profile2_ap_capability_tlv->capabilities_bit_field().traffic_separation;
+        agent->max_total_number_of_vids = profile2_ap_capability_tlv->max_total_number_of_vids();
+
+        LOG(DEBUG) << "Profile-2 AP Capability TLV is received:" << std::endl
+                   << "The maximum total number of supported service priroritization rules: "
+                   << agent->max_prioritization_rules << std::endl
+                   << "The units used for byte counters: "
+                   << wfa_map::tlvProfile2ApCapability::eByteCounterUnits_str(
+                          agent->byte_counter_units)
+                   << std::endl
+                   << "Service Prioritization support: " << agent->prioritization_support
+                   << std::endl
+                   << "DPP Onboarding procedure support: " << agent->dpp_onboarding_support
+                   << std::endl
+                   << "Traffic Separation support: " << agent->traffic_separation_support
+                   << std::endl
+                   << "The maximum total number of supported unique VLAN IDs: "
+                   << agent->max_total_number_of_vids << std::endl;
+
+        if (!database.dm_set_device_ap_capabilities(*agent)) {
+            LOG(ERROR) << "Failed to set AP capability parameters in DM for Agent" << agent->al_mac;
+            return false;
+        }
+
+        return true;
+    }
+
+    bool Controller::handle_tlv_profile2_cac_capabilities(Agent & agent,
+                                                          ieee1905_1::CmduMessageRx & cmdu_rx)
+    {
+        auto cac_capabilities_tlv = cmdu_rx.getClass<wfa_map::tlvProfile2CacCapabilities>();
+        if (!cac_capabilities_tlv) {
+            LOG(DEBUG) << "getClass wfa_map::tlvProfile2CacCapabilities has failed";
+            return false;
+        }
+
+        LOG(DEBUG) << "Profile-2 CAC Capabilities TLV is received";
+
+        std::stringstream ss;
+
+        agent.device_info.country_code.clear();
+        agent.device_info.country_code += static_cast<char>(*cac_capabilities_tlv->country_code(0));
+        agent.device_info.country_code += static_cast<char>(*cac_capabilities_tlv->country_code(1));
+        ss << "Country code: " << agent.device_info.country_code << std::endl;
+
+        for (size_t radio_idx = 0; radio_idx < cac_capabilities_tlv->number_of_cac_radios();
+             radio_idx++) {
+            if (!std::get<0>(cac_capabilities_tlv->cac_radios(radio_idx))) {
+                LOG(ERROR) << "Invalid CAC radio in tlvProfile2CacCapabilities";
+                continue;
+            }
+
+            auto &cac_radio = std::get<1>(cac_capabilities_tlv->cac_radios(radio_idx));
+            auto ruid       = cac_radio.radio_uid();
+
+            auto radio = agent.radios.get(ruid);
+            if (!radio) {
+                LOG(ERROR) << "No radio found for ruid=" << ruid << " on " << agent.al_mac;
+                continue;
+            }
+
+            database.dm_clear_radio_cac_capabilities(*radio);
+
+            for (size_t type_idx = 0; type_idx < cac_radio.number_of_cac_type_supported();
+                 type_idx++) {
+                if (type_idx > 3) {
+                    LOG(ERROR) << "Invalid number of CAC types in tlvProfile2CacCapabilities";
+                    return false;
+                }
+
+                if (!std::get<0>(cac_radio.cac_types(type_idx))) {
+                    LOG(ERROR) << "Invalid CAC type in tlvProfile2CacCapabilities";
+                    continue;
+                }
+                auto &cac_type = std::get<1>(cac_radio.cac_types(type_idx));
+
+                auto cac_method     = cac_type.cac_method();
+                auto cac_method_str = wfa_map::eCacMethod_str(cac_method);
+                auto cac_duration   = cac_type.duration();
+
+                ss << "Radio " << ruid << ", supported CAC method " << cac_method_str
+                   << " with duration " << int(*cac_duration) << std::endl;
+
+                if (!cac_type.number_of_operating_classes()) {
+                    LOG(ERROR) << "Invalid number of supported operating classes in "
+                                  "tlvProfile2CacCapabilities";
+                    continue;
+                }
+
+                // Key: operating class, value: vector with channel numbers
+                std::unordered_map<uint8_t, std::vector<uint8_t>> oc_channels;
+
+                ss << "Supported OC/channels:" << std::endl;
+                for (size_t oc_idx = 0; oc_idx < cac_type.number_of_operating_classes(); oc_idx++) {
+                    if (!std::get<0>(cac_type.operating_classes(oc_idx))) {
+                        LOG(ERROR) << "Invalid operating class in tlvProfile2CacCapabilities";
+                        continue;
+                    }
+
+                    auto &operating_class = std::get<1>(cac_type.operating_classes(oc_idx));
+                    auto oc               = operating_class.operating_class();
+                    ss << "OC: " << int(oc) << ", channels: ";
+
+                    std::vector<uint8_t> channels;
+                    for (size_t ch_idx = 0; ch_idx < operating_class.number_of_channels();
+                         ch_idx++) {
+                        channels.push_back(*operating_class.channels(ch_idx));
+                        ss << "#" << int(*operating_class.channels(ch_idx)) << " ";
+                    }
+                    oc_channels.emplace(oc, channels);
+                    ss << std::endl;
+                }
+
+                if (!database.dm_add_radio_cac_capabilities(*radio, cac_method, *cac_duration,
+                                                            oc_channels)) {
+                    LOG(ERROR) << "Failed to add CAC capabilities for radio=" << radio->radio_uid;
+                    return false;
+                }
+            }
+        }
+
+        LOG(DEBUG) << ss.str();
+        return true;
+    }
+
+    bool Controller::handle_tlv_profile2_channel_scan_capabilities(
+        std::shared_ptr<Agent> & agent, ieee1905_1::CmduMessageRx & cmdu_rx)
+    {
+        auto channel_scan_capabilities_tlv =
+            cmdu_rx.getClass<wfa_map::tlvChannelScanCapabilities>();
+        if (!channel_scan_capabilities_tlv) {
+            LOG(ERROR) << "getClass wfa_map::tlvChannelScanCapabilities has failed";
+            return false;
+        }
+
+        auto radio_list_length = channel_scan_capabilities_tlv->radio_list_length();
+        if (!radio_list_length) {
+            LOG(WARNING) << "Received Channel Scan Capabilities TLV without any radios";
+            return true;
+        }
+
+        for (int rc_idx = 0; rc_idx < radio_list_length; rc_idx++) {
+
+            auto radio_capabilities_tuple = channel_scan_capabilities_tlv->radio_list(rc_idx);
+            if (!std::get<0>(radio_capabilities_tuple)) {
+                LOG(ERROR) << "Invalid radio in tlvChannelScanCapabilities";
+                return false;
+            }
+
+            auto &radio_capabilities = std::get<1>(radio_capabilities_tuple);
+            auto &ruid               = radio_capabilities.radio_uid();
+
+            auto radio = agent->radios.get(ruid);
+            if (!radio) {
+                LOG(ERROR) << "No radio found for ruid=" << ruid << " on " << agent->al_mac;
+                continue;
+            }
+
+            if (!database.set_radio_channel_scan_capabilites(*radio, radio_capabilities)) {
+                LOG(ERROR) << "Failed to save channel scan capabilities for radio=" << ruid;
+                return false;
+            }
+
+            if (!database.dm_add_radio_scan_capabilities(*radio)) {
+                LOG(ERROR) << "Failed to add channel scan capabilities to DM for radio=" << ruid;
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    bool Controller::handle_tlv_profile3_1905_layer_security_capabilities(
+        const Agent &agent, ieee1905_1::CmduMessageRx &cmdu_rx)
+    {
+        auto ieee_1905_security_tlv = cmdu_rx.getClass<wfa_map::tlv1905LayerSecurityCapability>();
+        if (!ieee_1905_security_tlv) {
+            LOG(DEBUG) << "getClass wfa_map::tlv1905LayerSecurityCapability has failed";
+            return false;
+        }
+
+        LOG(DEBUG) << "Profile-3 1905 Layer Security Capability TLV is received";
+
+        if (!database.dm_add_agent_1905_layer_security_capabilities(
+                agent, ieee_1905_security_tlv->onboarding_protocol(),
+                ieee_1905_security_tlv->mic_algorithm(),
+                ieee_1905_security_tlv->encryption_algorithm())) {
+            LOG(ERROR) << "Failed to add IEEE 1905 security capability";
+            return false;
+        }
+
+        return true;
+    }
+
+    bool Controller::handle_cmdu_1905_bss_configuration_request_message(
+        const sMacAddr &src_mac, ieee1905_1::CmduMessageRx &cmdu_rx)
+    {
+        auto mid = cmdu_rx.getMessageId();
+        LOG(DEBUG) << "Received BSS_CONFIGURATION_REQUEST_MESSAGE, mid=" << std::hex << mid;
+
+        auto agent = database.m_agents.get(src_mac);
+        if (!agent) {
+            LOG(ERROR) << "Agent with mac is not found in database mac=" << src_mac;
+            return false;
+        }
+
+        if (agent->profile >
+            wfa_map::tlvProfile2MultiApProfile::eMultiApProfile::MULTIAP_PROFILE_2) {
+            auto tlvProfile2MultiApProfile = cmdu_rx.getClass<wfa_map::tlvProfile2MultiApProfile>();
+            if (tlvProfile2MultiApProfile) {
+                agent->profile = tlvProfile2MultiApProfile->profile();
+                if (!database.dm_set_device_multi_ap_profile(*agent)) {
+                    LOG(ERROR) << "Failed to set Multi-AP profile in DM for Agent "
+                               << agent->al_mac;
+                    return false;
+                }
+            }
+        }
+
+        if (!handle_tlv_profile2_ap_capability(agent, cmdu_rx)) {
+            LOG(ERROR) << "Couldn't handle Profile-2 AP Capability TLV from Agent " << src_mac;
+        }
+
+        if (agent->profile >
+                wfa_map::tlvProfile2MultiApProfile::eMultiApProfile::MULTIAP_PROFILE_2 &&
+            !handle_tlv_profile3_akm_suite_capabilities(*agent, cmdu_rx)) {
+            LOG(ERROR) << "Profile-3 AKM Suite Capabilities is not supplied for Agent "
+                       << agent->al_mac << " with profile enum " << agent->profile;
+        }
+
+        if (!handle_tlv_profile2_ap_radio_advanced_capabilities(*agent, cmdu_rx)) {
+            LOG(ERROR) << "Couldn't handle AP Radio Advanced Capabilities TLV from Agent "
+                       << agent->al_mac;
+        }
+
+        // TODO: Implement parsing of unhandled TLVs (PPM-2325)
+
+        auto cmdu_tx_header =
+            cmdu_tx.create(mid, ieee1905_1::eMessageType::BSS_CONFIGURATION_RESPONSE_MESSAGE);
+        if (!cmdu_tx_header) {
+            LOG(ERROR) << "cmdu creation of type BSS_CONFIGURATION_RESPONSE_MESSAGE, has failed";
+            return false;
+        }
+
+        agent_monitoring_task::add_profile_2default_802q_settings_tlv(database, cmdu_tx, src_mac);
+
+        return son_actions::send_cmdu_to_agent(src_mac, cmdu_tx, database);
+    }
+
+    bool Controller::handle_tlv_profile3_akm_suite_capabilities(Agent & agent,
+                                                                ieee1905_1::CmduMessageRx & cmdu_rx)
+    {
+        auto akm_suite_capabilities_tlv = cmdu_rx.getClass<wfa_map::tlvAkmSuiteCapabilities>();
+        if (!akm_suite_capabilities_tlv) {
+            LOG(DEBUG) << "getClass wfa_map::tlvAkmSuiteCapabilities has failed";
+            return false;
+        }
+
+        LOG(DEBUG) << "Profile-3 AKM Suite Capabilities TLV is received";
+
+        std::vector<wfa_map::tlvAkmSuiteCapabilities::sBssAkmSuiteSelector> backhaul_bss_selectors;
+        std::vector<wfa_map::tlvAkmSuiteCapabilities::sBssAkmSuiteSelector> fronthaul_bss_selectors;
+
+        std::stringstream ss;
+        for (size_t i = 0; i < akm_suite_capabilities_tlv->number_of_bh_bss_akm_suite_selectors();
+             i++) {
+            if (!std::get<0>(akm_suite_capabilities_tlv->backhaul_bss_akm_suite_selectors(i))) {
+                LOG(ERROR) << "Invalid Backhaul BSS Selectors in tlvAkmSuiteCapabilities";
+                continue;
+            }
+
+            auto &selector =
+                std::get<1>(akm_suite_capabilities_tlv->backhaul_bss_akm_suite_selectors(i));
+
+            ss << "Backhaul BSS, OUI: "
+               << wfa_map::tlvAkmSuiteCapabilities::eAkmSuiteOUI_str(
+                      wfa_map::tlvAkmSuiteCapabilities::eAkmSuiteOUI(uint32_t(selector.oui)))
+               << ", suite type: " << (int)selector.akm_suite_type << std::endl;
+
+            backhaul_bss_selectors.push_back(selector);
+        }
+
+        for (size_t i = 0; i < akm_suite_capabilities_tlv->number_of_fh_bss_akm_suite_selectors();
+             i++) {
+            if (!std::get<0>(akm_suite_capabilities_tlv->fronthaul_bss_akm_suite_selectors(i))) {
+                LOG(ERROR) << "Invalid Fronthaul BSS Selectors in tlvAkmSuiteCapabilities";
+                continue;
+            }
+
+            auto &selector =
+                std::get<1>(akm_suite_capabilities_tlv->fronthaul_bss_akm_suite_selectors(i));
+
+            ss << "Fronthaul BSS, OUI: "
+               << wfa_map::tlvAkmSuiteCapabilities::eAkmSuiteOUI_str(
+                      wfa_map::tlvAkmSuiteCapabilities::eAkmSuiteOUI(uint32_t(selector.oui)))
+               << ", suite type: " << (int)selector.akm_suite_type << std::endl;
+
+            fronthaul_bss_selectors.push_back(selector);
+        }
+
+        /* TODO: Establish a accordance between radio and given AKM Suite сapabilities (PPM-2332).
     if (!database.dm_add_radio_akm_suite_capabilities(radio, fronthaul_bss_selectors, backhaul_bss_selectors) {
         LOG(ERROR) << "Failed to add AKM Suite Capabilities for radio=" << radio->radio_uid;
         return false;
     }
     */
 
-    return true;
-}
-
-bool Controller::handle_tlv_profile2_ap_radio_advanced_capabilities(
-    Agent &agent, ieee1905_1::CmduMessageRx &cmdu_rx)
-{
-    auto ap_radio_advanced_capabilities =
-        cmdu_rx.getClass<wfa_map::tlvProfile2ApRadioAdvancedCapabilities>();
-    if (!ap_radio_advanced_capabilities) {
-        LOG(DEBUG) << "getClass wfa_map::tlvProfile2ApRadioAdvancedCapabilities has failed";
-        return false;
+        return true;
     }
 
-    LOG(DEBUG) << "Profile-2 AP Radio Advanced Capabilities TLV is received";
-
-    std::stringstream ss;
-
-    auto ruid = ap_radio_advanced_capabilities->radio_uid();
-
-    auto radio = agent.radios.get(ruid);
-    if (!radio) {
-        LOG(ERROR) << "No radio found for ruid=" << ruid << " on " << agent.al_mac;
-        return false;
-    }
-
-    auto advanced_radio_capabilities =
-        ap_radio_advanced_capabilities->advanced_radio_capabilities();
-
-    radio->advanced_capabilities.traffic_separation_combined_fronthaul =
-        advanced_radio_capabilities.combined_front_back;
-    radio->advanced_capabilities.traffic_separation_combined_backhaul =
-        advanced_radio_capabilities.combined_profile1_and_profile2;
-    radio->advanced_capabilities.mscs = advanced_radio_capabilities.mscs;
-    radio->advanced_capabilities.scs  = advanced_radio_capabilities.scs;
-    radio->advanced_capabilities.dscp_to_up_mapping =
-        advanced_radio_capabilities.dscp_to_up_mapping;
-    radio->advanced_capabilities.dscp_policy = advanced_radio_capabilities.dscp_policy;
-
-    ss << "Radio " << ruid << ", traffic separation capabilities:" << std::endl
-       << "Traffic separation on combined fronthaul and Profile-1 backhaul support = "
-       << radio->advanced_capabilities.traffic_separation_combined_fronthaul << std::endl
-       << "Traffic separation on combined Profile-1 backhaul and Profile-2 backhaul support = "
-       << radio->advanced_capabilities.traffic_separation_combined_backhaul << std::endl
-       << "MSCS support = " << radio->advanced_capabilities.mscs << std::endl
-       << "SCS support = " << radio->advanced_capabilities.scs << std::endl
-       << "DSCP-to-UP mapping support = " << radio->advanced_capabilities.dscp_to_up_mapping
-       << std::endl
-       << "DSCP Policy support = " << radio->advanced_capabilities.dscp_policy << std::endl;
-
-    if (!database.dm_set_radio_advanced_capabilities(*radio)) {
-        LOG(ERROR) << "Failed to set AP Radio Advanced Capabilities in DM for radio="
-                   << radio->radio_uid;
-        return false;
-    }
-
-    LOG(DEBUG) << ss.str();
-    return true;
-}
-
-bool Controller::handle_tlv_device_inventory(Agent &agent, ieee1905_1::CmduMessageRx &cmdu_rx)
-{
-    auto device_inventory = cmdu_rx.getClass<wfa_map::tlvDeviceInventory>();
-    if (!device_inventory) {
-        LOG(DEBUG) << "getClass wfa_map::tlvDeviceInventory has failed";
-        return false;
-    }
-
-    LOG(DEBUG) << "Device Inventory TLV is received";
-
-    std::stringstream ss;
-
-    agent.device_info.serial_number    = device_inventory->serial_number_str();
-    agent.device_info.software_version = device_inventory->software_version_str();
-    agent.device_info.execution_env    = device_inventory->execution_environment_str();
-
-    ss << "Device Inventory parameters: " << std::endl
-       << "Serial number = " << agent.device_info.serial_number << std::endl
-       << "Software version = " << agent.device_info.software_version << std::endl
-       << "Execution environment = " << agent.device_info.execution_env << std::endl;
-
-    for (size_t radio_idx = 0; radio_idx < device_inventory->number_of_radios(); radio_idx++) {
-        if (!std::get<0>(device_inventory->radios_vendor_info(radio_idx))) {
-            LOG(ERROR) << "Invalid Radio Vendor Info in tlvDeviceInventory";
-            continue;
-        }
-
-        auto &radio_vendor_info = std::get<1>(device_inventory->radios_vendor_info(radio_idx));
-
-        auto radio = agent.radios.get(radio_vendor_info.ruid());
-        if (!radio) {
-            LOG(ERROR) << "No radio found for ruid=" << radio_vendor_info.ruid() << " on "
-                       << agent.al_mac;
+    bool Controller::handle_tlv_profile2_ap_radio_advanced_capabilities(
+        Agent & agent, ieee1905_1::CmduMessageRx & cmdu_rx)
+    {
+        auto ap_radio_advanced_capabilities =
+            cmdu_rx.getClass<wfa_map::tlvProfile2ApRadioAdvancedCapabilities>();
+        if (!ap_radio_advanced_capabilities) {
+            LOG(DEBUG) << "getClass wfa_map::tlvProfile2ApRadioAdvancedCapabilities has failed";
             return false;
         }
-        radio->chipset_vendor = radio_vendor_info.chipset_vendor_str();
 
-        ss << "Radio UID = " << radio->radio_uid << ", chipset vendor = " << radio->chipset_vendor
-           << std::endl;
-    }
+        LOG(DEBUG) << "Profile-2 AP Radio Advanced Capabilities TLV is received";
 
-    if (!database.dm_set_profile3_device_info(agent)) {
-        LOG(ERROR) << "Failed to set device info parameters for Agent" << agent.al_mac;
-        return false;
-    }
+        std::stringstream ss;
 
-    LOG(DEBUG) << ss.str();
-    return true;
-}
+        auto ruid = ap_radio_advanced_capabilities->radio_uid();
 
-bool Controller::handle_tlv_transport_capabilities(Agent &agent, ieee1905_1::CmduMessageRx &cmdu_rx)
-{
-    auto tlv = cmdu_rx.getClass<wfa_map::tlvLayer3TransportCapabilities>();
-    if (!tlv) {
-        return true; // TLV is optional, absence is not an error
-    }
-    agent.udp_over_ipv6_supported = tlv->transport_capabilities().udp_over_ipv6;
-    agent.tcp_over_ipv6_supported = tlv->transport_capabilities().tcp_over_ipv6;
-    agent.udp_over_ipv4_supported = tlv->transport_capabilities().udp_over_ipv4;
-    agent.tcp_over_ipv4_supported = tlv->transport_capabilities().tcp_over_ipv4;
-    LOG(DEBUG) << "Agent " << agent.al_mac
-               << " Layer3 Transport: UDP_IPv6=" << agent.udp_over_ipv6_supported
-               << " TCP_IPv6=" << agent.tcp_over_ipv6_supported
-               << " UDP_IPv4=" << agent.udp_over_ipv4_supported
-               << " TCP_IPv4=" << agent.tcp_over_ipv4_supported;
-
-    std::string layer3_path_capabilities;
-    auto append_capability = [&](bool supported, const char *name) {
-        if (!supported) {
-            return;
+        auto radio = agent.radios.get(ruid);
+        if (!radio) {
+            LOG(ERROR) << "No radio found for ruid=" << ruid << " on " << agent.al_mac;
+            return false;
         }
-        if (!layer3_path_capabilities.empty()) {
-            layer3_path_capabilities += ",";
-        }
-        layer3_path_capabilities += name;
-    };
-    append_capability(agent.udp_over_ipv6_supported, "UDPoverIPv6");
-    append_capability(agent.tcp_over_ipv6_supported, "TCPoverIPv6");
-    append_capability(agent.udp_over_ipv4_supported, "UDPoverIPv4");
-    append_capability(agent.tcp_over_ipv4_supported, "TCPoverIPv4");
 
-    if (agent.dm_path.empty()) {
-        LOG(WARNING) << "Cannot update Layer3PathCapabilities: empty dm_path for agent "
-                     << agent.al_mac;
+        auto advanced_radio_capabilities =
+            ap_radio_advanced_capabilities->advanced_radio_capabilities();
+
+        radio->advanced_capabilities.traffic_separation_combined_fronthaul =
+            advanced_radio_capabilities.combined_front_back;
+        radio->advanced_capabilities.traffic_separation_combined_backhaul =
+            advanced_radio_capabilities.combined_profile1_and_profile2;
+        radio->advanced_capabilities.mscs = advanced_radio_capabilities.mscs;
+        radio->advanced_capabilities.scs  = advanced_radio_capabilities.scs;
+        radio->advanced_capabilities.dscp_to_up_mapping =
+            advanced_radio_capabilities.dscp_to_up_mapping;
+        radio->advanced_capabilities.dscp_policy = advanced_radio_capabilities.dscp_policy;
+
+        ss << "Radio " << ruid << ", traffic separation capabilities:" << std::endl
+           << "Traffic separation on combined fronthaul and Profile-1 backhaul support = "
+           << radio->advanced_capabilities.traffic_separation_combined_fronthaul << std::endl
+           << "Traffic separation on combined Profile-1 backhaul and Profile-2 backhaul support = "
+           << radio->advanced_capabilities.traffic_separation_combined_backhaul << std::endl
+           << "MSCS support = " << radio->advanced_capabilities.mscs << std::endl
+           << "SCS support = " << radio->advanced_capabilities.scs << std::endl
+           << "DSCP-to-UP mapping support = " << radio->advanced_capabilities.dscp_to_up_mapping
+           << std::endl
+           << "DSCP Policy support = " << radio->advanced_capabilities.dscp_policy << std::endl;
+
+        if (!database.dm_set_radio_advanced_capabilities(*radio)) {
+            LOG(ERROR) << "Failed to set AP Radio Advanced Capabilities in DM for radio="
+                       << radio->radio_uid;
+            return false;
+        }
+
+        LOG(DEBUG) << ss.str();
         return true;
     }
 
-    auto ambiorix_dm = database.get_ambiorix_obj();
-    if (!ambiorix_dm) {
-        LOG(ERROR) << "Ambiorix DM not available while updating Layer3PathCapabilities";
-        return true;
-    }
+    bool Controller::handle_tlv_device_inventory(Agent & agent, ieee1905_1::CmduMessageRx & cmdu_rx)
+    {
+        auto device_inventory = cmdu_rx.getClass<wfa_map::tlvDeviceInventory>();
+        if (!device_inventory) {
+            LOG(DEBUG) << "getClass wfa_map::tlvDeviceInventory has failed";
+            return false;
+        }
 
-    if (!ambiorix_dm->set(agent.dm_path, "Layer3PathCapabilities", layer3_path_capabilities)) {
-        LOG(ERROR) << "Failed to set " << agent.dm_path
-                   << ".Layer3PathCapabilities=" << layer3_path_capabilities;
-    } else {
-        LOG(INFO) << agent.dm_path << ".Layer3PathCapabilities="
-                  << (layer3_path_capabilities.empty() ? "" : layer3_path_capabilities);
-    }
+        LOG(DEBUG) << "Device Inventory TLV is received";
 
-    // Create Device.{i}.Layer3Path.{i} when UDP over IPv6 is supported
-    if (agent.udp_over_ipv6_supported) {
+        std::stringstream ss;
 
-        const uint32_t existing_idx = ambiorix_dm->get_instance_index(
-            agent.dm_path + ".Layer3Path.[ServiceName == '%s'].", "Sensing");
-        auto sync_layer3_path_count = [&](const char *reason) {
-            const uint32_t layer3_count =
-                ambiorix_dm->get_instance_index(
-                    agent.dm_path + ".Layer3Path.[ServiceName == '%s'].", "Sensing")
-                    ? 1u
-                    : 0u;
-            if (!ambiorix_dm->set(agent.dm_path, "Layer3PathNumberOfEntries", layer3_count)) {
-                LOG(ERROR) << "Failed to set " << agent.dm_path
-                           << ".Layer3PathNumberOfEntries=" << layer3_count;
+        agent.device_info.serial_number    = device_inventory->serial_number_str();
+        agent.device_info.software_version = device_inventory->software_version_str();
+        agent.device_info.execution_env    = device_inventory->execution_environment_str();
+
+        ss << "Device Inventory parameters: " << std::endl
+           << "Serial number = " << agent.device_info.serial_number << std::endl
+           << "Software version = " << agent.device_info.software_version << std::endl
+           << "Execution environment = " << agent.device_info.execution_env << std::endl;
+
+        for (size_t radio_idx = 0; radio_idx < device_inventory->number_of_radios(); radio_idx++) {
+            if (!std::get<0>(device_inventory->radios_vendor_info(radio_idx))) {
+                LOG(ERROR) << "Invalid Radio Vendor Info in tlvDeviceInventory";
+                continue;
             }
-            uint32_t read_count = 0;
-            if (!ambiorix_dm->read_param(agent.dm_path, "Layer3PathNumberOfEntries", &read_count)) {
-                LOG(ERROR) << "Failed to read " << agent.dm_path << ".Layer3PathNumberOfEntries";
+
+            auto &radio_vendor_info = std::get<1>(device_inventory->radios_vendor_info(radio_idx));
+
+            auto radio = agent.radios.get(radio_vendor_info.ruid());
+            if (!radio) {
+                LOG(ERROR) << "No radio found for ruid=" << radio_vendor_info.ruid() << " on "
+                           << agent.al_mac;
+                return false;
+            }
+            radio->chipset_vendor = radio_vendor_info.chipset_vendor_str();
+
+            ss << "Radio UID = " << radio->radio_uid
+               << ", chipset vendor = " << radio->chipset_vendor << std::endl;
+        }
+
+        if (!database.dm_set_profile3_device_info(agent)) {
+            LOG(ERROR) << "Failed to set device info parameters for Agent" << agent.al_mac;
+            return false;
+        }
+
+        LOG(DEBUG) << ss.str();
+        return true;
+    }
+
+    bool Controller::handle_tlv_transport_capabilities(Agent & agent,
+                                                       ieee1905_1::CmduMessageRx & cmdu_rx)
+    {
+        auto tlv = cmdu_rx.getClass<wfa_map::tlvLayer3TransportCapabilities>();
+        if (!tlv) {
+            return true; // TLV is optional, absence is not an error
+        }
+        agent.udp_over_ipv6_supported = tlv->transport_capabilities().udp_over_ipv6;
+        agent.tcp_over_ipv6_supported = tlv->transport_capabilities().tcp_over_ipv6;
+        agent.udp_over_ipv4_supported = tlv->transport_capabilities().udp_over_ipv4;
+        agent.tcp_over_ipv4_supported = tlv->transport_capabilities().tcp_over_ipv4;
+        LOG(DEBUG) << "Agent " << agent.al_mac
+                   << " Layer3 Transport: UDP_IPv6=" << agent.udp_over_ipv6_supported
+                   << " TCP_IPv6=" << agent.tcp_over_ipv6_supported
+                   << " UDP_IPv4=" << agent.udp_over_ipv4_supported
+                   << " TCP_IPv4=" << agent.tcp_over_ipv4_supported;
+
+        std::string layer3_path_capabilities;
+        auto append_capability = [&](bool supported, const char *name) {
+            if (!supported) {
                 return;
             }
-            LOG(INFO) << agent.dm_path << ".Layer3PathNumberOfEntries=" << read_count << " ("
-                      << reason << ")";
-            if (read_count == 0) {
-                LOG(ERROR) << agent.dm_path
-                           << ".Layer3PathNumberOfEntries is 0 after Layer3Path add";
+            if (!layer3_path_capabilities.empty()) {
+                layer3_path_capabilities += ",";
             }
+            layer3_path_capabilities += name;
         };
+        append_capability(agent.udp_over_ipv6_supported, "UDPoverIPv6");
+        append_capability(agent.tcp_over_ipv6_supported, "TCPoverIPv6");
+        append_capability(agent.udp_over_ipv4_supported, "UDPoverIPv4");
+        append_capability(agent.tcp_over_ipv4_supported, "TCPoverIPv4");
 
-        if (existing_idx) {
-            LOG(DEBUG) << "Layer3Path Sensing already exists under " << agent.dm_path
-                       << ".Layer3Path." << existing_idx;
-            sync_layer3_path_count("existing Layer3Path");
+        if (agent.dm_path.empty()) {
+            LOG(WARNING) << "Cannot update Layer3PathCapabilities: empty dm_path for agent "
+                         << agent.al_mac;
             return true;
         }
 
-        const std::string layer3_path = ambiorix_dm->add_instance(agent.dm_path + ".Layer3Path");
-        if (layer3_path.empty()) {
-            LOG(ERROR) << "Failed to add Layer3Path under " << agent.dm_path;
+        auto ambiorix_dm = database.get_ambiorix_obj();
+        if (!ambiorix_dm) {
+            LOG(ERROR) << "Ambiorix DM not available while updating Layer3PathCapabilities";
             return true;
         }
 
-        if (!ambiorix_dm->set(layer3_path, "Alias", std::string("cpe_udp_over_ipv6"))) {
-            LOG(ERROR) << "Failed to set " << layer3_path << ".Alias";
-        }
-        if (!ambiorix_dm->set(layer3_path, "ServiceName", std::string("Sensing"))) {
-            LOG(ERROR) << "Failed to set " << layer3_path << ".ServiceName";
-        }
-        if (!ambiorix_dm->set(layer3_path, "TransportProtocol", std::string("UDPoverIPv6"))) {
-            LOG(ERROR) << "Failed to set " << layer3_path << ".TransportProtocol";
+        if (!ambiorix_dm->set(agent.dm_path, "Layer3PathCapabilities", layer3_path_capabilities)) {
+            LOG(ERROR) << "Failed to set " << agent.dm_path
+                       << ".Layer3PathCapabilities=" << layer3_path_capabilities;
+        } else {
+            LOG(INFO) << agent.dm_path << ".Layer3PathCapabilities="
+                      << (layer3_path_capabilities.empty() ? "" : layer3_path_capabilities);
         }
 
-        LOG(INFO) << "Added " << layer3_path << " for agent " << agent.al_mac;
-        sync_layer3_path_count("Layer3Path added");
-    }
+        // Create Device.{i}.Layer3Path.{i} when UDP over IPv6 is supported
+        if (agent.udp_over_ipv6_supported) {
 
-    return true;
-}
+            const uint32_t existing_idx = ambiorix_dm->get_instance_index(
+                agent.dm_path + ".Layer3Path.[ServiceName == '%s'].", "Sensing");
+            auto sync_layer3_path_count = [&](const char *reason) {
+                const uint32_t layer3_count =
+                    ambiorix_dm->get_instance_index(
+                        agent.dm_path + ".Layer3Path.[ServiceName == '%s'].", "Sensing")
+                        ? 1u
+                        : 0u;
+                if (!ambiorix_dm->set(agent.dm_path, "Layer3PathNumberOfEntries", layer3_count)) {
+                    LOG(ERROR) << "Failed to set " << agent.dm_path
+                               << ".Layer3PathNumberOfEntries=" << layer3_count;
+                }
+                uint32_t read_count = 0;
+                if (!ambiorix_dm->read_param(agent.dm_path, "Layer3PathNumberOfEntries",
+                                             &read_count)) {
+                    LOG(ERROR) << "Failed to read " << agent.dm_path
+                               << ".Layer3PathNumberOfEntries";
+                    return;
+                }
+                LOG(INFO) << agent.dm_path << ".Layer3PathNumberOfEntries=" << read_count << " ("
+                          << reason << ")";
+                if (read_count == 0) {
+                    LOG(ERROR) << agent.dm_path
+                               << ".Layer3PathNumberOfEntries is 0 after Layer3Path add";
+                }
+            };
 
-bool Controller::handle_ap_capability_report(const sMacAddr &src_mac,
-                                             ieee1905_1::CmduMessageRx &cmdu_rx, const bool early)
-{
-    auto agent = database.m_agents.get(src_mac);
-    if (!agent) {
-        LOG(ERROR) << "Agent with mac is not found in database mac=" << src_mac;
-        return false;
-    }
+            if (existing_idx) {
+                LOG(DEBUG) << "Layer3Path Sensing already exists under " << agent.dm_path
+                           << ".Layer3Path." << existing_idx;
+                sync_layer3_path_count("existing Layer3Path");
+                return true;
+            }
 
-    agent->radios.keep_new_prepare();
+            const std::string layer3_path =
+                ambiorix_dm->add_instance(agent.dm_path + ".Layer3Path");
+            if (layer3_path.empty()) {
+                LOG(ERROR) << "Failed to add Layer3Path under " << agent.dm_path;
+                return true;
+            }
 
-    for (auto radio_tlv : cmdu_rx.getClassList<wfa_map::tlvApRadioBasicCapabilities>()) {
+            if (!ambiorix_dm->set(layer3_path, "Alias", std::string("cpe_udp_over_ipv6"))) {
+                LOG(ERROR) << "Failed to set " << layer3_path << ".Alias";
+            }
+            if (!ambiorix_dm->set(layer3_path, "ServiceName", std::string("Sensing"))) {
+                LOG(ERROR) << "Failed to set " << layer3_path << ".ServiceName";
+            }
+            if (!ambiorix_dm->set(layer3_path, "TransportProtocol", std::string("UDPoverIPv6"))) {
+                LOG(ERROR) << "Failed to set " << layer3_path << ".TransportProtocol";
+            }
 
-        LOG(DEBUG) << "Radio is reported in AP Capabilites with ruid=" << radio_tlv->radio_uid();
-        database.add_radio(radio_tlv->radio_uid(), agent->al_mac);
-
-        // Remove all previously set Capabilities of radio from data model
-        database.clear_ap_capabilities(radio_tlv->radio_uid());
-
-        // Same information is also send in Autoconfig WSC
-        autoconfig_wsc_parse_radio_caps(radio_tlv->radio_uid(), radio_tlv);
-    }
-
-    auto removed = agent->radios.keep_new_remove_old();
-    for (const auto &removed_radio : removed) {
-
-        LOG(INFO) << "Radio is not reported on AP_CAPABILITY_REPORT, remove radio object ruid="
-                  << removed_radio->radio_uid;
-
-        database.dm_remove_radio(*removed_radio);
-        son_actions::handle_dead_radio(removed_radio->radio_uid, true, database, m_task_pool);
-    }
-
-    bool all_radio_capabilities_saved_successfully = true;
-    if (!early &&
-        agent->profile > wfa_map::tlvProfile2MultiApProfile::eMultiApProfile::MULTIAP_PROFILE_1 &&
-        !handle_tlv_profile2_channel_scan_capabilities(agent, cmdu_rx)) {
-        LOG(ERROR) << "Profile2 Channel Scan Capabilities are not supplied for Agent " << src_mac
-                   << " with profile enum " << agent->profile;
-        all_radio_capabilities_saved_successfully = false;
-    }
-
-    for (const auto &radio : agent->radios) {
-
-        // Reset EHT Capabilities
-        radio.second->eht_supported = false;
-
-        // Update Radio Band
-        if (radio.second->supported_channels.size() > 0) {
-            radio.second->band = radio.second->supported_channels[0].get_freq_type();
+            LOG(INFO) << "Added " << layer3_path << " for agent " << agent.al_mac;
+            sync_layer3_path_count("Layer3Path added");
         }
-    }
-    if (!handle_tlv_ap_ht_capabilities(cmdu_rx)) {
-        LOG(ERROR) << "Couldn't handle TLV AP HT Capabilities";
-        return false;
-    }
-    if (!handle_tlv_ap_vht_capabilities(cmdu_rx)) {
-        LOG(ERROR) << "Couldn't handle TLV AP VHT Capabilities";
-        return false;
-    }
-    if (!handle_tlv_eht_operations(cmdu_rx, src_mac)) {
-        LOG(DEBUG) << "Couldn't handle TLV AP EHT Operations";
-        return false;
-    }
-    if (!handle_tlv_apCapability(cmdu_rx, agent, early)) {
-        LOG(ERROR) << "Couldn't handle TLV tlvApCapability";
-    }
-    if (!handle_tlv_ap_wifi6_capabilities(cmdu_rx)) {
-        LOG(ERROR) << "Couldn't handle TLV AP WIFI6Capabilities";
-        return false;
+
+        return true;
     }
 
-    if (!handle_tlv_wifi7_agent_capabilities(cmdu_rx, agent)) {
-        LOG(DEBUG) << "Couldn't handle TLV WIFI7AgentCapabilities";
-        return false;
+    bool Controller::handle_ap_capability_report(
+        const sMacAddr &src_mac, ieee1905_1::CmduMessageRx &cmdu_rx, const bool early)
+    {
+        auto agent = database.m_agents.get(src_mac);
+        if (!agent) {
+            LOG(ERROR) << "Agent with mac is not found in database mac=" << src_mac;
+            return false;
+        }
+
+        agent->radios.keep_new_prepare();
+
+        for (auto radio_tlv : cmdu_rx.getClassList<wfa_map::tlvApRadioBasicCapabilities>()) {
+
+            LOG(DEBUG) << "Radio is reported in AP Capabilites with ruid="
+                       << radio_tlv->radio_uid();
+            database.add_radio(radio_tlv->radio_uid(), agent->al_mac);
+
+            // Remove all previously set Capabilities of radio from data model
+            database.clear_ap_capabilities(radio_tlv->radio_uid());
+
+            // Same information is also send in Autoconfig WSC
+            autoconfig_wsc_parse_radio_caps(radio_tlv->radio_uid(), radio_tlv);
+        }
+
+        auto removed = agent->radios.keep_new_remove_old();
+        for (const auto &removed_radio : removed) {
+
+            LOG(INFO) << "Radio is not reported on AP_CAPABILITY_REPORT, remove radio object ruid="
+                      << removed_radio->radio_uid;
+
+            database.dm_remove_radio(*removed_radio);
+            son_actions::handle_dead_radio(removed_radio->radio_uid, true, database, m_task_pool);
+        }
+
+        bool all_radio_capabilities_saved_successfully = true;
+        if (!early &&
+            agent->profile >
+                wfa_map::tlvProfile2MultiApProfile::eMultiApProfile::MULTIAP_PROFILE_1 &&
+            !handle_tlv_profile2_channel_scan_capabilities(agent, cmdu_rx)) {
+            LOG(ERROR) << "Profile2 Channel Scan Capabilities are not supplied for Agent "
+                       << src_mac << " with profile enum " << agent->profile;
+            all_radio_capabilities_saved_successfully = false;
+        }
+
+        for (const auto &radio : agent->radios) {
+
+            // Reset EHT Capabilities
+            radio.second->eht_supported = false;
+
+            // Update Radio Band
+            if (radio.second->supported_channels.size() > 0) {
+                radio.second->band = radio.second->supported_channels[0].get_freq_type();
+            }
+        }
+        if (!handle_tlv_ap_ht_capabilities(cmdu_rx)) {
+            LOG(ERROR) << "Couldn't handle TLV AP HT Capabilities";
+            return false;
+        }
+        if (!handle_tlv_ap_vht_capabilities(cmdu_rx)) {
+            LOG(ERROR) << "Couldn't handle TLV AP VHT Capabilities";
+            return false;
+        }
+        if (!handle_tlv_eht_operations(cmdu_rx, src_mac)) {
+            LOG(DEBUG) << "Couldn't handle TLV AP EHT Operations";
+            return false;
+        }
+        if (!handle_tlv_apCapability(cmdu_rx, agent, early)) {
+            LOG(ERROR) << "Couldn't handle TLV tlvApCapability";
+        }
+        if (!handle_tlv_ap_wifi6_capabilities(cmdu_rx)) {
+            LOG(ERROR) << "Couldn't handle TLV AP WIFI6Capabilities";
+            return false;
+        }
+
+        if (!handle_tlv_wifi7_agent_capabilities(cmdu_rx, agent)) {
+            LOG(DEBUG) << "Couldn't handle TLV WIFI7AgentCapabilities";
+            return false;
+        }
+
+        // Profile-2 Multi AP profile is added for higher than Profile-1 agents.
+        if (!handle_tlv_profile2_ap_capability(agent, cmdu_rx)) {
+            LOG(ERROR) << "Profile2 AP Capability is not supplied for Agent " << src_mac
+                       << " with profile enum " << agent->profile;
+        }
+
+        // Reconcile requirements before targeted resend. Wired proxies are eligible too;
+        // an AP Capability Report must not reset an active onboarding session.
+        if (agent->dpp_onboarding_support && m_dpp_onboarding_task) {
+            m_dpp_onboarding_task->send_cce_to_agent(agent->al_mac);
+        }
+
+        if (!handle_tlv_profile2_ap_radio_advanced_capabilities(*agent, cmdu_rx)) {
+            LOG(ERROR) << "Couldn't handle AP Radio Advanced Capabilities TLV from Agent "
+                       << src_mac;
+        }
+
+        if (agent->profile >=
+                wfa_map::tlvProfile2MultiApProfile::eMultiApProfile::MULTIAP_PROFILE_1 &&
+            !handle_tlv_device_inventory(*agent, cmdu_rx)) {
+            LOG(ERROR) << "Device Inventory is not supplied for Agent " << src_mac
+                       << " with profile enum " << agent->profile;
+        }
+
+        if (agent->profile >
+                wfa_map::tlvProfile2MultiApProfile::eMultiApProfile::MULTIAP_PROFILE_1 &&
+            !handle_tlv_profile2_cac_capabilities(*agent, cmdu_rx)) {
+            LOG(ERROR) << "Profile2 CAC Capabilities are not supplied for Agent " << src_mac
+                       << " with profile enum " << agent->profile;
+        }
+
+        if (agent->profile >
+                wfa_map::tlvProfile2MultiApProfile::eMultiApProfile::MULTIAP_PROFILE_2 &&
+            !handle_tlv_profile3_1905_layer_security_capabilities(*agent, cmdu_rx)) {
+            LOG(ERROR) << "Profile3 1905 Layer Security Capability is not supplied for Agent "
+                       << src_mac << " with profile enum " << agent->profile;
+        }
+
+        if (!handle_tlv_sensing_capabilities(cmdu_rx)) {
+            LOG(ERROR) << "Couldn't handle TLV Sensing Capabilities";
+        }
+
+        if (!handle_tlv_transport_capabilities(*agent, cmdu_rx)) {
+            LOG(ERROR) << "Failed to parse Transport Capabilities TLV for Agent " << src_mac;
+        }
+
+        return all_radio_capabilities_saved_successfully;
     }
 
-    // Profile-2 Multi AP profile is added for higher than Profile-1 agents.
-    if (!handle_tlv_profile2_ap_capability(agent, cmdu_rx)) {
-        LOG(ERROR) << "Profile2 AP Capability is not supplied for Agent " << src_mac
-                   << " with profile enum " << agent->profile;
+    bool Controller::handle_cmdu_1905_early_ap_capability_report_message(
+        const sMacAddr &src_mac, ieee1905_1::CmduMessageRx &cmdu_rx)
+    {
+        auto mid = cmdu_rx.getMessageId();
+        LOG(INFO) << "Received EARLY_AP_CAPABILITY_REPORT_MESSAGE, mid=" << std::dec << int(mid);
+
+        return handle_ap_capability_report(src_mac, cmdu_rx, true);
     }
 
-    // Reconcile requirements before targeted resend. Wired proxies are eligible too;
-    // an AP Capability Report must not reset an active onboarding session.
-    if (agent->dpp_onboarding_support && m_dpp_onboarding_task) {
-        m_dpp_onboarding_task->send_cce_to_agent(agent->al_mac);
+    bool Controller::add_unassociated_station(
+        const sMacAddr &station_mac_addr, uint8_t channel, uint8_t operating_class,
+        const sMacAddr &agent_mac_addr, const sMacAddr &radio_mac_addr)
+    {
+        if (!database.add_unassociated_station(station_mac_addr, channel, operating_class,
+                                               agent_mac_addr, radio_mac_addr)) {
+            return false;
+        }
+        return trigger_unassociated_sta_link_metrics_queries();
     }
 
-    if (!handle_tlv_profile2_ap_radio_advanced_capabilities(*agent, cmdu_rx)) {
-        LOG(ERROR) << "Couldn't handle AP Radio Advanced Capabilities TLV from Agent " << src_mac;
+    bool Controller::remove_unassociated_station(const sMacAddr &station_mac_addr,
+                                                 const sMacAddr &agent_mac_addr,
+                                                 const sMacAddr &radio_mac_addr)
+    {
+        if (!database.remove_unassociated_station(station_mac_addr, agent_mac_addr,
+                                                  radio_mac_addr)) {
+            return false;
+        }
+
+        return trigger_unassociated_sta_link_metrics_queries();
     }
 
-    if (agent->profile >= wfa_map::tlvProfile2MultiApProfile::eMultiApProfile::MULTIAP_PROFILE_1 &&
-        !handle_tlv_device_inventory(*agent, cmdu_rx)) {
-        LOG(ERROR) << "Device Inventory is not supplied for Agent " << src_mac
-                   << " with profile enum " << agent->profile;
+    bool Controller::get_unassociated_stations_stats()
+    {
+        return trigger_unassociated_sta_link_metrics_queries();
     }
 
-    if (agent->profile > wfa_map::tlvProfile2MultiApProfile::eMultiApProfile::MULTIAP_PROFILE_1 &&
-        !handle_tlv_profile2_cac_capabilities(*agent, cmdu_rx)) {
-        LOG(ERROR) << "Profile2 CAC Capabilities are not supplied for Agent " << src_mac
-                   << " with profile enum " << agent->profile;
+    bool Controller::trigger_unassociated_sta_link_metrics_queries()
+    {
+        if (!m_unassociated_sta_link_metrics_task) {
+            LOG(ERROR) << "Unassociated STA Link Metrics task is not running";
+            return false;
+        }
+        return m_unassociated_sta_link_metrics_task->send_unassociated_sta_link_metrics_queries();
     }
 
-    if (agent->profile > wfa_map::tlvProfile2MultiApProfile::eMultiApProfile::MULTIAP_PROFILE_2 &&
-        !handle_tlv_profile3_1905_layer_security_capabilities(*agent, cmdu_rx)) {
-        LOG(ERROR) << "Profile3 1905 Layer Security Capability is not supplied for Agent "
-                   << src_mac << " with profile enum " << agent->profile;
+    bool Controller::handle_cmdu_1905_ap_mld_configuration_response_message(
+        const sMacAddr &src_mac, ieee1905_1::CmduMessageRx &cmdu_rx)
+    {
+        auto mid = cmdu_rx.getMessageId();
+        LOG(INFO) << "Received AP_MLD_CONFIGURATION_RESPONSE_MESSAGE, mid=" << std::hex << int(mid);
+
+        auto agent = database.m_agents.get(src_mac);
+        if (!agent) {
+            LOG(WARNING) << "Agent with mac is not found in database mac=" << src_mac;
+            return false;
+        }
+
+        // Handle Agent APMLD Configuration TLV
+        if (!son_actions::handle_agent_ap_mld_configuration_tlv(database, src_mac, cmdu_rx)) {
+            LOG(ERROR) << "handle_ap_mld_configuration_tlv has failed!";
+            return false;
+        }
+
+        // TODO: Handle EHT Operations TLV (PPM-3223)
+
+        return true;
     }
 
-    if (!handle_tlv_sensing_capabilities(cmdu_rx)) {
-        LOG(ERROR) << "Couldn't handle TLV Sensing Capabilities";
+    bool Controller::handle_cmdu_1905_bsta_mld_configuration_response_message(
+        const sMacAddr &src_mac, ieee1905_1::CmduMessageRx &cmdu_rx)
+    {
+        auto mid = cmdu_rx.getMessageId();
+        LOG(INFO) << "Received BSTA_MLD_CONFIGURATION_RESPONSE_MESSAGE, mid=" << std::hex
+                  << int(mid);
+
+        auto agent = database.m_agents.get(src_mac);
+        if (!agent) {
+            LOG(WARNING) << "Agent with mac is not found in database mac=" << src_mac;
+            return false;
+        }
+
+        // Handle Backhaul STA MLD Configuration TLV
+        if (!son_actions::handle_backhaul_sta_mld_configuration_tlv(database, src_mac, cmdu_rx)) {
+            LOG(ERROR) << "handle_backhaul_sta_mld_configuration_tlv has failed!";
+            return false;
+        }
+
+        return true;
     }
-
-    if (!handle_tlv_transport_capabilities(*agent, cmdu_rx)) {
-        LOG(ERROR) << "Failed to parse Transport Capabilities TLV for Agent " << src_mac;
-    }
-
-    return all_radio_capabilities_saved_successfully;
-}
-
-bool Controller::handle_cmdu_1905_early_ap_capability_report_message(
-    const sMacAddr &src_mac, ieee1905_1::CmduMessageRx &cmdu_rx)
-{
-    auto mid = cmdu_rx.getMessageId();
-    LOG(INFO) << "Received EARLY_AP_CAPABILITY_REPORT_MESSAGE, mid=" << std::dec << int(mid);
-
-    return handle_ap_capability_report(src_mac, cmdu_rx, true);
-}
-
-bool Controller::add_unassociated_station(const sMacAddr &station_mac_addr, uint8_t channel,
-                                          uint8_t operating_class, const sMacAddr &agent_mac_addr,
-                                          const sMacAddr &radio_mac_addr)
-{
-    if (!database.add_unassociated_station(station_mac_addr, channel, operating_class,
-                                           agent_mac_addr, radio_mac_addr)) {
-        return false;
-    }
-    return trigger_unassociated_sta_link_metrics_queries();
-}
-
-bool Controller::remove_unassociated_station(const sMacAddr &station_mac_addr,
-                                             const sMacAddr &agent_mac_addr,
-                                             const sMacAddr &radio_mac_addr)
-{
-    if (!database.remove_unassociated_station(station_mac_addr, agent_mac_addr, radio_mac_addr)) {
-        return false;
-    }
-
-    return trigger_unassociated_sta_link_metrics_queries();
-}
-
-bool Controller::get_unassociated_stations_stats()
-{
-    return trigger_unassociated_sta_link_metrics_queries();
-}
-
-bool Controller::trigger_unassociated_sta_link_metrics_queries()
-{
-    if (!m_unassociated_sta_link_metrics_task) {
-        LOG(ERROR) << "Unassociated STA Link Metrics task is not running";
-        return false;
-    }
-    return m_unassociated_sta_link_metrics_task->send_unassociated_sta_link_metrics_queries();
-}
-
-bool Controller::handle_cmdu_1905_ap_mld_configuration_response_message(
-    const sMacAddr &src_mac, ieee1905_1::CmduMessageRx &cmdu_rx)
-{
-    auto mid = cmdu_rx.getMessageId();
-    LOG(INFO) << "Received AP_MLD_CONFIGURATION_RESPONSE_MESSAGE, mid=" << std::hex << int(mid);
-
-    auto agent = database.m_agents.get(src_mac);
-    if (!agent) {
-        LOG(WARNING) << "Agent with mac is not found in database mac=" << src_mac;
-        return false;
-    }
-
-    // Handle Agent APMLD Configuration TLV
-    if (!son_actions::handle_agent_ap_mld_configuration_tlv(database, src_mac, cmdu_rx)) {
-        LOG(ERROR) << "handle_ap_mld_configuration_tlv has failed!";
-        return false;
-    }
-
-    // TODO: Handle EHT Operations TLV (PPM-3223)
-
-    return true;
-}
-
-bool Controller::handle_cmdu_1905_bsta_mld_configuration_response_message(
-    const sMacAddr &src_mac, ieee1905_1::CmduMessageRx &cmdu_rx)
-{
-    auto mid = cmdu_rx.getMessageId();
-    LOG(INFO) << "Received BSTA_MLD_CONFIGURATION_RESPONSE_MESSAGE, mid=" << std::hex << int(mid);
-
-    auto agent = database.m_agents.get(src_mac);
-    if (!agent) {
-        LOG(WARNING) << "Agent with mac is not found in database mac=" << src_mac;
-        return false;
-    }
-
-    // Handle Backhaul STA MLD Configuration TLV
-    if (!son_actions::handle_backhaul_sta_mld_configuration_tlv(database, src_mac, cmdu_rx)) {
-        LOG(ERROR) << "handle_backhaul_sta_mld_configuration_tlv has failed!";
-        return false;
-    }
-
-    return true;
-}
 
 } // namespace son

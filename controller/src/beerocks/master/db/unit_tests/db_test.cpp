@@ -1583,4 +1583,187 @@ TEST_F(DbTest, parse_dpp_uri_rejects_invalid_channel_list)
     }
 }
 
+constexpr auto g_unknown_radio_mac = "46:55:66:77:00:29";
+
+wfa_map::cSensingCaps::sBssSensingExchange bss_exchange(bool qos_null, bool tb, bool non_tb)
+{
+    wfa_map::cSensingCaps::sBssSensingExchange bss{};
+    bss.bss_qos_null          = qos_null;
+    bss.bss_trigger_based     = tb;
+    bss.bss_non_trigger_based = non_tb;
+    return bss;
+}
+
+wfa_map::cSensingCaps::sStaSensingExchange sta_exchange(bool qos_null, bool tb, bool non_tb)
+{
+    wfa_map::cSensingCaps::sStaSensingExchange sta{};
+    sta.sta_qos_null          = qos_null;
+    sta.sta_trigger_based     = tb;
+    sta.sta_non_trigger_based = non_tb;
+    return sta;
+}
+
+// Adds one radio to the TLV. Each data type is written to the TLV in network byte order.
+bool add_sensing_radio(wfa_map::tlvSensingCapabilities &tlv, const std::string &ruid,
+                       const wfa_map::cSensingCaps::sBssSensingExchange &bss,
+                       const wfa_map::cSensingCaps::sStaSensingExchange &sta,
+                       const std::vector<uint32_t> &data_types)
+{
+    auto caps = tlv.create_sensing_caps();
+    if (!caps) {
+        return false;
+    }
+    caps->ruid()                 = tlvf::mac_from_string(ruid);
+    caps->bss_sensing_exchange() = bss;
+    caps->sta_sensing_exchange() = sta;
+    for (const auto data_type : data_types) {
+        auto entry = caps->create_sensing_data_types();
+        if (!entry) {
+            return false;
+        }
+        const char bytes[] = {static_cast<char>(data_type >> 24),
+                              static_cast<char>(data_type >> 16), static_cast<char>(data_type >> 8),
+                              static_cast<char>(data_type)};
+        if (!entry->set_supported_sensing_dtypes(bytes, sizeof(bytes)) ||
+            !caps->add_sensing_data_types(entry)) {
+            return false;
+        }
+    }
+    return tlv.add_sensing_caps(caps);
+}
+
+void expect_sensing_parameters(
+    const std::shared_ptr<StrictMock<beerocks::nbapi::AmbiorixMock>> &ambiorix,
+    const std::string &radio_path, const std::string &data_types, const std::string &bss_types,
+    const std::string &sta_types, bool data_types_success = true)
+{
+    EXPECT_CALL(*ambiorix, set(radio_path, "SupportedSensingDataTypes",
+                               Matcher<const std::string &>(data_types)))
+        .WillOnce(Return(data_types_success));
+    EXPECT_CALL(*ambiorix, set(radio_path, "SupportedAccessPointSensingExchangeTypes",
+                               Matcher<const std::string &>(bss_types)))
+        .WillOnce(Return(true));
+    EXPECT_CALL(*ambiorix, set(radio_path, "SupportedEndPointSensingExchangeTypes",
+                               Matcher<const std::string &>(sta_types)))
+        .WillOnce(Return(true));
+}
+
+TEST_F(DbTestRadio1, set_sensing_capabilities_writes_radio_parameters)
+{
+    uint8_t buffer[512]{};
+    wfa_map::tlvSensingCapabilities tlv(buffer, sizeof(buffer));
+    ASSERT_TRUE(add_sensing_radio(tlv, g_radio_mac_1, bss_exchange(true, true, true),
+                                  sta_exchange(false, true, true), {0xAC9A9680, 0x00000001}));
+
+    expect_sensing_parameters(m_ambiorix, g_radio_path_1, "AC9A9680,00000001", "qosnull,tb,nontb",
+                              "tb,nontb");
+
+    EXPECT_TRUE(m_db->set_sensing_capabilities(tlv));
+}
+
+TEST_F(DbTestRadio1, set_sensing_capabilities_lists_each_supported_exchange_type)
+{
+    struct TestCase {
+        bool qos_null;
+        bool tb;
+        bool non_tb;
+        const char *expected;
+    };
+    const TestCase cases[] = {
+        {true, false, false, "qosnull"}, {false, true, false, "tb"},
+        {false, false, true, "nontb"},   {true, false, true, "qosnull,nontb"},
+        {false, false, false, ""},
+    };
+    for (const auto &test_case : cases) {
+        SCOPED_TRACE(test_case.expected);
+        uint8_t buffer[512]{};
+        wfa_map::tlvSensingCapabilities tlv(buffer, sizeof(buffer));
+        ASSERT_TRUE(add_sensing_radio(
+            tlv, g_radio_mac_1, bss_exchange(test_case.qos_null, test_case.tb, test_case.non_tb),
+            sta_exchange(test_case.qos_null, test_case.tb, test_case.non_tb), {}));
+
+        expect_sensing_parameters(m_ambiorix, g_radio_path_1, "", test_case.expected,
+                                  test_case.expected);
+
+        EXPECT_TRUE(m_db->set_sensing_capabilities(tlv));
+    }
+}
+
+TEST_F(DbTestRadio1, set_sensing_capabilities_fails_for_unknown_radio)
+{
+    uint8_t buffer[512]{};
+    wfa_map::tlvSensingCapabilities tlv(buffer, sizeof(buffer));
+    ASSERT_TRUE(add_sensing_radio(tlv, g_unknown_radio_mac, bss_exchange(true, true, true),
+                                  sta_exchange(true, true, true), {0xAC9A9680}));
+
+    // StrictMock: any ambiorix set() here would fail the test.
+    EXPECT_FALSE(m_db->set_sensing_capabilities(tlv));
+}
+
+TEST_F(DbTestRadio1, set_sensing_capabilities_stops_at_unknown_radio)
+{
+    uint8_t buffer[512]{};
+    wfa_map::tlvSensingCapabilities tlv(buffer, sizeof(buffer));
+    ASSERT_TRUE(add_sensing_radio(tlv, g_radio_mac_1, bss_exchange(false, true, false),
+                                  sta_exchange(false, false, true), {0xAC9A9680}));
+    ASSERT_TRUE(add_sensing_radio(tlv, g_unknown_radio_mac, bss_exchange(true, true, true),
+                                  sta_exchange(true, true, true), {0x00000001}));
+
+    expect_sensing_parameters(m_ambiorix, g_radio_path_1, "AC9A9680", "tb", "nontb");
+
+    EXPECT_FALSE(m_db->set_sensing_capabilities(tlv));
+}
+
+TEST_F(DbTestRadio1, set_sensing_capabilities_reports_data_model_failure)
+{
+    uint8_t buffer[512]{};
+    wfa_map::tlvSensingCapabilities tlv(buffer, sizeof(buffer));
+    ASSERT_TRUE(add_sensing_radio(tlv, g_radio_mac_1, bss_exchange(true, false, false),
+                                  sta_exchange(true, false, false), {0xAC9A9680}));
+
+    expect_sensing_parameters(m_ambiorix, g_radio_path_1, "AC9A9680", "qosnull", "qosnull", false);
+
+    EXPECT_FALSE(m_db->set_sensing_capabilities(tlv));
+}
+
+TEST_F(DbTestRadio1, set_sensing_capabilities_skips_radio_without_dm_path)
+{
+    auto radio = m_db->get_radio_by_uid(tlvf::mac_from_string(g_radio_mac_1));
+    ASSERT_TRUE(radio);
+    const auto saved = radio->dm_path;
+    radio->dm_path.clear();
+
+    uint8_t buffer[512]{};
+    wfa_map::tlvSensingCapabilities tlv(buffer, sizeof(buffer));
+    ASSERT_TRUE(add_sensing_radio(tlv, g_radio_mac_1, bss_exchange(true, true, true),
+                                  sta_exchange(true, true, true), {0xAC9A9680}));
+
+    // StrictMock: any ambiorix set() here would fail the test.
+    EXPECT_TRUE(m_db->set_sensing_capabilities(tlv));
+    radio->dm_path = saved;
+}
+
+TEST_F(DbTestRadio1, set_sensing_capabilities_accepts_tlv_without_radios)
+{
+    uint8_t buffer[512]{};
+    wfa_map::tlvSensingCapabilities tlv(buffer, sizeof(buffer));
+    EXPECT_TRUE(m_db->set_sensing_capabilities(tlv));
+}
+
+TEST(DbSensingEntries, default_values)
+{
+    const son::db::sLayer3PathEntry layer3_path{};
+    EXPECT_TRUE(layer3_path.dest_ip.empty());
+    EXPECT_EQ(0, layer3_path.dest_port);
+    EXPECT_EQ(1, layer3_path.add_path);
+    EXPECT_TRUE(layer3_path.source_addr.empty());
+    EXPECT_EQ(0, layer3_path.source_port);
+    EXPECT_EQ(tlvf::mac_from_string(g_zero_mac), layer3_path.agent_mac);
+
+    const son::db::sSensingExchangeEntry exchange{};
+    EXPECT_EQ(tlvf::mac_from_string(g_zero_mac), exchange.agent_mac);
+    EXPECT_EQ(0U, exchange.exchange_id);
+    EXPECT_TRUE(exchange.add_exchange);
+}
+
 } // namespace
