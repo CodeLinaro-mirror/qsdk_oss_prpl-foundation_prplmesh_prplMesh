@@ -652,7 +652,7 @@ protected:
             ;
     }
 
-    void advance_time(std::chrono::seconds delta)
+    void advance_time(std::chrono::milliseconds delta)
     {
         m_now += delta;
         m_task->work();
@@ -856,6 +856,108 @@ TEST_F(IEEE1905TaskTest, bridging_tuple_interface_list_reads_interface_refs)
     std::sort(expected_refs.begin(), expected_refs.end());
 
     EXPECT_EQ(expected_refs[0] + "," + expected_refs[1], interface_list);
+}
+
+TEST_F(IEEE1905TaskTest, responses_within_dm_update_interval_are_written_once_after_it)
+{
+    const auto if1_mac = tlvf::mac_from_string("aa:bb:cc:dd:ee:11");
+    const auto if2_mac = tlvf::mac_from_string("aa:bb:cc:dd:ee:12");
+
+    const auto handle_response = [this](const std::vector<sMacAddr> &interfaces) {
+        sTopologyResponsePacket packet;
+        packet.interfaces = interfaces;
+        ieee1905_1::CmduMessageRx topology_rx(m_rx_buffer, sizeof(m_rx_buffer));
+        return build_topology_response_cmdu(m_local_al_mac, topology_rx, packet) &&
+               m_task->handle_ieee1905_1_msg(m_local_al_mac, topology_rx);
+    };
+
+    // The first response is written at once. Mark a written parameter to see the next write.
+    ASSERT_TRUE(handle_response({if1_mac}));
+    const auto path =
+        m_database->ieee1905_network->al.at(m_local_al_mac).interfaces.at(if1_mac).dm_path.path;
+    ASSERT_TRUE(m_ambiorix->set(path, "InterfaceId", std::string("marker")));
+
+    // Responses within the interval aren't written, whatever their type
+    for (int i = 0; i < 9; ++i) {
+        advance_time(std::chrono::milliseconds(100));
+        ASSERT_TRUE(handle_response({if1_mac, if2_mac}));
+    }
+    ieee1905_1::CmduMessageRx higher_layer_rx(m_rx_buffer, sizeof(m_rx_buffer));
+    ASSERT_TRUE(build_higher_layer_response_cmdu(m_local_al_mac, higher_layer_rx));
+    ASSERT_TRUE(m_task->handle_ieee1905_1_msg(m_local_al_mac, higher_layer_rx));
+    EXPECT_EQ("marker", read_interface_param(m_local_al_mac, if1_mac, "InterfaceId"));
+
+    // When the interval ends, one write shows the last response
+    advance_time(std::chrono::milliseconds(100));
+    EXPECT_EQ(tlvf::mac_to_string(if1_mac),
+              read_interface_param(m_local_al_mac, if1_mac, "InterfaceId"));
+    EXPECT_EQ(tlvf::mac_to_string(if2_mac),
+              read_interface_param(m_local_al_mac, if2_mac, "InterfaceId"));
+
+    // Without new responses, nothing is written again
+    ASSERT_TRUE(m_ambiorix->set(path, "InterfaceId", std::string("marker")));
+    advance_time(std::chrono::seconds(2));
+    EXPECT_EQ("marker", read_interface_param(m_local_al_mac, if1_mac, "InterfaceId"));
+
+    // After that, a response is written at once again
+    ASSERT_TRUE(handle_response({if1_mac}));
+    EXPECT_EQ(tlvf::mac_to_string(if1_mac),
+              read_interface_param(m_local_al_mac, if1_mac, "InterfaceId"));
+
+    // A Higher Layer Response alone within the interval waits for its end too
+    ASSERT_TRUE(m_ambiorix->set(path, "InterfaceId", std::string("marker")));
+    ASSERT_TRUE(build_higher_layer_response_cmdu(m_local_al_mac, higher_layer_rx));
+    ASSERT_TRUE(m_task->handle_ieee1905_1_msg(m_local_al_mac, higher_layer_rx));
+    EXPECT_EQ("marker", read_interface_param(m_local_al_mac, if1_mac, "InterfaceId"));
+    advance_time(son::ieee1905_task::dm_update_interval);
+    EXPECT_EQ(tlvf::mac_to_string(if1_mac),
+              read_interface_param(m_local_al_mac, if1_mac, "InterfaceId"));
+
+    // So does a Link Metric Response
+    ASSERT_TRUE(m_ambiorix->set(path, "InterfaceId", std::string("marker")));
+    ieee1905_1::tlvTransmitterLinkMetric::sInterfacePairInfo tx_pair = {
+        .rc_interface_mac = if1_mac, .neighbor_interface_mac = if2_mac};
+    ieee1905_1::CmduMessageRx link_metric_rx(m_rx_buffer, sizeof(m_rx_buffer));
+    ASSERT_TRUE(build_link_metric_response_cmdu(
+        link_metric_rx, m_local_al_mac, tlvf::mac_from_string("aa:bb:cc:dd:ee:13"), {tx_pair}));
+    ASSERT_TRUE(m_task->handle_ieee1905_1_msg(m_local_al_mac, link_metric_rx));
+    EXPECT_EQ("marker", read_interface_param(m_local_al_mac, if1_mac, "InterfaceId"));
+    advance_time(son::ieee1905_task::dm_update_interval);
+    EXPECT_EQ(tlvf::mac_to_string(if1_mac),
+              read_interface_param(m_local_al_mac, if1_mac, "InterfaceId"));
+}
+
+TEST_F(IEEE1905TaskTest, remote_al_written_at_discovery_end_waits_for_interval)
+{
+    const auto remote_al_mac = tlvf::mac_from_string("aa:bb:cc:dd:ee:d5");
+    const auto remote_if_mac = tlvf::mac_from_string("aa:bb:cc:dd:ee:d6");
+
+    sTopologyResponsePacket local_packet;
+    local_packet.ieee1905_neighbors[m_local_al_mac] = {remote_al_mac};
+    ieee1905_1::CmduMessageRx local_topology_rx(m_rx_buffer, sizeof(m_rx_buffer));
+    ASSERT_TRUE(build_topology_response_cmdu(m_local_al_mac, local_topology_rx, local_packet));
+    ASSERT_TRUE(m_task->handle_ieee1905_1_msg(m_local_al_mac, local_topology_rx));
+
+    sTopologyResponsePacket remote_packet;
+    remote_packet.interfaces = {remote_if_mac};
+    ieee1905_1::CmduMessageRx remote_topology_rx(m_rx_buffer, sizeof(m_rx_buffer));
+    ASSERT_TRUE(build_topology_response_cmdu(remote_al_mac, remote_topology_rx, remote_packet));
+    ASSERT_TRUE(m_task->handle_ieee1905_1_msg(remote_al_mac, remote_topology_rx));
+
+    // The Higher Layer Response ends the discovery, which writes the whole AL
+    advance_time(std::chrono::milliseconds(500));
+    ieee1905_1::CmduMessageRx remote_higher_layer_rx(m_rx_buffer, sizeof(m_rx_buffer));
+    ASSERT_TRUE(build_higher_layer_response_cmdu(remote_al_mac, remote_higher_layer_rx));
+    ASSERT_TRUE(m_task->handle_ieee1905_1_msg(remote_al_mac, remote_higher_layer_rx));
+    const auto path = m_database->ieee1905_network->al.at(remote_al_mac)
+                          .interfaces.at(remote_if_mac)
+                          .dm_path.path;
+    ASSERT_FALSE(path.empty());
+    ASSERT_TRUE(m_ambiorix->set(path, "InterfaceId", std::string("marker")));
+
+    // So that write isn't repeated when the interval of the Topology Response ends
+    advance_time(std::chrono::milliseconds(600));
+    EXPECT_EQ("marker", read_interface_param(remote_al_mac, remote_if_mac, "InterfaceId"));
 }
 
 TEST_F(IEEE1905TaskTest, topology_response_keeps_bridging_tuple_path_for_same_interfaces)
