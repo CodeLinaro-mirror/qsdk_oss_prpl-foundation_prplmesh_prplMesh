@@ -8329,40 +8329,46 @@ bool db::dm_add_interface_neighbor(const std::shared_ptr<Agent::sInterface> &int
         return false;
     }
 
-    // Empty data path refers for newly created object, so add instance to data model.
-    if (neighbor->dm_path.empty()) {
+    // ID and IsIEEE1905 never change, so set them only when adding the instance.
+    if (!neighbor->dm_path.empty()) {
+        return true;
+    }
 
-        // Disabled NBAPI error prevention
-        if (interface->m_dm_path.empty()) {
-            return true;
-        }
+    // Disabled NBAPI error prevention
+    if (interface->m_dm_path.empty()) {
+        return true;
+    }
 
-        // Set value for the path as Device.WiFi.DataElements.Network.Device.{i}.Interface.{i}.Neighbor.{i}
-        auto neighbor_path = interface->m_dm_path + ".Neighbor";
+    // Set value for the path as Device.WiFi.DataElements.Network.Device.{i}.Interface.{i}.Neighbor.{i}
+    auto neighbor_path = interface->m_dm_path + ".Neighbor";
 
-        auto neighbor_instance = m_ambiorix_datamodel->add_instance(neighbor_path);
-        if (neighbor_instance.empty()) {
-            LOG(ERROR) << "Failed to add " << neighbor_path << ". Neighbor MAC: " << neighbor->mac;
-            return false;
-        }
-
-        neighbor->dm_path = neighbor_instance;
+    auto neighbor_instance = m_ambiorix_datamodel->add_instance(neighbor_path);
+    if (neighbor_instance.empty()) {
+        LOG(ERROR) << "Failed to add " << neighbor_path << ". Neighbor MAC: " << neighbor->mac;
+        return false;
     }
 
     // Set value for the path as Device.WiFi.DataElements.Network.Device.{i}.Interface.{i}.Neighbor.{i}.ID
-    auto trans = m_ambiorix_datamodel->create_transaction(neighbor->dm_path);
-    if (!trans) {
-        return false;
+    auto trans = m_ambiorix_datamodel->create_transaction(neighbor_instance);
+    bool ret   = true;
+    if (trans) {
+        ret &= trans->set("ID", neighbor->mac);
+        ret &= trans->set("IsIEEE1905", neighbor->ieee1905_flag);
+        ret &= trans->apply();
+    } else {
+        ret = false;
     }
-    bool ret = true;
-    ret &= trans->set("ID", neighbor->mac);
-    ret &= trans->set("IsIEEE1905", neighbor->ieee1905_flag);
-    ret &= trans->apply();
     if (!ret) {
-        LOG(ERROR) << "Failed to set values of " << (neighbor->dm_path);
+        // Remove the instance, so that the next update adds it again. If that fails too, keep its
+        // path, so that no second instance is added.
+        LOG(ERROR) << "Failed to set values of " << neighbor_instance;
+        if (!dm_remove_interface_neighbor(neighbor_instance)) {
+            neighbor->dm_path = std::move(neighbor_instance);
+        }
         return false;
     }
 
+    neighbor->dm_path = std::move(neighbor_instance);
     return true;
 }
 
