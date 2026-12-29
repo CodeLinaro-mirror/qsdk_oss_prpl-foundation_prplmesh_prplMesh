@@ -114,8 +114,10 @@ private:
      * are processed by calling the `handle_message()` method.
      *
      * @param fd File descriptor of the connected socket.
+     *
+     * @return false if a handler asked to close the connection.
      */
-    void handle_read(int fd);
+    bool handle_read(int fd);
 
     /**
      * @brief Handles the disconnect and error events in a client socket connected to the server
@@ -135,8 +137,10 @@ private:
      * received from broker server. Otherwise message is ignored.
      *
      * @param message Transport message received from server.
+     *
+     * @return false if a handler asked to close the connection.
      */
-    void handle_message(const beerocks::transport::messages::Message &message);
+    bool handle_message(const beerocks::transport::messages::Message &message);
 
     /**
      * @brief Closes connection between client and server socket.

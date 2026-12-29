@@ -17,6 +17,7 @@
 
 #include <functional>
 #include <set>
+#include <vector>
 
 namespace beerocks {
 namespace btl {
@@ -77,6 +78,28 @@ public:
     using DuplicateCmduNotificationHandler =
         std::function<void(const DuplicateCmduNotification &notification)>;
 
+    struct MessagesDroppedNotification {
+        /** Dropped messages, each type and source once. */
+        std::vector<
+            beerocks::transport::messages::MessagesDroppedNotificationMessage::DroppedMessage>
+            messages;
+        /** More messages of the listed types were dropped than listed. */
+        bool overflow;
+        /** A message of a type not listed was dropped too. */
+        bool unlisted_type;
+    };
+
+    /**
+     * @brief Dropped-messages notification handler function.
+     *
+     * Called when the broker server dropped messages for this client because it hadn't read the
+     * previous one yet.
+     *
+     * @return false to close the connection, as if the server closed it.
+     */
+    using MessagesDroppedNotificationHandler =
+        std::function<bool(const MessagesDroppedNotification &notification)>;
+
     /**
      * @brief Connection-closed event handler function.
      */
@@ -103,6 +126,13 @@ public:
          * duplicate 1905 CMDU on different ingress interfaces.
          */
         DuplicateCmduNotificationHandler on_duplicate_cmdu_received;
+
+        /**
+         * Handler function called back by the broker client when the broker server reports
+         * messages it dropped for this client. The client receives these reports only after
+         * subscribing to MessagesDroppedNotificationMessage.
+         */
+        MessagesDroppedNotificationHandler on_messages_dropped;
 
         /**
          * Handler function called back by the broker client to deal with connection-closed event.
@@ -267,6 +297,16 @@ protected:
         if (m_handlers.on_duplicate_cmdu_received) {
             m_handlers.on_duplicate_cmdu_received(notification);
         }
+    }
+
+    /**
+     * @brief Notifies a dropped-messages event.
+     *
+     * @return false if the handler asks to close the connection.
+     */
+    bool notify_messages_dropped(const MessagesDroppedNotification &notification) const
+    {
+        return !m_handlers.on_messages_dropped || m_handlers.on_messages_dropped(notification);
     }
 
     /**

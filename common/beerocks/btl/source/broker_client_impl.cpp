@@ -14,6 +14,8 @@
 
 #include <easylogging++.h>
 
+#include <algorithm>
+
 namespace beerocks {
 
 namespace btl {
@@ -35,7 +37,12 @@ BrokerClientImpl::BrokerClientImpl(std::unique_ptr<beerocks::net::Socket::Connec
         .name = "BrokerClient",
         .on_read =
             [&](int fd, EventLoop &loop) {
-                handle_read(fd);
+                if (!handle_read(fd)) {
+                    // Stop the event loop, as on disconnection
+                    close_connection(true);
+                    notify_connection_closed();
+                    return false;
+                }
                 return true;
             },
 
@@ -203,13 +210,13 @@ bool BrokerClientImpl::forward_cmdu(ieee1905_1::CmduMessageRx &cmdu_rx, const sM
                              beerocks::transport::messages::CmduTxMessage::IF_TYPE_NONE);
 }
 
-void BrokerClientImpl::handle_read(int fd)
+bool BrokerClientImpl::handle_read(int fd)
 {
     // Read available bytes into buffer
     int bytes_received = m_connection->receive(m_buffer);
     if (bytes_received <= 0) {
         LOG(ERROR) << "Bytes received through connection: " << bytes_received << ", fd = " << fd;
-        return;
+        return true;
     }
 
     // Transport message parsing & handling loop
@@ -219,13 +226,17 @@ void BrokerClientImpl::handle_read(int fd)
     while (m_buffer.length() > 0) {
         auto message = m_message_parser->parse_message(m_buffer);
         if (message) {
-            handle_message(*message);
+            if (!handle_message(*message)) {
+                return false;
+            }
         } else {
             // Message is incomplete.
             // Keep bytes received so far and wait till the next read event
             break;
         }
     }
+
+    return true;
 }
 
 void BrokerClientImpl::handle_close(int fd)
@@ -240,7 +251,7 @@ void BrokerClientImpl::handle_close(int fd)
     notify_connection_closed();
 }
 
-void BrokerClientImpl::handle_message(const beerocks::transport::messages::Message &message)
+bool BrokerClientImpl::handle_message(const beerocks::transport::messages::Message &message)
 {
     if (beerocks::transport::messages::Type::DuplicateCmduNotificationMessage == message.type()) {
         auto duplicate_msg = reinterpret_cast<
@@ -256,14 +267,30 @@ void BrokerClientImpl::handle_message(const beerocks::transport::messages::Messa
         notification.fragment_id           = duplicate_msg->metadata()->fragment_id;
 
         notify_duplicate_cmdu_received(notification);
-        return;
+        return true;
+    }
+
+    if (beerocks::transport::messages::Type::MessagesDroppedNotificationMessage == message.type()) {
+        auto dropped_msg = reinterpret_cast<
+            const beerocks::transport::messages::MessagesDroppedNotificationMessage *>(&message);
+        auto metadata = dropped_msg->metadata();
+        auto count    = std::min<size_t>(metadata->dropped_count,
+                                      beerocks::transport::messages::
+                                          MessagesDroppedNotificationMessage::MAX_DROPPED_MESSAGES);
+
+        BrokerClient::MessagesDroppedNotification notification;
+        notification.messages.assign(metadata->dropped, metadata->dropped + count);
+        notification.overflow      = metadata->overflow;
+        notification.unlisted_type = metadata->unlisted_type;
+
+        return notify_messages_dropped(notification);
     }
 
     // Check if received message contains a CMDU
     if (beerocks::transport::messages::Type::CmduRxMessage != message.type()) {
         LOG(ERROR) << "Received non CmduRxMessage:\n\tMessage: " << message
                    << "\n\tFrame: " << message.frame().str();
-        return;
+        return true;
     }
 
     auto cmdu_rx_msg =
@@ -278,7 +305,7 @@ void BrokerClientImpl::handle_message(const beerocks::transport::messages::Messa
     if (sizeof(cmdu_rx_buffer) < cmdu_length) {
         LOG(DEBUG) << "Buffer size (" << sizeof(cmdu_rx_buffer) << ") is less than CMDU length ("
                    << cmdu_length << ")";
-        return;
+        return true;
     }
 
     // Verify CMDU
@@ -286,7 +313,7 @@ void BrokerClientImpl::handle_message(const beerocks::transport::messages::Messa
         LOG(ERROR) << "Failed verifying CMDU!";
         LOG(DEBUG) << "hex_dump (" << cmdu_length << " bytes):" << std::endl
                    << utils::dump_buffer(cmdu_data, cmdu_length);
-        return;
+        return true;
     }
 
     // Copy the data to rx_buffer
@@ -298,7 +325,7 @@ void BrokerClientImpl::handle_message(const beerocks::transport::messages::Messa
         LOG(ERROR) << "Failed parsing CMDU!";
         LOG(DEBUG) << "hex_dump (" << cmdu_length << " bytes):" << std::endl
                    << utils::dump_buffer(cmdu_data, cmdu_length);
-        return;
+        return true;
     }
 
     cmdu_rx.received_time = std::chrono::time_point<std::chrono::system_clock>(
@@ -311,6 +338,7 @@ void BrokerClientImpl::handle_message(const beerocks::transport::messages::Messa
 
     // Finally, notify that a CMDU has been received from broker server
     notify_cmdu_received(iface_index, dst_mac, src_mac, cmdu_rx);
+    return true;
 }
 
 void BrokerClientImpl::close_connection(bool remove_handlers)
