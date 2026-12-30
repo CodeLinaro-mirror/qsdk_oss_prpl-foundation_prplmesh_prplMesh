@@ -5521,7 +5521,7 @@ void Controller::notify_dpp_bootstrapping_trigger(const std::string &reason)
     }
     m_task_pool.push_event(m_dpp_onboarding_task_id, dpp_onboarding_task::BOOTSTRAP_TRIGGERED,
                            new std::string(reason));
-
+}
     bool Controller::send_layer3_path_setup_request(const std::string &dest_ip, uint16_t dest_port,
                                                     bool add_path, const sMacAddr &agent_mac,
                                                     bool use_udp)
