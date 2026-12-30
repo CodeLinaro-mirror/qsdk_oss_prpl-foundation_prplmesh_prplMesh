@@ -37,7 +37,7 @@ class tlvVendorSpecific : public BaseClass
 
         enum eVendorOUI: uint32_t {
             OUI_BYTES = 0x3,
-            OUI_INTEL = 0x470300,
+            OUI_INTEL = 0x347,
         };
         // Enum AutoPrint generated code snippet begining- DON'T EDIT!
         // clang-format off

@@ -19,4 +19,4 @@ eVendorOUI:
   _type: enum
   _enum_storage: uint32_t
   OUI_BYTES: 3
-  OUI_INTEL: 0x470300
+  OUI_INTEL: 0x000347
