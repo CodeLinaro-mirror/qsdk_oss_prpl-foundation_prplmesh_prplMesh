@@ -108,8 +108,15 @@ ba-cli "WiFi.Radio.[OperatingFrequencyBand == \"2.4GHz\"].PacketAggregationEnabl
 ba-cli "WiFi.Radio.[OperatingFrequencyBand == \"2.4GHz\"].OperatingChannelBandwidth=20MHz"
 ba-cli "WiFi.Radio.[OperatingFrequencyBand == \"5GHz\"].OperatingChannelBandwidth=20MHz"
 
-# Drop all iptables rules (Guest TS)
-iptables -F && iptables -X && iptables -P INPUT ACCEPT && iptables -P OUTPUT ACCEPT && iptables -P FORWARD ACCEPT
+# Flush all iptables rules
+for ipt in iptables ip6tables; do
+    command -v "$ipt" > /dev/null || continue
+    for table in raw filter; do
+        "$ipt" -t "$table" -S > /dev/null 2>&1 || continue
+        "$ipt" -t "$table" -F && "$ipt" -t "$table" -X
+    done
+    "$ipt" -P INPUT ACCEPT && "$ipt" -P OUTPUT ACCEPT && "$ipt" -P FORWARD ACCEPT
+done
 
 # Disable rp_filter
 sysctl -w net.ipv4.conf.br-guest.rp_filter=0
