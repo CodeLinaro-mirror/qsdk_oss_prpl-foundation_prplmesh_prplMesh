@@ -90,6 +90,16 @@ ba-cli "WiFi.Radio.[OperatingFrequencyBand == \"5GHz\"].Channel=48"
 ba-cli "WiFi.Radio.[OperatingFrequencyBand == \"2.4GHz\"].OperatingChannelBandwidth=20MHz"
 ba-cli "WiFi.Radio.[OperatingFrequencyBand == \"5GHz\"].OperatingChannelBandwidth=20MHz"
 
+# Flush all iptables rules
+for ipt in iptables ip6tables; do
+    command -v "$ipt" > /dev/null || continue
+    for table in raw filter; do
+        "$ipt" -t "$table" -S > /dev/null 2>&1 || continue
+        "$ipt" -t "$table" -F && "$ipt" -t "$table" -X
+    done
+    "$ipt" -P INPUT ACCEPT && "$ipt" -P OUTPUT ACCEPT && "$ipt" -P FORWARD ACCEPT
+done
+
 # Add a control interface to Mozart on the lan0 port, with vlan 200
 start_ssh_commands="
 ip link add link lan0 name lan0.200 type vlan id 200

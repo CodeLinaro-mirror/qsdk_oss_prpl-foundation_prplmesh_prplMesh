@@ -102,6 +102,16 @@ ba-cli "WiFi.Radio.[OperatingFrequencyBand == \"5GHz\"].OperatingChannelBandwidt
 # Don't hide the BH AP SSID (PPW-1399)
 ba-cli WiFi.AccessPoint.*.SSIDAdvertisementEnabled=1
 
+# Flush all iptables rules
+for ipt in iptables ip6tables; do
+    command -v "$ipt" > /dev/null || continue
+    for table in raw filter; do
+        "$ipt" -t "$table" -S > /dev/null 2>&1 || continue
+        "$ipt" -t "$table" -F && "$ipt" -t "$table" -X
+    done
+    "$ipt" -P INPUT ACCEPT && "$ipt" -P OUTPUT ACCEPT && "$ipt" -P FORWARD ACCEPT
+done
+
 # Commands to start a new SSH server on the control port
 # Allow all incoming connections (allows SSH/CAPI connections on WAN)
 start_ssh_commands="iptables -P INPUT ACCEPT

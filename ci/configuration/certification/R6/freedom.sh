@@ -90,6 +90,16 @@ ba-cli WiFi.EndPoint.3.SSIDReference+.MLDUnit=-1
 # Sets the DTIMPeriod for R6 - 4.4.4 Test
 ba-cli WiFi.Radio.*.DTIMPeriod=2
 
+# Flush all iptables rules
+for ipt in iptables ip6tables; do
+    command -v "$ipt" > /dev/null || continue
+    for table in raw filter; do
+        "$ipt" -t "$table" -S > /dev/null 2>&1 || continue
+        "$ipt" -t "$table" -F && "$ipt" -t "$table" -X
+    done
+    "$ipt" -P INPUT ACCEPT && "$ipt" -P OUTPUT ACCEPT && "$ipt" -P FORWARD ACCEPT
+done
+
 # Commands to start a new SSH server on the control port
 start_ssh_commands="iptables -P INPUT ACCEPT
 killall -9 dropbear
